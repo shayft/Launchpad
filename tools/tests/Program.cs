@@ -791,6 +791,10 @@ Test("over a white window, just dark enough for white names at 4.5:1", () =>
     True(contrast >= 4.5 && contrast < 4.8, $"contrast {contrast:0.00}");
     double mixed = Launchpad.Pad.GlassDim.For(Screen((30, 800), (240, 200)));
     True(WhiteOn(240, mixed) >= 4.5, "the brightest part decides");
+    // Read before the blur fades in: the Acrylic's own darkening is allowed for, not added to.
+    double read = Launchpad.Pad.GlassDim.For(Screen((255, 1000)), Launchpad.Pad.GlassDim.AcrylicKeeps);
+    double shown = 255 * Launchpad.Pad.GlassDim.AcrylicKeeps;
+    True(WhiteOn(shown, read) >= 4.5 && WhiteOn(shown, read) < 4.8, $"white over the glass at {WhiteOn(shown, read):0.00}:1");
 });
 
 try

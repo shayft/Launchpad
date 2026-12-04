@@ -27,11 +27,13 @@ internal sealed partial class GlassBackdrop : SystemBackdrop
             TintColor = Color.FromArgb(255, 30, 30, 34),
             TintOpacity = 0f,
             LuminosityOpacity = 0.15f,
-            FallbackColor = Color.FromArgb(255, 44, 44, 48),
+            // See-through: Windows cross-fades between the Acrylic and this colour when a window becomes
+            // active or not, which is how the blur fades in and out with the Launchpad (see Show).
+            FallbackColor = Color.FromArgb(0, 0, 0, 0),
         };
-        // Always counted as in front: Windows turns Acrylic into its plain fallback colour for a window
-        // that isn't active, and a Launchpad that Windows didn't let come forward would show that.
-        _configuration = new SystemBackdropConfiguration { IsInputActive = true, Theme = SystemBackdropTheme.Dark };
+        // Counted as in front only while the Launchpad is open, whatever Windows says about the window
+        // (one that Windows didn't let come forward would otherwise show no blur).
+        _configuration = new SystemBackdropConfiguration { IsInputActive = _shown, Theme = SystemBackdropTheme.Dark };
         _controller.SetSystemBackdropConfiguration(_configuration);
         _controller.AddSystemBackdropTarget(target);
     }
@@ -44,7 +46,20 @@ internal sealed partial class GlassBackdrop : SystemBackdrop
         base.OnTargetDisconnected(target);
     }
 
-    /// <summary>The theme stays dark and the window counts as active whatever WinUI says, so there is nothing to follow here.</summary>
+    private bool _shown;
+
+    /// <summary>
+    /// The blur fades in as the Launchpad opens, and out as it closes, with Windows' own cross-fade
+    /// between the Acrylic and its see-through fallback (Gu, 4 Dec 2026: the blur appeared and went at
+    /// once while everything else faded).
+    /// </summary>
+    public void Show(bool on)
+    {
+        _shown = on;
+        if (_configuration != null && _configuration.IsInputActive != on) _configuration.IsInputActive = on;
+    }
+
+    /// <summary>The theme stays dark and the window counts as active only while open, whatever WinUI says, so there is nothing to follow here.</summary>
     protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot xamlRoot)
     {
     }

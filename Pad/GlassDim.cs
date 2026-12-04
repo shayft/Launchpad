@@ -18,6 +18,13 @@ internal static class GlassDim
     /// <summary>The darkest the layer goes, and its strength until the first reading.</summary>
     public const double Most = 0.85, First = 0.33;
 
+    /// <summary>
+    /// How much of the screen's values the Acrylic keeps (measured: white 255 became 221, red 220 202,
+    /// blue 220 199). The screen is read before the blur has faded in, so this is allowed for: read
+    /// without it, a white window came out at 102 instead of 119, darker than names need.
+    /// </summary>
+    public const double AcrylicKeeps = 0.87;
+
     /// <summary>Samples across the area, few enough to count in well under a millisecond.</summary>
     private const int Across = 96, Down = 60;
 
@@ -40,7 +47,7 @@ internal static class GlassDim
             Launchpad.Model.Native.BitmapInfoHeader header = new() { biSize = Marshal.SizeOf<Launchpad.Model.Native.BitmapInfoHeader>(), biWidth = Across, biHeight = -Down, biPlanes = 1, biBitCount = 32 };
             byte[] pixels = new byte[Across * Down * 4];
             if (Launchpad.Model.Native.GetDIBits(memory, bitmap, 0, Down, pixels, ref header, 0) == 0) return null;
-            return For(pixels);
+            return For(pixels, AcrylicKeeps);
         }
         finally
         {
@@ -56,13 +63,13 @@ internal static class GlassDim
     /// keeps white at 4.5:1 against the brightest 5% of them, as with the wallpaper (Wallpaper.DimFor).
     /// The black is laid over in the screen's own values, so it scales them, not their light.
     /// </summary>
-    public static double For(ReadOnlySpan<byte> bgra)
+    public static double For(ReadOnlySpan<byte> bgra, double keeps = 1)
     {
         int count = bgra.Length / 4;
         if (count == 0) return First;
         double[] light = new double[count];
         for (int i = 0; i < count; i++)
-            light[i] = 0.2126 * Linear(bgra[i * 4 + 2]) + 0.7152 * Linear(bgra[i * 4 + 1]) + 0.0722 * Linear(bgra[i * 4]);
+            light[i] = 0.2126 * Linear(bgra[i * 4 + 2] * keeps) + 0.7152 * Linear(bgra[i * 4 + 1] * keeps) + 0.0722 * Linear(bgra[i * 4] * keeps);
         Array.Sort(light);
         double bright = light[Math.Min(count - 1, (int)(count * 0.95))];
         // White on it at 4.5:1: 1.05 / (L + 0.05) >= 4.5.
@@ -73,7 +80,7 @@ internal static class GlassDim
         return Math.Clamp(1 - keep, 0, Most);
     }
 
-    private static double Linear(byte value)
+    private static double Linear(double value)
     {
         double c = value / 255.0;
         return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);

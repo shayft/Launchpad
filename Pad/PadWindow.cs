@@ -281,6 +281,7 @@ internal sealed partial class PadWindow : Window
                 Cloak(false);
                 DimGlass();
             }
+            (SystemBackdrop as GlassBackdrop)?.Show(true);
         }
         if (!Soaking)
         {
@@ -572,6 +573,7 @@ internal sealed partial class PadWindow : Window
         _backing.Hide();
         FrameLog.Interrupt();
         _strip.Hide();
+        (SystemBackdrop as GlassBackdrop)?.Show(false);
         KeepDisplayAwake(false);
         KeepAboveTaskbar(false);
         CancelDrag();
@@ -935,6 +937,7 @@ internal sealed partial class PadWindow : Window
         if (glass)
         {
             if (SystemBackdrop is not GlassBackdrop) SystemBackdrop = new GlassBackdrop();
+            (SystemBackdrop as GlassBackdrop)?.Show(IsOpen && !_closing);
             // Glass shows the windows behind: nothing solid may stand between.
             _backing.Hide();
             _root.Background = new SolidColorBrush(Colors.Transparent);
