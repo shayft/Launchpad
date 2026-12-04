@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="PersonalApps.Controls.Segmented"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalAlignment="Right">
+    <UserControl.Resources>
+        <!-- 250 ms with the design's standard curve. It moves a transform, so it stays off the UI thread. -->
+        <Storyboard x:Name="SlideThumb">
+            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="ThumbMove" Storyboard.TargetProperty="X">
+                <SplineDoubleKeyFrame x:Name="SlideTo" KeyTime="0:0:0.25" KeySpline="0.1,0.9 0.2,1" />
+            </DoubleAnimationUsingKeyFrames>
+        </Storyboard>
+    </UserControl.Resources>
+
+    <Grid
+        MinHeight="32"
+        Padding="2"
+        Background="{ThemeResource PaControlPressed}"
+        BorderBrush="{ThemeResource PaLine}"
+        BorderThickness="1"
+        CornerRadius="6">
+        <Border
+            x:Name="Thumb"
+            HorizontalAlignment="Left"
+            Background="{ThemeResource PaSegmentThumb}"
+            CornerRadius="4">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="ThumbMove" />
+            </Border.RenderTransform>
+        </Border>
+        <StackPanel x:Name="Items" Orientation="Horizontal" />
+    </Grid>
+</UserControl>

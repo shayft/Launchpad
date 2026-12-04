@@ -1,0 +1,59 @@
+# Launchpad
+
+A full-screen app launcher for Windows 11, in the style of macOS's Launchpad: every app on pages of icons, folders you make by dragging, and a search that finds apps as you type. It opens with a shortcut and waits in the background, using no processor time while closed.
+
+[简体中文](README.zh-CN.md)
+
+## Get it
+
+1. Download `Launchpad-0.1.0-win-x64.zip` from Releases.
+2. Unzip it into a folder where it can stay, such as `Documents\Apps`. There is no installer, and it needs no administrator rights.
+3. Double-click `Launchpad.exe`. Windows may say it protected your PC, as Launchpad isn't signed: choose **More info**, then **Run anyway**.
+
+It needs Windows 11, 64-bit (x64).
+
+## The first start
+
+Settings opens on General, showing the shortcut that opens Launchpad: Ctrl+Alt+Space, or if another program already uses it, Ctrl+Shift+Alt+Space or Ctrl+Alt+L. Change it there if you like. Launchpad now starts with Windows and waits in the tray. It adds itself to the Start menu, and **Add to Launchpad** to Explorer's right-click menu (under **Show more options**).
+
+## Using it
+
+- **Open:** the shortcut, the tray icon, or Launchpad in the Start menu (pin it to the taskbar from there). **Close:** Esc, a click on empty space, the Windows key, or opening something.
+- **Pages:** swipe sideways on a touchpad, turn the mouse wheel, press Page Up and Page Down, or click the dots.
+- **Search:** just type. Apps are found by name, initials and, for Chinese names, pinyin ("wx" finds 微信).
+- **Arrange:** drag an icon to move it. Drop it on another to make a folder; click a folder's name to rename it.
+- **Right-click** an icon for Rename, Edit icon, Hide, Remove, Run as admin and Open location; empty space for New folder, Add file, Add folder, Hidden and Settings. Hide and Remove can be undone for a few seconds.
+- **Add files, folders and shortcuts** with Add file, or with Add to Launchpad in Explorer.
+- **New apps** appear at the end of the last page with a blue dot. An uninstalled app fades and leaves after a minute; if it comes back within 30 days, it returns to its place.
+
+## This PC search
+
+With [Everything](https://www.voidtools.com/) installed, typing two letters also finds files and folders on your PC. Launchpad starts Everything when it needs it. Turn it on or off in Settings → Search, and choose folders to put first or leave out.
+
+## Settings
+
+- **General:** theme, language (English or 中文), Start with Windows, tray icon, Explorer menu, the shortcut, Rebuild icons, Reset layout, Remove from this PC.
+- **Appearance:** icons on plates or plain, the Launchpad's own light or dark theme, the grid (6 × 4, 7 × 5 or 8 × 6), a background of your wallpaper or of the blurred windows behind, and whether it covers the taskbar.
+- **Search**, **Hidden items**, and **Storage:** export and import your layout, and its backups.
+
+## Your data
+
+Your layout, settings and icon cache are in `%LocalAppData%\Launchpad`; preferences and the error log in `%AppData%\Launchpad`. Launchpad sends nothing anywhere.
+
+## Removing it
+
+Settings → General → **Remove from this PC** takes away its Start menu entry, Explorer menu and Start with Windows, then quits. Its dialog can delete your layout and settings too. Then delete Launchpad's folder, and unpin it from the taskbar if it was pinned.
+
+## Building it yourself
+
+Install the .NET 10 SDK, and Visual Studio's C++ build tools (`LaunchpadOpen.exe`, which hands each click to the running Launchpad, is compiled ahead of time). Then:
+
+```
+dotnet publish -c Release -r win-x64 -o publish
+```
+
+The layout tests run with `dotnet run --project tools/tests`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The parts it carries from others are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Launchpad isn't made by, or connected with, Apple or Microsoft.

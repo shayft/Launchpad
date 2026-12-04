@@ -1,0 +1,512 @@
+param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:TEMP 'launchpad-clicks'), [string[]]$Only = @())
+# Clicks, keys, the wheel, Rename and This PC search in a test copy of Launchpad (its own data folder under %TEMP%, with
+# copies of the daily layout's items, settings, history and icons): one line per check, "ok" or "FAIL",
+# and pictures in $Root\shots. After a review's checks of 26 Nov 2026. Run it through tools\frames\waitidle.ps1:
+# it sends real mouse and key input. A full-screen shield window stands behind the test copy, keys are
+# sent only while the test copy is in front, and it stops when the mouse is moved by hand.
+# Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
+#   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
+# -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search, quit.
+$ErrorActionPreference = 'Stop'
+$pub = (Resolve-Path $Published).Path
+$exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
+$data = Join-Path $Root 'profile'; $shots = Join-Path $Root 'shots'; $launches = Join-Path $Root 'launches.log'
+$alone = '777-noop'; $inside = '888-noop'; $last = '999-noop'
+# An app Windows doesn't have, at the end of the second page: faded, as an uninstalled app is for its last minute.
+$goneId = 'app:Launchpad.MadeUp_0000000000000!App'; $gone = '666-gone'
+
+Add-Type -Name M -Namespace CK -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, IntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
+[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr w, int c);
+public delegate bool Each(IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, System.Text.StringBuilder s, int n);
+public static IntPtr Find(uint pid, string cls) {
+  IntPtr found = IntPtr.Zero;
+  EnumWindows((w, l) => { uint p; GetWindowThreadProcessId(w, out p); if (p != pid) return true; var s = new System.Text.StringBuilder(100); GetClassNameW(w, s, 100); if (s.ToString() == cls) { found = w; return false; } return true; }, IntPtr.Zero);
+  return found;
+}
+public static bool Shown(uint pid, string cls) { IntPtr w = Find(pid, cls); return w != IntPtr.Zero && IsWindowVisible(w); }
+[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+'@
+[void][CK.M]::SetThreadDpiAwarenessContext([IntPtr](-4))
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+$UIA = [System.Windows.Automation.AutomationElement]
+New-Item -ItemType Directory -Force $Root, $shots | Out-Null
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$sw = $screen.Width; $sh = $screen.Height; $scale = 1.75
+if ($sw -lt 2000) { 'screen size not in real pixels: not run'; return }
+
+$script:failed = 0
+function Say($t) { Write-Host $t }
+function Check([bool]$good, [string]$what) { if (-not $good) { $script:failed++ }; Say ("  {0}  {1}" -f $(if ($good) { 'ok  ' } else { 'FAIL' }), $what) }
+function Wanted([string]$part) { $Only.Count -eq 0 -or $Only -contains $part }
+$script:expect = $null
+function Guard {
+  if ($script:expect) {
+    $p = New-Object CK.M+POINT; [void][CK.M]::GetCursorPos([ref]$p)
+    if ([Math]::Abs($p.X - $script:expect.X) -gt 4 -or [Math]::Abs($p.Y - $script:expect.Y) -gt 4) { throw "the mouse was moved by hand: stopping" }
+  }
+}
+function Nap([int]$ms) {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  while ($t.ElapsedMilliseconds -lt $ms) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds ([int][Math]::Min(15, [Math]::Max(1, $ms - $t.ElapsedMilliseconds))) }
+}
+function MouseTo($x, $y) {
+  Guard
+  [CK.M]::mouse_event(0x8001, [int](($x * 65535) / ($sw - 1)), [int](($y * 65535) / ($sh - 1)), 0, [IntPtr]::Zero)
+  Start-Sleep -Milliseconds 20
+  $p = New-Object CK.M+POINT; [void][CK.M]::GetCursorPos([ref]$p); $script:expect = $p
+}
+function Glide($x0, $y0, $x1, $y1, [int]$steps, [int]$ms) { for ($i = 1; $i -le $steps; $i++) { MouseTo ($x0 + ($x1 - $x0) * $i / $steps) ($y0 + ($y1 - $y0) * $i / $steps); Start-Sleep -Milliseconds $ms } }
+function Down { Guard; [CK.M]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero) }
+function Up { [CK.M]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+function Click { Down; Start-Sleep -Milliseconds 40; Up }
+function DoubleClick([int]$gap) { Down; Start-Sleep -Milliseconds 30; Up; Start-Sleep -Milliseconds $gap; Down; Start-Sleep -Milliseconds 30; Up }
+function RightClick { Guard; [CK.M]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x10, 0, 0, 0, [IntPtr]::Zero) }
+function Wheel([int]$delta) { Guard; [CK.M]::mouse_event(0x0800, 0, 0, $delta, [IntPtr]::Zero) }
+function Ours { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); $script:proc -and $p -eq $script:proc.Id }
+# A key only ever goes to the test copy.
+function Key([byte]$vk) { Guard; if (-not (Ours)) { throw "the test copy isn't in front: no key sent" }; [CK.M]::keybd_event($vk, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event($vk, 0, 2, [IntPtr]::Zero) }
+function Shot([string]$n) { $b = New-Object System.Drawing.Bitmap $sw, $sh; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $g.Dispose(); $b.Save((Join-Path $shots "$n.png")); $b.Dispose() }
+function Launches { if (Test-Path $launches) { @(Get-Content $launches).Count } else { 0 } }
+function OpenPad {
+  # Not while the closed test copy still holds the keyboard: it gives it back 2 s after a launch.
+  $t = [Diagnostics.Stopwatch]::StartNew(); while ((Ours) -and $t.ElapsedMilliseconds -lt 4000) { Nap 100 }
+  & $open --data $data
+  $t.Restart(); while (-not (Ours) -and $t.ElapsedMilliseconds -lt 12000) { Nap 100 }
+  if (-not (Ours)) { throw 'the test copy never came to the front' }
+  Nap 1000
+}
+function ClosePad { for ($i = 0; $i -lt 4 -and (Ours); $i++) { Key 0x1B; Nap 500 }; Nap 1300 }
+function GoPage([int]$page) { for ($i = 1; $i -lt $page; $i++) { Key 0x22; Nap 650 } }
+function Side { MouseTo ($sw * 0.985) ($sh * 0.5); Nap 300 }
+function Find([string]$name) {
+  $root = $UIA::FromHandle([CK.M]::GetForegroundWindow())
+  $cond = New-Object System.Windows.Automation.PropertyCondition ($UIA::NameProperty), $name
+  foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+    $r = $e.Current.BoundingRectangle
+    if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0 -or $r.X -ge $sw -or $r.X + $r.Width -le 0) { continue }
+    [pscustomobject]@{ Type = $e.Current.ControlType.ProgrammaticName; X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height }
+  }
+}
+function Shown([string]$name) { @(Find $name | Where-Object Type -eq 'ControlType.Text').Count -gt 0 }
+# The middle of a tile's icon and of its label, from its label (the icon sits 8 units above it).
+function Tile([string]$name, [double]$minX = 0) {
+  $label = Find $name | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.X -ge $minX } | Select-Object -First 1
+  if (-not $label) { throw "'$name' not found" }
+  [pscustomobject]@{ X = $label.X + $label.W / 2; Y = $label.Y - 8 * $scale - 72; LabelX = $label.X + $label.W / 2; LabelY = $label.Y + $label.H / 2; LabelTop = $label.Y }
+}
+function MenuClick([string]$word) {
+  $m = Find $word | Where-Object Type -eq 'ControlType.MenuItem' | Select-Object -First 1
+  if (-not $m) { throw "$word not found in the menu" }
+  MouseTo ($m.X + $m.W / 2) ($m.Y + $m.H / 2); Nap 300; Click
+}
+# The text box with the keyboard, or nothing.
+function TypingIn {
+  $fe = $UIA::FocusedElement; if (-not $fe -or $fe.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return }
+  $r = $fe.Current.BoundingRectangle
+  [pscustomobject]@{ X = $r.X; Y = $r.Y; W = $r.Width; H = $r.Height; Seen = -not $r.IsEmpty -and -not $fe.Current.IsOffscreen; Search = -not $r.IsEmpty -and $r.Y -lt 160 -and $r.Width -gt 400 }
+}
+function Layout { Get-Content (Join-Path $data 'layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json }
+# How many different tones a square of the screen shows: one for a plain background or plate.
+function Tones($x, $y, [int]$size) {
+  $b = New-Object System.Drawing.Bitmap $size, $size; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($x - $size / 2), [int]($y - $size / 2), 0, 0, $b.Size); $g.Dispose()
+  $tones = @{}; $sum = 0; $n = 0
+  for ($i = 0; $i -lt $size; $i += 2) { for ($j = 0; $j -lt $size; $j += 2) { $c = $b.GetPixel($i, $j); $tones["$([int]($c.R / 24)),$([int]($c.G / 24)),$([int]($c.B / 24))"] = 1; $sum += 0.2126 * $c.R + 0.7152 * $c.G + 0.0722 * $c.B; $n++ } }
+  $b.Dispose(); [pscustomobject]@{ Count = $tones.Count; Light = $sum / $n }
+}
+function NameOf([string]$part) { ((Layout).custom.PSObject.Properties | Where-Object { $_.Name -like "*$part*" } | Select-Object -First 1).Value.name }
+
+# The test profile.
+if (Test-Path $data) { & $open --data $data --quit; Start-Sleep 3; Remove-Item $data -Recurse -Force }
+New-Item -ItemType Directory $data | Out-Null
+Remove-Item $launches -ErrorAction SilentlyContinue
+$ws = New-Object -ComObject WScript.Shell
+$ids = foreach ($n in $alone, $inside, $last) {
+  $lnk = Join-Path $Root "$n.lnk"
+  $s = $ws.CreateShortcut($lnk); $s.TargetPath = $env:ComSpec; $s.Arguments = '/c echo %time%>>"' + $launches + '"'; $s.WindowStyle = 7; $s.Save()
+  "path:$lnk"
+}
+foreach ($f in 'settings.json', 'history.json') { Copy-Item (Join-Path $env:LOCALAPPDATA "Launchpad\$f") $data -ErrorAction SilentlyContinue }
+Copy-Item (Join-Path $env:LOCALAPPDATA 'Launchpad\icons') (Join-Path $data 'icons') -Recurse
+$made = python (Join-Path $PSScriptRoot 'clicklayout.py') (Join-Path $env:LOCALAPPDATA 'Launchpad\layout.json') (Join-Path $data 'layout.json') (Join-Path $env:APPDATA 'Launchpad\preferences.json') (Join-Path $data 'preferences.json') $ids[0] $ids[1] $ids[2]
+Say "  $made"
+if (Wanted 'gone') {
+  python -c "import json,sys; p=sys.argv[1]; l=json.load(open(p,encoding='utf-8')); l['pages'][1].append(sys.argv[2]); l.setdefault('custom',{})[sys.argv[2]]={'name':sys.argv[3]}; json.dump(l,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2)" (Join-Path $data 'layout.json') $goneId $gone
+}
+$pages = @((Layout).pages).Count
+
+$p0 = New-Object CK.M+POINT; [void][CK.M]::GetCursorPos([ref]$p0)
+$shield = New-Object System.Windows.Forms.Form
+$shield.FormBorderStyle = 'None'; $shield.StartPosition = 'Manual'; $shield.Bounds = $screen; $shield.BackColor = [System.Drawing.Color]::FromArgb(28, 28, 32)
+$shield.ShowInTaskbar = $false; $shield.TopMost = $true; $shield.Text = 'Launchpad check'
+$note = New-Object System.Windows.Forms.Label
+$note.Text = 'Checking a test copy of Launchpad (two or three minutes). Move the mouse to stop.'
+$note.ForeColor = [System.Drawing.Color]::White; $note.Font = New-Object System.Drawing.Font('Segoe UI', 16); $note.AutoSize = $true; $note.Location = New-Object System.Drawing.Point(80, 80)
+$shield.Controls.Add($note)
+$script:proc = $null
+try {
+  $shield.Show(); $shield.Activate(); Nap 300
+  $script:proc = Start-Process $exe -ArgumentList '--data', "`"$data`"", '--startup' -PassThru
+  Nap 9000
+
+  # First, while the made-up app is still faded: after a minute it would be taken off by itself.
+  if (Wanted 'gone') {
+    Say 'A click on a faded app'
+    OpenPad; GoPage 2; $t = Tile $gone; Side
+    MouseTo $t.X $t.Y; Nap 450; $n = Launches; Click; Nap 1200; Shot 'gone-toast'
+    Check ((Ours) -and (Shown 'Not installed') -and ((Launches) - $n) -eq 0) "the Launchpad stays open and says Not installed: $(Ours), $(Shown 'Not installed')"
+    $b = Find 'Remove' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1
+    Check ([bool]$b) 'with Remove'
+    if ($b) {
+      MouseTo ($b.X + $b.W / 2) ($b.Y + $b.H / 2); Nap 300; Click; Nap 2500; Shot 'gone-removed'
+      $placed = @((Layout).pages | ForEach-Object { $_ })
+      Check (($placed -notcontains $goneId) -and (@((Layout).removed) -contains $goneId) -and (Shown 'Removed')) "Remove takes it off, with Undo: $(Shown 'Removed')"
+    }
+    ClosePad
+  }
+
+  if (Wanted 'size') {
+    Say 'One click on an icon'
+    OpenPad; GoPage $pages; $t = Tile $alone; Side
+    $before = Find $alone | Where-Object Type -eq 'ControlType.Group' | Select-Object -First 1
+    MouseTo $t.X $t.Y; Nap 450
+    $n = Launches; Click; Nap 2700
+    Check (((Launches) - $n) -eq 1) "started once ($((Launches) - $n))"
+    OpenPad; GoPage $pages; Side
+    $after = Find $alone | Where-Object Type -eq 'ControlType.Group' | Select-Object -First 1
+    Check ($before.W -eq $after.W -and $before.H -eq $after.H) ("the icon is as big as before: {0:N0}x{1:N0}, then {2:N0}x{3:N0}" -f $before.W, $before.H, $after.W, $after.H)
+    ClosePad
+  }
+
+  if (Wanted 'look') {
+    Say 'macOS look: names, pressing, the search field'
+    OpenPad; Side
+    $tall = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))) | Where-Object { $r = $_.Current.BoundingRectangle; -not $r.IsEmpty -and $r.X -ge 0 -and $r.X -lt $sw -and $r.Height -gt 22 * $scale })
+    Check ($tall.Count -eq 0) "names on one line ($($tall.Count) taller)"
+    $word = Find 'Search' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+    $mid = Tones ($word.X + $word.W / 2) ($word.Y + $word.H / 2) 40
+    Check ([Math]::Abs($word.X + $word.W / 2 - 11 * $scale - $sw / 2) -lt 12 -and $mid.Count -gt 1) ('the word Search in the middle of the field (at {0:N0} of {1:N0})' -f ($word.X + $word.W / 2), $sw)
+    Key 0x37; Nap 700; $typed = Tones ($word.X + $word.W / 2) ($word.Y + $word.H / 2) 40
+    Check ($typed.Count -eq 1) "typing takes it away ($($mid.Count) tones, then $($typed.Count))"
+    Key 0x1B; Nap 700; $again = Tones ($word.X + $word.W / 2) ($word.Y + $word.H / 2) 40
+    Check ($again.Count -eq $mid.Count) 'clearing brings it back'
+    GoPage $pages; $t = Tile $alone
+    MouseTo $t.X $t.Y; Nap 500; $before = (Tones $t.X $t.Y 120).Light
+    Down; Nap 200; $held = (Tones $t.X $t.Y 120).Light
+    # Off it by more than a drag's 6 px, then Esc: nothing starts.
+    $n = Launches; Glide $t.X $t.Y ($t.X - 220) ($t.Y + 60) 6 20; Nap 200; $dragged = (Tones ($t.X - 220) ($t.Y + 60) 120).Light
+    Key 0x1B; Nap 200; Up; Nap 700; MouseTo $t.X $t.Y; Nap 500; $after = (Tones $t.X $t.Y 120).Light
+    Check ($held -lt 0.75 * $before -and $dragged -lt 0.75 * $before -and [Math]::Abs($after - $before) -lt 3 -and ((Launches) - $n) -eq 0) ('pressed and dragged it is dark, let go as before (light {0:N0}, {1:N0}, {2:N0}, {3:N0})' -f $before, $held, $dragged, $after)
+    ClosePad
+  }
+
+  if (Wanted 'double') {
+    Say 'A double-click on an icon'
+    foreach ($gap in 60, 110, 230) {
+      OpenPad; GoPage $pages; $t = Tile $alone; MouseTo $t.X $t.Y; Nap 450
+      $n = Launches; DoubleClick $gap; Nap 2700
+      Check (((Launches) - $n) -eq 1) "$gap ms apart: started once ($((Launches) - $n))"
+      if (Ours) { ClosePad }
+    }
+  }
+
+  if (Wanted 'undo') {
+    Say 'Remove an added file, then Undo'
+    OpenPad; GoPage $pages; Side; Shot 'undo-before'
+    $t = Tile $alone; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Remove'; Nap 1000
+    $undo = Find 'Undo' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1
+    if (-not $undo) { throw 'Undo not found in the toast' }
+    MouseTo ($undo.X + $undo.W / 2) ($undo.Y + $undo.H / 2); Nap 300; Click; Nap 1200
+    GoPage $pages; Side; $t = Tile $alone; Shot 'undo-after'
+    # A blank plate is one colour; the shortcut's icon isn't.
+    $b = New-Object System.Drawing.Bitmap 100, 100; $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen([int]($t.X - 50), [int]($t.Y - 50), 0, 0, $b.Size); $g.Dispose()
+    $tones = @{}; for ($x = 0; $x -lt 100; $x += 2) { for ($y = 0; $y -lt 100; $y += 2) { $c = $b.GetPixel($x, $y); $tones["$([int]($c.R / 24)),$([int]($c.G / 24)),$([int]($c.B / 24))"] = 1 } }; $b.Dispose()
+    Check ($tones.Count -gt 4) "its icon is back ($($tones.Count) tones in the picture)"
+    ClosePad
+  }
+
+  if (Wanted 'folder') {
+    Say 'Folders: one click, then a double-click'
+    foreach ($name in 'Smallfold', 'Bigfold') {
+      OpenPad; GoPage ($pages - 1); $f = Tile $name
+      MouseTo $f.X $f.Y; Nap 450; Click; Nap 1000
+      $one = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+      $title = Find $name | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale } | Select-Object -First 1
+      Check ($title -and [Math]::Abs($title.X + $title.W / 2 - $sw / 2) -lt 4) "$($name)'s name large in the middle, above its panel"
+      if ($name -eq 'Smallfold') { $gone = Tones $f.X $f.Y 120; Check ($gone.Count -le 8) "the page is gone behind it ($($gone.Count) tones where the folder's icon was)" }
+      Key 0x1B; Nap 800
+      if ($name -eq 'Smallfold') { Side; $back = Tones $f.X $f.Y 120; Check ($back.Count -gt 20) "and back once closed ($($back.Count))" }
+      $closed = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+      $n = Launches
+      foreach ($gap in 90, 200) {
+        MouseTo $f.X $f.Y; Nap 700; DoubleClick $gap; Nap 1000
+        $two = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+        $typing = TypingIn
+        Check ($one -gt $closed -and $two -eq $one -and (Ours) -and $typing.Search) "$name, $gap ms apart: open after one click and after a double-click, nothing being renamed"
+        Shot "folder-$name-$gap"
+        if (Ours) { Key 0x1B; Nap 800 }
+      }
+      Check (((Launches) - $n) -eq 0) 'nothing in it started'
+      ClosePad
+    }
+  }
+
+  if (Wanted 'rename') {
+    Say 'Rename'
+    OpenPad
+    Key 0x37; Nap 120; Key 0x37; Nap 120; Key 0x37; Nap 1300
+    $r = Tile $alone 600; MouseTo $r.LabelX $r.LabelY; Nap 400; RightClick; Nap 800; MenuClick 'Rename'; Nap 700; Side
+    $box = TypingIn; $t = Tile $alone; Shot 'rename-from-search'
+    Check ($box.Seen -and -not $box.Search) ("from search, on another page: the box is on screen with the keyboard, at {0:N0},{1:N0} {2:N0}x{3:N0}; the name is at {4:N0},{5:N0}" -f $box.X, $box.Y, $box.W, $box.H, $t.LabelX, $t.LabelTop)
+    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'over the name'
+    if ($box.Seen -and -not $box.Search) { Key 0x38; Nap 300; Key 0x0D; Nap 900; Check ((NameOf $alone) -eq '8') "typed and Enter: it is called '$(NameOf $alone)'" } else { Key 0x1B; Nap 300 }
+    ClosePad
+
+    OpenPad
+    Key 0x38; Nap 120; Key 0x38; Nap 120; Key 0x38; Nap 1300
+    $r = Tile $inside 600; MouseTo $r.LabelX $r.LabelY; Nap 400; RightClick; Nap 800; MenuClick 'Rename'; Nap 130; Shot 'rename-in-folder-growing'; Nap 900; Side
+    $box = TypingIn; $t = Tile $inside; Shot 'rename-in-folder'
+    Check ($box.Seen -and -not $box.Search) ("from search, inside a folder: the folder is open on its page and the box is on screen with the keyboard, at {0:N0},{1:N0} {2:N0}x{3:N0}; the name is at {4:N0},{5:N0}" -f $box.X, $box.Y, $box.W, $box.H, $t.LabelX, $t.LabelTop)
+    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'over the name'
+    if ($box.Seen -and -not $box.Search) { Key 0x39; Nap 300; Key 0x0D; Nap 900; Check ((NameOf $inside) -eq '9') "typed and Enter: it is called '$(NameOf $inside)'" } else { Key 0x1B; Nap 300 }
+    ClosePad
+
+    OpenPad; GoPage $pages
+    $t = Tile '8'; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Rename'; Nap 700; Side
+    $box = TypingIn; Shot 'rename-on-page'
+    Check ($box.Seen -and -not $box.Search -and [Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'on the page in view: over the name, with the keyboard'
+    if ($box.Seen -and -not $box.Search) {
+      # The wheel turns the page: the rename ends, and what was typed is kept.
+      Key 0x35; Nap 300; MouseTo ($sw * 0.5) ($sh * 0.6); Wheel 120; Nap 900
+      $box = TypingIn
+      Check ($box.Search -and (NameOf $alone) -eq '5') "the page turned: the name is kept ('$(NameOf $alone)') and the search field has the keyboard"
+    }
+    ClosePad
+  }
+
+  if (Wanted 'enter') {
+    Say 'Enter after the page turned'
+    OpenPad; GoPage $pages
+    Key 0x27; Nap 350; Key 0x21; Nap 900
+    $n = Launches; Key 0x0D; Nap 2000
+    Check (((Launches) - $n) -eq 0 -and (Ours)) "a chosen icon on a page turned away from: started $((Launches) - $n) times, still open: $(Ours)"
+    if (Ours) { ClosePad }
+    OpenPad; GoPage $pages
+    Key 0x27; Nap 350
+    $n = Launches; Key 0x0D; Nap 2700
+    Check (((Launches) - $n) -eq 1) "a chosen icon in view: started $((Launches) - $n) times"
+    if (Ours) { ClosePad }
+  }
+
+  if (Wanted 'wheel') {
+    Say 'The wheel over a folder with three pages'
+    OpenPad; GoPage ($pages - 1); $f = Tile 'Bigfold'
+    $two = if (Shown '9') { '9' } else { $inside }
+    MouseTo $f.X $f.Y; Nap 450; Click; Nap 1000
+    if (NameOf $inside) { $two = NameOf $inside } else { $two = $inside }
+    MouseTo ($sw * 0.5) ($sh * 0.5); Nap 700
+    Wheel -120; Nap 700; Check ((Shown $two) -and -not (Shown $last)) 'one notch: page 2'
+    Wheel -120; Nap 700; Check (Shown $last) 'one notch: page 3'
+    Wheel 120; Nap 200; Wheel 120; Nap 700; Check (-not (Shown $two) -and -not (Shown $last)) 'two notches back: page 1'
+    for ($i = 0; $i -lt 24; $i++) { Wheel -15; Start-Sleep -Milliseconds 14 }
+    Nap 700; Check ((Shown $two) -and -not (Shown $last)) 'one touchpad-like swipe of 24 small steps: page 2, no further'
+    for ($i = 0; $i -lt 24; $i++) { Wheel -15; Start-Sleep -Milliseconds 14 }
+    Nap 700; Check (Shown $last) 'another: page 3'
+    for ($i = 0; $i -lt 24; $i++) { Wheel 15; Start-Sleep -Milliseconds 14 }
+    Nap 700; Check ((Shown $two) -and -not (Shown $last)) 'one back: page 2'
+    # The first arrow key picks the first item of page 2, a test shortcut; the page turns; Enter must not open it.
+    Key 0x27; Nap 400; Wheel -120; Nap 700
+    $n = Launches; Key 0x0D; Nap 2000
+    Check (((Launches) - $n) -eq 0 -and (Ours)) "a chosen icon on a folder page turned away from, then Enter: started $((Launches) - $n) times, still open: $(Ours)"
+    if (Ours) { ClosePad }
+  }
+
+  if (Wanted 'drop') {
+    Say 'The last page''s only icon dropped into a folder on the page before'
+    OpenPad; GoPage ($pages - 1); $f = Tile 'Smallfold'
+    Key 0x22; Nap 700
+    $t = if (NameOf $alone) { Tile (NameOf $alone) } else { Tile $alone }
+    MouseTo $t.X $t.Y; Nap 350; Down; Nap 150
+    Glide $t.X $t.Y ($t.X + 24) $t.Y 3 40
+    Glide ($t.X + 24) $t.Y 30 $t.Y 8 25
+    Nap 700
+    # Smallfold ends the first row: reached from above, so it doesn't move aside first.
+    Glide 30 $t.Y 150 120 3 20
+    Glide 150 120 ($sw - 150) 120 14 20
+    Glide ($sw - 150) 120 ($sw - 150) $f.Y 3 25
+    Glide ($sw - 150) $f.Y $f.X $f.Y 7 30
+    # Less than the 0.65 s after which the folder opens under it.
+    Nap 480; Shot 'drop-over-folder'
+    Up; Nap 1500; Side; Shot 'drop-after'
+    $l = Layout; $counts = @($l.pages | ForEach-Object { @($_).Count })
+    Check (@($l.folders.'folder:1'.items).Count -eq 4 -and $counts -notcontains 0 -and $counts.Count -eq $pages - 1) "the folder holds $(@($l.folders.'folder:1'.items).Count), the pages $($counts -join ', ')"
+    # Arrow keys past the end of what is now the last page.
+    Key 0x27; Nap 150; for ($i = 0; $i -lt 6; $i++) { Key 0x28; Nap 120 }; Key 0x27; Nap 500
+    ClosePad
+  }
+
+  if (Wanted 'spring') {
+    Say 'An icon held over a folder: it opens, and the icon goes where it is put'
+    OpenPad
+    $at = @((Layout).pages | ForEach-Object { @($_).Contains('folder:1') }).IndexOf($true) + 1
+    GoPage $at; $f = Tile 'Smallfold'; $had = @((Layout).folders.'folder:1'.items).Count
+    # The first item of the page that isn't a folder, from the layout.
+    $first = @((Layout).pages)[$at - 1][0]
+    $x = 380; $y = 305
+    MouseTo $x $y; Nap 400; Down; Nap 150
+    Glide $x $y ($x + 30) 130 4 20; Glide ($x + 30) 130 ($f.X - 40) 130 10 20; Glide ($f.X - 40) 130 $f.X $f.Y 8 25
+    Nap 1100; Shot 'spring-open'
+    $title = Find 'Smallfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale } | Select-Object -First 1
+    Check ([bool]$title) 'the folder opened under it'
+    # To the first place on the panel, in the middle row of the screen.
+    Glide $f.X $f.Y ($sw * 0.5) ($sh * 0.5) 8 20; Glide ($sw * 0.5) ($sh * 0.5) 300 ($sh * 0.49) 10 20
+    Nap 700; Shot 'spring-inside'; Up; Nap 900
+    $items = @((Layout).folders.'folder:1'.items)
+    Check ($items.Count -eq $had + 1 -and $items[0] -eq $first) "it is in the folder, first ($($items.Count) items)"
+    Key 0x1B; Nap 900
+    # Out again: past the panel's edge the folder closes and the drag goes on over the page. Looked up
+    # again, as the icons after the one that left have moved up.
+    Side; $f = Tile 'Smallfold'; MouseTo $f.X $f.Y; Nap 400; Click; Nap 1000
+    if (-not (Find 'Smallfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale })) { throw 'the folder did not open' }
+    MouseTo 380 ($sh * 0.48); Nap 400; Down; Nap 150; Glide 380 ($sh * 0.48) 380 ($sh * 0.8) 12 25; Nap 700
+    $still = Find 'Smallfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale } | Select-Object -First 1
+    Shot 'spring-out'; Up; Nap 900
+    $items = @((Layout).folders.'folder:1'.items)
+    Check (-not $still -and $items.Count -eq $had -and @((Layout).pages | ForEach-Object { $_ }) -contains $first) "dragged out again ($($items.Count) items)"
+    # Held over it, then Esc: as it was.
+    Side; $f = Tile 'Smallfold'; MouseTo $x $y; Nap 400; Down; Nap 150
+    Glide $x $y ($x + 30) 130 4 20; Glide ($x + 30) 130 ($f.X - 40) 130 10 20; Glide ($f.X - 40) 130 $f.X $f.Y 8 25
+    $was = (Layout).pages | ConvertTo-Json -Compress; Nap 1100; Key 0x1B; Nap 300; Up; Nap 900
+    $still = Find 'Smallfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale } | Select-Object -First 1
+    Check (-not $still -and ((Layout).pages | ConvertTo-Json -Compress) -eq $was -and @((Layout).folders.'folder:1'.items).Count -eq $had) 'Esc puts it back and closes the folder'
+    ClosePad
+  }
+
+  if (Wanted 'turn') {
+    Say 'Motions cut short'
+    # The test profile's own shortcut, Ctrl+Alt+Shift+F11.
+    function Shortcut {
+      Guard; if ($script:proc.HasExited) { throw 'the test copy is gone: no key sent' }
+      foreach ($k in 0x11, 0x12, 0x10, 0x7A) { [CK.M]::keybd_event($k, 0, 0, [IntPtr]::Zero) }
+      Start-Sleep -Milliseconds 10
+      foreach ($k in 0x7A, 0x10, 0x12, 0x11) { [CK.M]::keybd_event($k, 0, 2, [IntPtr]::Zero) }
+    }
+    foreach ($name in 'Bigfold', 'Smallfold') {
+      OpenPad; GoPage ($pages - 1); $f = Tile $name
+      MouseTo $f.X $f.Y; Nap 450; $closed = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+      Click; Nap 1200; $one = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+      Key 0x1B; Nap 30; Click; Nap 1200; $two = @(Find $name | Where-Object Type -eq 'ControlType.Text').Count
+      Check ($one -gt $closed -and $two -eq $one -and (Ours)) "$($name): clicked while it closes, it is open again"
+      Shot "turn-$name"
+      if (Ours) {
+        Key 0x1B; Nap 800
+        Check (@(Find $name | Where-Object Type -eq 'ControlType.Text').Count -eq $closed) 'and closes'
+      }
+      ClosePad
+    }
+    OpenPad; GoPage ($pages - 1)
+    Shortcut; Nap 70; Shortcut; Nap 1000
+    Check ((Ours) -and (Shown 'Smallfold')) 'the shortcut twice: it turns back, on the same page'
+    Shortcut; Nap 60; Shortcut; Nap 60; Shortcut; Nap 1500
+    Check (-not (Ours)) 'three times: closed'
+    OpenPad
+    Check ((Ours) -and -not (Shown 'Smallfold')) 'opened afresh: on the first page'
+    ClosePad
+  }
+
+  if (Wanted 'behind') {
+    Say 'The solid window behind the open Launchpad'
+    function Behind { [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing') }
+    Check (-not (Behind)) 'not there while closed'
+    OpenPad; Nap 600
+    Check (Behind) 'there once the Launchpad has faded in'
+    Key 0x1B; Nap 60
+    Check (-not (Behind)) 'hidden as the fade-out starts'
+    Nap 2000; OpenPad; Nap 600
+    $h = [CK.M]::GetForegroundWindow()
+    # A dialog of Windows' own keeps the Launchpad open while it is minimised.
+    MouseTo 70 ($sh * 0.5); Nap 400; RightClick; Nap 700; MenuClick 'Add file'; Nap 2500
+    $before = Behind
+    [void][CK.M]::ShowWindowAsync($h, 6); Nap 900
+    Check ($before -and -not (Behind)) 'hidden when the Launchpad is minimised with a dialog open'
+    [void][CK.M]::ShowWindowAsync($h, 9); Nap 900
+    $dialog = [CK.M]::Find([uint32]$script:proc.Id, '#32770')
+    if ($dialog -ne [IntPtr]::Zero) { [void][CK.M]::PostMessage($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Nap 900 }
+    if (Ours) { ClosePad }
+  }
+
+  if (Wanted 'search') {
+    Say 'This PC: 15 rows, then Show more'
+    # The rows of the list that are on screen: the name each starts with, from the top.
+    function Rows {
+      $root = $UIA::FromHandle([CK.M]::GetForegroundWindow())
+      $text = New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text)
+      $all = foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $text)) {
+        $r = $e.Current.BoundingRectangle
+        if (-not $r.IsEmpty -and $r.Width -gt 0 -and -not $e.Current.IsOffscreen) { [pscustomobject]@{ Name = $e.Current.Name; X = $r.X; Y = $r.Y + $r.Height / 2 } }
+      }
+      $head = $all | Where-Object Name -eq 'This PC' | Select-Object -First 1
+      # The names start in one line, 40 units in from the head (the hidden grid's names are on the page too).
+      @($all | Where-Object { $_.Y -gt $head.Y + 20 -and [Math]::Abs($_.X - $head.X - 40 * $scale) -lt 3 } | Sort-Object Y)
+    }
+    OpenPad
+    # Digits, which no input method composes.
+    foreach ($k in 0x32, 0x30, 0x32, 0x36) { Key $k; Nap 100 }
+    Nap 1500; Side; $rows = @(Rows); Shot 'search-first'
+    Check ($rows.Count -eq 15 -and (Shown 'Show more')) "$($rows.Count) rows, Show more: $(Shown 'Show more')"
+    $m = Find 'Show more' | Select-Object -First 1
+    if ($m) {
+      MouseTo ($m.X + $m.W / 2) ($m.Y + $m.H / 2); Nap 300; Click; Nap 1500
+      $more = @(Rows); Shot 'search-more'
+      Check ($more.Count -gt 15 -and -not (Shown 'Show more') -and ($more[0..14].Name -join '|') -eq ($rows.Name -join '|')) "after one press: $($more.Count) rows on screen, the first 15 as before, Show more gone: $(-not (Shown 'Show more'))"
+      MouseTo ($sw * 0.5) ($sh * 0.6); Nap 200
+      for ($i = 0; $i -lt 12; $i++) { Wheel -120; Nap 40 }
+      Shot 'search-scrolling'
+      Nap 900; $down = @(Rows); Shot 'search-scrolled'
+      $gaps = for ($i = 1; $i -lt $down.Count; $i++) { [Math]::Round(($down[$i].Y - $down[$i - 1].Y) / 63) }
+      Check ($down.Count -ge $more.Count - 1 -and $down[0].Name -ne $more[0].Name -and @($gaps | Where-Object { $_ -ne 1 }).Count -eq 0) "scrolled: $($down.Count) rows on screen, none missing"
+      for ($i = 0; $i -lt 40; $i++) { Key 0x28; Nap 15 }
+      Nap 500; Shot 'search-keys'
+      # The last row: from the end of a list this long, Open in Everything is in view.
+      MouseTo ($sw * 0.5) ($sh * 0.6); for ($i = 0; $i -lt 400; $i++) { Wheel -1200; Start-Sleep -Milliseconds 5 }
+      Nap 900; Shot 'search-end'
+      $end = Find 'Open in Everything' | Select-Object -First 1
+      Check ($end -and $end.Y -gt 0 -and $end.Y -lt $sh) 'at the end: Open in Everything'
+      foreach ($k in 0x08, 0x08) { Key $k; Nap 100 }
+      Nap 1500; $back = @(Rows); Shot 'search-again'
+      Check ($back.Count -eq 15 -and (Shown 'Show more')) "other text: $($back.Count) rows again, from the top, Show more: $(Shown 'Show more')"
+    }
+    Key 0x1B; Nap 500; ClosePad
+  }
+
+  if (Wanted 'quit') {
+    Say 'Quit while a name is being changed'
+    OpenPad; GoPage ($pages - 1)
+    $t = Tile 'Smallfold'; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Rename'; Nap 700
+    if ((TypingIn).Search) { throw 'no name box' }
+    Key 0x37; Nap 300
+    & $open --data $data --quit; Nap 3000
+    Check ($script:proc.HasExited -and $script:proc.ExitCode -eq 0 -and -not (Test-Path (Join-Path $data 'error.log'))) "it quit (code $($script:proc.ExitCode)), with nothing logged"
+    Check ((Layout).folders.'folder:1'.name -eq '7') "the name typed is kept ('$((Layout).folders.'folder:1'.name)')"
+  }
+}
+catch { $script:failed++; Say "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
+finally {
+  try { & $open --data $data --quit } catch { }
+  Start-Sleep 3
+  $shield.Close(); $shield.Dispose()
+  [void][CK.M]::SetCursorPos($p0.X, $p0.Y)
+  $err = Join-Path $data 'error.log'
+  if (Test-Path $err) { Say '  the test copy''s error.log:'; Get-Content $err | Select-String -NotMatch '^\s+at ' | ForEach-Object { Say "    $_" } } else { Say '  the test copy logged nothing' }
+  Say "  test copy still running: $([bool]($script:proc -and -not $script:proc.HasExited)); failed: $($script:failed)"
+}

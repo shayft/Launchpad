@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RootNamespace>Launchpad</RootNamespace>
+    <AssemblyName>Launchpad</AssemblyName>
+    <Version>0.1.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- A folder with an .exe: no installer and no separate runtime to install. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <!-- Trimming keeps the folder small. Test every screen again after changing these two. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <!-- The shell's icons, the Apps folder and the wallpaper are reached through classic COM interfaces. -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!-- No ICU: every comparison is ordinal and every name is sorted by its own key, so the language data
+         .NET would load for culture rules isn't used (starts about 40 ms sooner, measured 2 Dec 2026). -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has its own Main: a second copy hands over "toggle" and quits before WinUI loads. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);IL2026;IL2050;IL2075;IL2072;IL2067;CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="publish\**" />
+    <!-- The layout tests are a project of their own (tools\tests\LayoutTests.csproj). -->
+    <Compile Remove="tools\**" />
+    <None Remove="tools\**" />
+    <!-- LaunchpadOpen is a project of its own (see Open\LaunchpadOpen.csproj). -->
+    <Compile Remove="Open\**" />
+    <None Remove="Open\**" />
+    <Manifest Include="$(ApplicationManifest)" />
+    <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\TrayDark.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\TrayLight.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The finished icons from the icon review, light and dark, and the map from app ID to picture (tools\icons\make_icons.py). -->
+    <Content Include="Assets\AppIcons\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The day it was built, for Settings → About. -->
+    <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::Now.ToString('yyyy-MM-dd'))" />
+    <!-- Trimming removes the helpers WinRT needs to hand the app's own lists to Windows. -->
+    <TrimmerRootAssembly Include="WinRT.Runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <!-- Only the WinUI part. The full Microsoft.WindowsAppSDK package adds AI parts and made the app 279 MB. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <!-- Pinyin and initials for Chinese names, so "wx" finds 微信. -->
+    <PackageReference Include="ToolGood.Words.Pinyin" Version="3.1.0.4" />
+  </ItemGroup>
+
+  <!-- The list of .NET libraries isn't written again when code starts using one it hadn't before: the library is
+       copied, isn't on the list, and the app fails with FileNotFoundException. So it is written each time. -->
+  <Target Name="FreshDepsFile" BeforeTargets="GeneratePublishDependencyFile">
+    <Delete Files="$(IntermediateOutputPath)$(AssemblyName).deps.json" />
+  </Target>
+
+  <!-- Publishing Launchpad also publishes LaunchpadOpen.exe, compiled ahead of time, into the same folder. -->
+  <Target Name="PublishOpen" AfterTargets="Publish">
+    <!-- Compiling ahead of time uses Visual Studio's C++ linker, which it finds with vswhere.exe from the Visual Studio Installer folder. -->
+    <Exec Command="set &quot;PATH=%PATH%;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(MSBuildProjectDirectory)\Open\LaunchpadOpen.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir.TrimEnd('\'))&quot; --nologo" />
+  </Target>
+</Project>

@@ -1,0 +1,304 @@
+using Launchpad.Model;
+using Launchpad.Search;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using PersonalApps;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+
+namespace Launchpad.Pad;
+
+/// <summary>Right-click menus, Hide, Show and Remove with Undo, and adding files and folders.</summary>
+internal sealed partial class PadWindow
+{
+    /// <summary>Shows the arrow if the pointer is Windows' "wait" one; any other shape is left alone.</summary>
+    private static void ResetWaitCursor()
+    {
+        CursorInfo info = new() { Size = System.Runtime.InteropServices.Marshal.SizeOf<CursorInfo>() };
+        if (GetCursorInfo(ref info) && info.Cursor == LoadCursor(0, 32514)) SetCursor(LoadCursor(0, 32512));
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CursorInfo
+    {
+        public int Size, Flags;
+        public nint Cursor;
+        public int X, Y;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint LoadCursor(nint instance, nint name);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint SetCursor(nint cursor);
+
+    /// <summary>Asks the app to open Settings; the Launchpad closes first.</summary>
+    public event Action<string?>? SettingsWanted;
+
+    /// <summary>An icon changed or was added: the app builds it and redraws.</summary>
+    public event Action<Item>? IconWanted;
+
+    private static MenuFlyoutItem Entry(string word, string? glyph, Action run)
+    {
+        MenuFlyoutItem item = new() { Text = Strings.Get(word) };
+        if (glyph != null) item.Icon = new FontIcon { Glyph = glyph };
+        item.Click += (_, _) => run();
+        return item;
+    }
+
+    private void ShowMenu(MenuFlyout menu, FrameworkElement at, Point where)
+    {
+        Steps.Note("menu");
+        // The theme is applied only when it changed: switching it on every menu made WinUI prepare
+        // every element in the window again.
+        ApplyLook();
+        // Drawn inside the Launchpad, which covers the screen anyway, instead of in a window of its own.
+        menu.ShouldConstrainToRootBounds = true;
+        // Opening a menu leaves Windows' "wait" pointer showing until the mouse moves; it is put back
+        // to the arrow as soon as the menu is open, and again in case WinUI sets it a moment later.
+        menu.Opened += (_, _) =>
+        {
+            ResetWaitCursor();
+            AfterFrames(2, ResetWaitCursor);
+            After(300, ResetWaitCursor);
+        };
+        menu.ShowAt(at, new FlyoutShowOptions { Position = where });
+    }
+
+    /// <summary>
+    /// An item: Open, Run as admin (apps and .exe files), Open location, Rename, Edit icon, then Hide
+    /// (apps found automatically) and Remove. A folder: Open, Rename, Remove folder. An app in the
+    /// hidden apps' panel: Open, Show, Remove.
+    /// </summary>
+    private void ShowItemMenu(Tile tile, Point where)
+    {
+        if (_drag != null || _board.Get(tile.Id) is not { } item) return;
+        MenuFlyout menu = new();
+        string typed = _search.Text;
+        if (HiddenOpen && _folderTiles.TryGetValue(item.Id, out Tile? inPanel) && inPanel == tile)
+        {
+            menu.Items.Add(Entry("Open", Glyphs.Open, () => Launch(item, "")));
+            menu.Items.Add(Entry("Show", "", () => ShowHidden(item.Id))); // an eye
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Entry("Remove", Glyphs.Delete, () => WithUndo("Removed", () => _board.Remove(item.Id))));
+            ShowMenu(menu, tile.Block, where);
+            return;
+        }
+        if (item.Kind == ItemKind.Folder)
+        {
+            menu.Items.Add(Entry("Open", Glyphs.Open, () => OpenFolder(item.Id)));
+            menu.Items.Add(Entry("Rename", Glyphs.Rename, () => RenameFromMenu(tile, item)));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Entry("RemoveFolder", Glyphs.Delete, () => WithUndo("Removed", () => _board.Dissolve(item.Id))));
+            ShowMenu(menu, tile.Block, where);
+            return;
+        }
+        menu.Items.Add(Entry("Open", Glyphs.Open, () => Launch(item, typed)));
+        if (item.CanRunAsAdmin)
+        {
+            menu.Items.Add(Entry("RunAsAdmin", "", () =>
+            {
+                Apps.Launch(item.Id, item.Path, admin: true);
+                Usage.Opened(item.Id, typed);
+                Seen(item);
+                Close(returnFocus: false);
+            }));
+        }
+        if (item.Path != null) menu.Items.Add(Entry("OpenLocation", "", () => OpenLocation(item)));
+        menu.Items.Add(Entry("Rename", Glyphs.Rename, () => RenameFromMenu(tile, item)));
+        menu.Items.Add(Entry("EditIcon", Glyphs.Edit, () => EditIcon(tile, item)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        // Hide keeps an app listed with the hidden ones; Remove takes it off the Launchpad for good
+        // (the app itself stays installed).
+        if (item.IsAutomatic) menu.Items.Add(Entry("Hide", Glyphs.Hide, () => WithUndo("Hidden", () => _board.Hide(item.Id))));
+        menu.Items.Add(Entry("Remove", Glyphs.Delete, () => WithUndo("Removed", () => _board.Remove(item.Id))));
+        ShowMenu(menu, tile.Block, where);
+    }
+
+    private void RenameFromMenu(Tile tile, Item item)
+    {
+        if (item.Kind == ItemKind.Folder && _openFolder == item.Id)
+        {
+            BeginRenameFolder();
+            return;
+        }
+        if (_resultsShown)
+        {
+            _search.Text = "";
+            ShowResults(false);
+        }
+        DispatcherQueue.Post(() =>
+        {
+            if (BringIntoView(item.Id) is { } shown) BeginRenameTile(shown);
+        });
+    }
+
+    /// <summary>
+    /// Shows an item where it is kept, its folder opened or its page in view, and returns its tile
+    /// there. Renaming a search result put the name box on its page even when that wasn't the one in
+    /// view: typing went into a box nobody could see (a review's finding, 26 Nov 2026).
+    /// </summary>
+    private Tile? BringIntoView(string id)
+    {
+        if (!IsOpen || _closing) return null;
+        if (_openFolder != null && _folderTiles.TryGetValue(id, out Tile? inPanel)) return inPanel;
+        if (_board.FolderOf(id) is { } folder)
+        {
+            // Its own page first, so the panel grows out of the folder's icon.
+            JumpToPage(_board.Find(folder).Page);
+            OpenFolder(folder);
+            int at = FolderSlots().FindIndex(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase));
+            TurnFolderPage(at / FolderPerPage);
+            return _folderTiles.GetValueOrDefault(id);
+        }
+        int page = _board.Find(id).Page;
+        if (page < 0) return null;
+        if (_openFolder != null) CloseFolder();
+        JumpToPage(page);
+        return _tiles.GetValueOrDefault(id);
+    }
+
+    /// <summary>Empty space: Add file, Add folder, New folder, Hidden (when something is), Settings.</summary>
+    private void ShowSpaceMenu(Point where)
+    {
+        if (_drag != null) return;
+        MenuFlyout menu = new();
+        menu.Items.Add(Entry("AddFile", "", () => _ = AddAsync(folder: false)));
+        menu.Items.Add(Entry("AddFolder", "", () => _ = AddAsync(folder: true)));
+        menu.Items.Add(Entry("NewFolder", "", () =>
+        {
+            if (_openFolder != null) CloseFolder(animate: false);
+            string id = _board.NewFolder(_page);
+            _board.Save();
+            PlaceTiles(animate: true);
+            (int page, _) = _board.Find(id);
+            GoToPage(page);
+            OpenFolder(id, rename: true);
+        }));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        if (_board.HiddenCount > 0) menu.Items.Add(Entry("Hidden", Glyphs.Hide, () => OpenFolder(HiddenPanel)));
+        menu.Items.Add(Entry("Settings", Glyphs.Settings, () => OpenSettings(null)));
+        // On the stage (the same size and place as the root), so the menu takes the Launchpad's theme.
+        ShowMenu(menu, _stage, where);
+    }
+
+    /// <summary>A This PC row: Open, Open location, Copy path, Add to Launchpad.</summary>
+    private void ShowPcMenu(Ranked r, FrameworkElement row, Point where, Action open, Action location)
+    {
+        MenuFlyout menu = new();
+        string path = r.Hit.FullPath;
+        menu.Items.Add(Entry("Open", Glyphs.Open, open));
+        menu.Items.Add(Entry("OpenLocation", "", location));
+        menu.Items.Add(Entry("CopyPath", Glyphs.Copy, () =>
+        {
+            DataPackage data = new();
+            data.SetText(path);
+            Clipboard.SetContent(data);
+            ShowToast(Strings.Get("Copied"));
+        }));
+        menu.Items.Add(Entry("AddToLaunchpad", Glyphs.Add, () => AddPath(path)));
+        ShowMenu(menu, row, where);
+    }
+
+    public void OpenSettings(string? page)
+    {
+        Close(animate: false, returnFocus: false);
+        SettingsWanted?.Invoke(page);
+    }
+
+    /// <summary>A hidden app shown again, at the end of the last page; the panel closes once none are left.</summary>
+    private void ShowHidden(string id) => WithUndo("Shown", () => _board.Unhide(id));
+
+    /// <summary>Hide, Show and Remove show a toast with Undo for about 6 seconds.</summary>
+    private void WithUndo(string word, Action change)
+    {
+        Steps.Note("change with Undo: " + word);
+        string before = _board.Snapshot();
+        change();
+        _board.Save();
+        PlaceTiles(animate: true);
+        if (_openFolder != null && PanelData(_openFolder) == null) CloseFolder();
+        else if (_openFolder != null) LayoutFolder(animate: true);
+        if (_resultsShown) ShowLocal(_search.Text);
+        ShowToast(Strings.Get(word), Strings.Get("Undo"), () =>
+        {
+            HashSet<string> had = new(_board.Items.Keys, StringComparer.OrdinalIgnoreCase);
+            _board.Restore(before);
+            _board.Save();
+            PlaceTiles(animate: true);
+            if (_openFolder != null) LayoutFolder(animate: true);
+            // A removed file, folder or link is made again, without its icon: it came back as an empty
+            // plate (a review's finding, 26 Nov 2026). The icon is still kept, so it shows at once.
+            foreach (Item again in _board.Items.Values.Where(i => !had.Contains(i.Id) && i.ShellName != null).ToList()) IconWanted?.Invoke(again);
+        });
+    }
+
+    /// <summary>Add file and Add folder open Windows' picker on top of the Launchpad.</summary>
+    private async Task AddAsync(bool folder)
+    {
+        using IDisposable keep = KeepOpen();
+        try
+        {
+            string? path;
+            if (folder)
+            {
+                FolderPicker picker = new();
+                picker.FileTypeFilter.Add("*");
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
+                StorageFolder? chosen = await picker.PickSingleFolderAsync();
+                path = chosen?.Path;
+            }
+            // Windows' own dialog, which hands back a chosen shortcut itself rather than what it points to.
+            else path = FilePicker.PickFile(Handle);
+            if (path != null) AddPath(path);
+        }
+        catch (Exception e)
+        {
+            ThisApp.Log($"add: {e}");
+        }
+    }
+
+    /// <summary>Keeps a file or folder in the Launchpad, at the end of the last page, and shows where it went.</summary>
+    public void AddPath(string path)
+    {
+        string id = _board.Add(path);
+        _board.Save();
+        if (_resultsShown) _search.Text = "";
+        PlaceTiles(animate: true);
+        (int page, _) = _board.Find(id);
+        if (page >= 0) GoToPage(page);
+        if (_board.Get(id) is { } item)
+        {
+            IconWanted?.Invoke(item);
+            SelectTile(id);
+        }
+    }
+
+    /// <summary>
+    /// A file or folder from Explorer's Add to Launchpad or dropped from Explorer. Open, it shows
+    /// where it went; closed, it joins the end quietly and is there next time.
+    /// </summary>
+    public void AddFromOutside(string path, int page = -1, int index = -1)
+    {
+        if (IsOpen && page < 0)
+        {
+            AddPath(path);
+            return;
+        }
+        string id = _board.Add(path);
+        if (page >= 0)
+        {
+            _board.Take(id);
+            _board.Insert(page, index, id);
+        }
+        _board.Save();
+        PlaceTiles(animate: IsOpen);
+        if (_board.Get(id) is { } item) IconWanted?.Invoke(item);
+    }
+}

@@ -1,0 +1,210 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using static Launchpad.Model.Native;
+
+namespace Launchpad.Model;
+
+/// <summary>
+/// One thread kept for the shell's COM objects, which want a single-threaded apartment. The Apps
+/// folder, icons and launching all run here, so the window's thread never waits on the shell.
+/// It sleeps while there is nothing to do.
+/// </summary>
+internal static class ShellThread
+{
+    private static readonly BlockingCollection<Action> Jobs = Start("shell");
+    /// <summary>
+    /// The icons in search results are read on a thread of their own: a file on a slow or missing
+    /// drive can take seconds, and opening a result must not wait behind it.
+    /// </summary>
+    private static readonly BlockingCollection<Action> IconJobs = Start("icons");
+
+    private static BlockingCollection<Action> Start(string name)
+    {
+        BlockingCollection<Action> jobs = new();
+        Thread thread = new(() =>
+        {
+            foreach (Action job in jobs.GetConsumingEnumerable())
+            {
+                try
+                {
+                    job();
+                }
+                catch (Exception e)
+                {
+                    PersonalApps.ThisApp.Log($"{name}: {e}");
+                }
+            }
+        }) { IsBackground = true, Name = name };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return jobs;
+    }
+
+    public static void PostIcon(Action job) => IconJobs.Add(job);
+
+    public static void Post(Action job) => Jobs.Add(job);
+
+    public static Task<T> Run<T>(Func<T> job)
+    {
+        TaskCompletionSource<T> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Jobs.Add(() =>
+        {
+            try
+            {
+                done.SetResult(job());
+            }
+            catch (Exception e)
+            {
+                done.SetException(e);
+            }
+        });
+        return done.Task;
+    }
+}
+
+/// <summary>An app from Windows' Apps folder, the same list as Start's All apps.</summary>
+internal sealed record AppEntry(string Parsing, string Name, string? Target)
+{
+    /// <summary>Store apps are named PackageFamily!App.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsStore => Parsing.Contains('!') && !Parsing.Contains('\\');
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Id => "app:" + Parsing;
+
+    /// <summary>A classic app's own file, found while the Apps folder is read (on the shell thread, not the window's).</summary>
+    public string? File { get; init; }
+}
+
+internal static class Apps
+{
+    private static readonly string[] SkipWords = { "uninstall", "卸载", "readme", "read me", "help", "帮助", "documentation", "manual", "website", "web site", "license", "release notes", "changelog" };
+    private static readonly string[] SkipEndings = { ".url", ".txt", ".chm", ".htm", ".html", ".pdf", ".rtf", ".md", ".ini", ".log", ".hlp", ".xml" };
+
+    /// <summary>Every app in shell:AppsFolder, leaving out uninstallers, help and readme files and website links. Runs on the shell thread.</summary>
+    public static List<AppEntry> Scan()
+    {
+        List<AppEntry> found = new();
+        Guid iid = IidShellItem;
+        if (SHCreateItemFromParsingName("shell:AppsFolder", 0, ref iid, out object folderObject) != 0) return found;
+        IShellItem folder = (IShellItem)folderObject;
+        Guid bhid = BhidEnumItems, enumIid = IidEnumShellItems;
+        if (folder.BindToHandler(0, ref bhid, ref enumIid, out nint enumPointer) != 0) return found;
+        IEnumShellItems items = (IEnumShellItems)Marshal.GetObjectForIUnknown(enumPointer);
+        Marshal.Release(enumPointer);
+        IShellItem[] one = new IShellItem[1];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        string self = Environment.ProcessPath ?? "";
+        while (items.Next(1, one, out uint fetched) == 0 && fetched == 1)
+        {
+            IShellItem item = one[0];
+            if (item == null) break;
+            try
+            {
+                string? name = Display(item, SigdnNormalDisplay);
+                string? parsing = Display(item, SigdnParentRelativeParsing);
+                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(parsing)) continue;
+                string? target = null;
+                if (item is IShellItem2 item2)
+                {
+                    PropertyKey key = LinkTargetParsingPath;
+                    if (item2.GetString(ref key, out nint p) == 0) target = TakeString(p);
+                }
+                if (!Wanted(name, parsing, target)) continue;
+                if (target != null && string.Equals(target, self, StringComparison.OrdinalIgnoreCase)) continue;
+                if (seen.Add(parsing))
+                {
+                    AppEntry entry = new(parsing, name, target);
+                    found.Add(entry.IsStore ? entry : entry with { File = FileOf(entry) });
+                }
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(item);
+            }
+        }
+        Marshal.ReleaseComObject(items);
+        Marshal.ReleaseComObject(folder);
+        return found;
+    }
+
+    private static bool Wanted(string name, string parsing, string? target)
+    {
+        string lower = name.ToLowerInvariant();
+        bool store = parsing.Contains('!') && !parsing.Contains('\\');
+        if (parsing.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
+        string ending = (target ?? parsing).ToLowerInvariant();
+        if (SkipEndings.Any(ending.EndsWith)) return false;
+        if (ending.Contains("unins") && ending.EndsWith(".exe")) return false;
+        // Store apps are real apps whatever they are called ("Get Help" is one).
+        if (!store && SkipWords.Any(lower.Contains)) return false;
+        if (lower == "launchpad") return false;
+        return true;
+    }
+
+    public static string? Display(IShellItem item, uint kind) =>
+        item.GetDisplayName(kind, out nint p) == 0 ? TakeString(p) : null;
+
+    /// <summary>Opens an app, file, folder or link the way Explorer would. <paramref name="admin"/> runs it as administrator.</summary>
+    public static void Launch(string id, string? fallbackPath, bool admin)
+    {
+        ShellThread.Post(() =>
+        {
+            ShellExecuteInfo info = new() { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), nShow = 1, lpVerb = admin ? "runas" : null };
+            nint pidl = 0;
+            if (id.StartsWith("app:"))
+            {
+                // Classic and Store apps both start through their own shell item, one path for both kinds.
+                if (SHParseDisplayName("shell:AppsFolder\\" + id[4..], 0, out pidl, 0, out _) == 0)
+                {
+                    info.fMask = 0x0000000C; // SEE_MASK_INVOKEIDLIST
+                    info.lpIDList = pidl;
+                }
+                else info.lpFile = fallbackPath;
+            }
+            else if (id.StartsWith("path:")) info.lpFile = id[5..];
+            else if (id.StartsWith("url:")) info.lpFile = id[4..];
+            if (info.lpFile == null && info.lpIDList == 0) return;
+            if (!ShellExecuteEx(ref info)) PersonalApps.ThisApp.Log($"launch failed: {id} {Marshal.GetLastWin32Error()}");
+            if (pidl != 0) CoTaskMemFree(pidl);
+        });
+    }
+
+    /// <summary>Opens Explorer with the file or folder selected.</summary>
+    public static void ShowInFolder(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path) || File.Exists(path))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        catch (Exception e)
+        {
+            PersonalApps.ThisApp.Log($"open location: {e.Message}");
+        }
+    }
+
+    /// <summary>A classic app's own file, from its shortcut or from a known-folder path such as {6D809377-...}\App\App.exe.</summary>
+    public static string? FileOf(AppEntry app)
+    {
+        if (app.Target != null && File.Exists(app.Target)) return app.Target;
+        string p = app.Parsing;
+        if (p.Length > 38 && p[0] == '{' && p[37] == '}')
+        {
+            if (Guid.TryParse(p[1..37], out Guid folder) && SHGetKnownFolderPath(folder, 0, 0, out nint path) == 0)
+            {
+                string? root = TakeString(path);
+                if (root != null)
+                {
+                    string full = Path.Combine(root, p[39..]);
+                    if (File.Exists(full)) return full;
+                }
+            }
+        }
+        if (File.Exists(p)) return p;
+        return null;
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([In, MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint flags, nint token, out nint path);
+}

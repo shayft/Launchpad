@@ -1,0 +1,320 @@
+using Launchpad.Model;
+
+namespace Launchpad.Search;
+
+/// <summary>A This PC result with its score, part by part, for the Alt breakdown.</summary>
+public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind)
+{
+    public double Bracket => Math.Max(0.1, 1 + You + Recent + Place + Kind);
+    public double Score => Match * Bracket;
+}
+
+/// <summary>
+/// What Launchpad remembers about use: what was opened through it, with what text typed, and
+/// Windows' Recent files list. It lives only on this PC.
+/// </summary>
+internal static class Usage
+{
+    private const int MaxHistory = 5000;
+    private static List<HistoryEntry> _history = new();
+    /// <summary>The same entries by what was opened, so scoring hundreds of results doesn't read the whole history for each.</summary>
+    private static Dictionary<string, List<HistoryEntry>> _byKey = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> Recent = new(StringComparer.OrdinalIgnoreCase);
+    private static FileSystemWatcher? _watcher;
+    private static readonly object Gate = new();
+
+    public static void Load()
+    {
+        _history = Store.LoadHistory();
+        Reindex();
+        string folder = Environment.GetFolderPath(Environment.SpecialFolder.Recent);
+        Task.Run(() =>
+        {
+            try
+            {
+                foreach (string link in Directory.EnumerateFiles(folder, "*.lnk"))
+                    lock (Gate) Recent.Add(Path.GetFileNameWithoutExtension(link));
+                _watcher = new FileSystemWatcher(folder, "*.lnk") { NotifyFilter = NotifyFilters.FileName };
+                _watcher.Created += (_, e) => { lock (Gate) Recent.Add(Path.GetFileNameWithoutExtension(e.Name ?? "")); };
+                _watcher.Renamed += (_, e) => { lock (Gate) Recent.Add(Path.GetFileNameWithoutExtension(e.Name ?? "")); };
+                _watcher.EnableRaisingEvents = true;
+            }
+            catch (Exception e)
+            {
+                PersonalApps.ThisApp.Log($"recent files: {e.Message}");
+            }
+        });
+    }
+
+    public static void Opened(string key, string typed)
+    {
+        _history.Add(new HistoryEntry { K = key, T = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Q = typed.Trim().ToLowerInvariant() });
+        if (_history.Count > MaxHistory) _history.RemoveRange(0, _history.Count - MaxHistory);
+        Reindex();
+        Store.SaveHistory(new List<HistoryEntry>(_history));
+    }
+
+    public static void Clear()
+    {
+        _history.Clear();
+        Reindex();
+        Store.SaveHistory(new List<HistoryEntry>());
+    }
+
+    private static void Reindex()
+    {
+        Dictionary<string, List<HistoryEntry>> byKey = new(StringComparer.OrdinalIgnoreCase);
+        foreach (HistoryEntry entry in _history)
+        {
+            if (!byKey.TryGetValue(entry.K, out List<HistoryEntry>? list)) byKey[entry.K] = list = new();
+            list.Add(entry);
+        }
+        _byKey = byKey;
+    }
+
+    /// <summary>
+    /// Each open through Launchpad +0.3, halving every 14 days (at most 1.2), and +0.8 when what has
+    /// been typed so far begins an earlier search after which this was opened.
+    /// </summary>
+    public static double You(string key, string typed)
+    {
+        double opens = 0;
+        bool searched = false;
+        string q = typed.Trim().ToLowerInvariant();
+        long now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        if (!_byKey.TryGetValue(key, out List<HistoryEntry>? entries)) return 0;
+        foreach (HistoryEntry entry in entries)
+        {
+            double days = (now - entry.T) / 86_400_000.0;
+            opens += 0.3 * Math.Pow(0.5, days / 14);
+            if (q.Length > 0 && entry.Q.StartsWith(q, StringComparison.Ordinal)) searched = true;
+        }
+        return Math.Min(1.2, opens) + (searched ? 0.8 : 0);
+    }
+
+    /// <summary>Files opened through Launchpad whose names match, so anything opened lately is always a candidate.</summary>
+    public static IEnumerable<string> PathsMatching(string typed)
+    {
+        string q = typed.Trim();
+        return _byKey.Keys.Where(k => k.Length > 2 && k[1] == ':' && Path.GetFileName(k).Contains(q, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static bool IsRecent(string fileName)
+    {
+        lock (Gate) return Recent.Contains(fileName);
+    }
+}
+
+internal static class Ranker
+{
+    private static readonly string[] GoodKinds = { ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic" };
+    private static readonly string[] JunkKinds = { ".dll", ".sys", ".tmp", ".log", ".cache", ".pyc", ".obj", ".pdb" };
+    private static readonly string[] BuildFolders = { "bin", "obj", "build", "dist", "target" };
+
+    private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    /// <summary>Where Windows is, asked rather than taken to be C:\Windows.</summary>
+    private static readonly string WindowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows) is { Length: > 0 } w ? w : @"C:\Windows";
+    private static readonly string[] HomeFolders =
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        Downloads(),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+    };
+
+    /// <summary>The Downloads folder, wherever it was moved to (.NET has no name for it).</summary>
+    private static string Downloads()
+    {
+        if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, 0, out nint path) == 0)
+        {
+            try
+            {
+                if (System.Runtime.InteropServices.Marshal.PtrToStringUni(path) is { Length: > 0 } found) return found;
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeCoTaskMem(path);
+            }
+        }
+        return Path.Combine(Profile, "Downloads");
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.In, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, nint token, out nint path);
+    private static readonly string[] ProgramFolders =
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        Path.Combine(Profile, "AppData"),
+    };
+
+    /// <summary>
+    /// The folders that keep clutter out, added to every query. Hidden and system files are left out
+    /// after the results come back instead (see <see cref="SearchAsync"/>): Everything doesn't index
+    /// attributes by default, and asking it for !attrib:H made a two-letter search take 1 to 1.5 s per query.
+    /// </summary>
+    public static string Exclusions(IEnumerable<string> skip)
+    {
+        string text = $"!\"{WindowsFolder.TrimEnd('\\')}\\\" !\"\\$Recycle.Bin\\\" !\"\\System Volume Information\\\" !\"\\AppData\\Local\\Temp\\\" !\"\\node_modules\\\" !\"\\.git\\\" !\"\\__pycache__\\\"";
+        foreach (string folder in skip) text += $" !\"{folder.TrimEnd('\\')}\\\"";
+        return text;
+    }
+
+    /// <summary>The This PC rows shown at first; Show more shows them all.</summary>
+    public const int FirstRows = 15;
+
+    /// <summary>
+    /// Asks Everything for candidates four ways, then scores them by how well the name matches and by
+    /// how the files are used, best first: not hidden or system files, not ones that have gone
+    /// (Everything's index can lag behind a deletion), and not the paths in <paramref name="shownAbove"/>
+    /// (the Launchpad section shows them already). The best <see cref="FirstRows"/> and one more, so
+    /// Show more knows there are more; or, for Show more, all of them, up to 2,000 from each query
+    /// instead of 200 (Everything takes no longer over them). Null when Everything isn't running. The
+    /// queries take about 25 ms each and are given up when the text changes. Everything after the
+    /// queries runs off the window thread.
+    /// </summary>
+    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false)
+    {
+        int max = all ? 2000 : 200;
+        string words = Clean(typed);
+        if (words.Length == 0) return new();
+        string first = words.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+        // Each word in quotes, so it is only ever text to find: unquoted, "content:" made Everything read
+        // inside every file, and "size:", "dupe:" and the like started its other slow searches.
+        string quoted = string.Join(' ', words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => $"\"{w}\""));
+        string exclude = Exclusions(settings.Skip);
+        // Settings may change these lists while the ranking runs on another thread.
+        string[] boost = settings.Boost.ToArray();
+        string places = string.Join("|", new[] { Profile }.Concat(boost).Select(f => $"\"{f.TrimEnd('\\')}\\\""));
+        Task<List<Hit>?>[] asks =
+        {
+            Everything.QueryAsync($"startwith:\"{first}\" {exclude}", Everything.SortName, max, stale),
+            Everything.QueryAsync($"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest, max, stale),
+            Everything.QueryAsync($"{quoted} {exclude}", Everything.SortModifiedNewest, max, stale),
+            // Most often opened: only things Everything has a run count for. Asked first, as Everything
+            // works through a search from the left: 27 ms of processor time instead of 100 with the
+            // words before it (measured 1 Dec 2026).
+            Everything.QueryAsync($"runcount:>0 {quoted} {exclude}", Everything.SortRunCountMost, max, stale),
+        };
+        List<Hit>?[] answers = await Task.WhenAll(asks).ConfigureAwait(false);
+        if (answers.All(a => a == null)) return null;
+        if (stale()) return new();
+        Dictionary<string, Hit> pool = new(StringComparer.OrdinalIgnoreCase);
+        foreach (List<Hit>? list in answers)
+            foreach (Hit hit in list ?? new())
+                pool.TryAdd(hit.FullPath, hit);
+        // Files opened through Launchpad are candidates even when Everything didn't find them; they
+        // were just found on the disk, so they skip the check below.
+        HashSet<string> fromHistory = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in Usage.PathsMatching(typed))
+        {
+            if (pool.ContainsKey(path)) continue;
+            try
+            {
+                if (File.Exists(path)) pool[path] = new Hit(Path.GetFileName(path), Path.GetDirectoryName(path) ?? "", false, File.GetLastWriteTime(path), 0);
+                else if (Directory.Exists(path)) pool[path] = new Hit(Path.GetFileName(path), Path.GetDirectoryName(path) ?? "", true, Directory.GetLastWriteTime(path), 0);
+                else continue;
+                fromHistory.Add(path);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        List<Ranked> ranked = new(pool.Count);
+        foreach (Hit hit in pool.Values)
+        {
+            Ranked r = Score(hit, typed, boost);
+            if (r.Match > 0) ranked.Add(r);
+        }
+        // Ties go to the shorter path.
+        ranked = ranked.OrderByDescending(r => r.Score).ThenBy(r => r.Hit.FullPath.Length).ToList();
+        bool Keep(Ranked r)
+        {
+            string path = r.Hit.FullPath;
+            return (shownAbove == null || !shownAbove.Contains(path)) && (fromHistory.Contains(path) || Shows(path));
+        }
+        if (all)
+        {
+            // A disk lookup for each, on four threads. (Not PLINQ: it brings a library of its own.)
+            bool[] keep = new bool[ranked.Count];
+            int next = -1;
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+            {
+                for (int i = Interlocked.Increment(ref next); i < keep.Length && !stale(); i = Interlocked.Increment(ref next)) keep[i] = Keep(ranked[i]);
+            }))).ConfigureAwait(false);
+            return ranked.Where((_, i) => keep[i]).ToList();
+        }
+        // From the top until the rows are full: a few disk lookups (about 2 ms), not one for each of up
+        // to 800 candidates.
+        List<Ranked> kept = new(FirstRows + 1);
+        foreach (Ranked r in ranked)
+        {
+            if (stale()) return new();
+            if (!Keep(r)) continue;
+            kept.Add(r);
+            if (kept.Count > FirstRows) break;
+        }
+        return kept;
+    }
+
+    /// <summary>
+    /// False for a hidden or system file or folder, and for one that is gone; true when its attributes
+    /// can't be read for another reason (an offline drive, no access), as Everything listed it.
+    /// </summary>
+    private static bool Shows(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & (FileAttributes.Hidden | FileAttributes.System)) == 0;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Everything's own syntax characters would change the search, so they are left out.</summary>
+    private static string Clean(string typed) =>
+        string.Join(' ', new string(typed.Where(c => c is not ('"' or '<' or '>' or '|' or '!' or '*' or '?')).ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    public static Ranked Score(Hit hit, string typed, Settings settings) => Score(hit, typed, settings.Boost);
+
+    private static Ranked Score(Hit hit, string typed, IEnumerable<string> boost)
+    {
+        NameKey key = NameKey.Of(hit.Name, !hit.IsFolder, pinyin: false);
+        double match = Match.Score(typed, key, hit.Folder);
+        string full = hit.FullPath;
+
+        double you = Usage.You(full, typed) + Math.Min(0.3, hit.RunCount * 0.1);
+        you = Math.Min(2, you);
+
+        double recent;
+        if (Usage.IsRecent(hit.Name)) recent = 0.6;
+        else
+        {
+            TimeSpan age = DateTime.Now - hit.Modified;
+            recent = hit.Modified.Date == DateTime.Today ? 0.4 : age.TotalDays < 7 ? 0.2 : age.TotalDays < 31 ? 0.1 : 0;
+        }
+
+        double place = 0;
+        if (HomeFolders.Concat(boost).Any(f => Under(full, f))) place += 0.4;
+        string[] parts = full.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (ProgramFolders.Any(f => Under(full, f)) || parts.Any(p => BuildFolders.Contains(p, StringComparer.OrdinalIgnoreCase))) place -= 0.5;
+        int depth = parts.Length - 1;
+        if (depth > 5) place -= Math.Min(0.3, 0.05 * (depth - 5));
+
+        double kind = 0;
+        string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
+        if (hit.IsFolder || GoodKinds.Contains(ext)) kind = 0.2;
+        else if (JunkKinds.Contains(ext)) kind = -0.4;
+        return new Ranked(hit, match, you, recent, place, kind);
+    }
+
+    private static bool Under(string path, string folder) =>
+        folder.Length > 0 && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+}

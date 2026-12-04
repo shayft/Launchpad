@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Quick tests of the layout code: where items go, folders, hiding, grids, apps that leave and come
+    back, saving, and name matching. They run in a few seconds, without a window, and never touch the
+    daily data (files go to a temporary folder). How to run them: README, Build, run and test.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <RootNamespace>Launchpad.Tests</RootNamespace>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The app's own files, compiled in as they are; Stubs.cs stands in for the two WinUI helpers they call. -->
+    <Compile Include="..\..\Shared\SafeFile.cs;..\..\Model\Board.cs;..\..\Model\Store.cs;..\..\Model\Apps.cs;..\..\Model\Icons.cs;..\..\Model\Native.cs;..\..\Search\Match.cs;..\..\Search\Ranker.cs;..\..\Search\Everything.cs;..\..\Pad\Metrics.cs" Link="App\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ToolGood.Words.Pinyin" Version="3.1.0.4" />
+  </ItemGroup>
+</Project>

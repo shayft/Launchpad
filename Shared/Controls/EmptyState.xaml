@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<UserControl
+    x:Class="PersonalApps.Controls.EmptyState"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:pa="using:PersonalApps.Controls"
+    HorizontalAlignment="Center"
+    VerticalAlignment="Center">
+    <StackPanel Padding="24,32" Spacing="8">
+        <pa:NavIcon x:Name="Picture" Margin="0,0,0,8" HorizontalAlignment="Center" Size="40" />
+        <TextBlock x:Name="TitleText" HorizontalAlignment="Center" Style="{StaticResource PaSubtitle}" TextAlignment="Center" />
+        <TextBlock x:Name="LineText" HorizontalAlignment="Center" Foreground="{ThemeResource PaInkMuted}" TextAlignment="Center" TextWrapping="Wrap" />
+        <Button x:Name="ActionButton" Margin="0,12,0,0" HorizontalAlignment="Center" Visibility="Collapsed" />
+    </StackPanel>
+</UserControl>

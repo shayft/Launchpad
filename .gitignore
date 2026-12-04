@@ -1,0 +1,10 @@
+# Build output
+bin/
+obj/
+publish/
+*.user
+*.binlog
+error.log
+
+# Shortcuts hold absolute paths
+*.lnk

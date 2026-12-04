@@ -1,0 +1,555 @@
+using Launchpad.Model;
+using Launchpad.Search;
+
+// Quick tests of the layout code (Board, Store, Match), without a window. One line per test, "ok" or
+// "FAIL"; the exit code is the number that failed. Files go to a folder under %TEMP%, removed at the end.
+
+int failed = 0, passed = 0;
+System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+
+void Test(string name, Action body)
+{
+    try
+    {
+        body();
+        passed++;
+        Console.WriteLine($"  ok    {name}");
+    }
+    catch (Exception e)
+    {
+        failed++;
+        Console.WriteLine($"  FAIL  {name}: {e.Message}");
+    }
+}
+
+static void Is<T>(T expected, T actual, string what)
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new Exception($"{what}: expected {expected}, got {actual}");
+}
+
+static void True(bool condition, string what)
+{
+    if (!condition) throw new Exception(what);
+}
+
+// Apps as Windows lists them: classic apps whose names are their ids.
+static List<AppEntry> Apps(IEnumerable<string> names) => names.Select(n => new AppEntry(n, n, null)).ToList();
+static string[] Names(string prefix, int count) => Enumerable.Range(0, count).Select(i => $"{prefix}{i:00}").ToArray();
+static string Id(string name) => "app:" + name;
+static string Show(IEnumerable<string> ids) => string.Join(" ", ids.Select(x => x.Replace("app:", "")));
+static string Counts(Board b) => string.Join(" ", b.Layout.Pages.Select(p => p.Count));
+
+// A first start: every app placed A to Z.
+static Board Fresh(params string[] names)
+{
+    Board b = new(new Settings());
+    b.Load(null, Apps(names));
+    return b;
+}
+
+// A saved layout of pages of names, with these apps installed.
+static Board Saved(string grid, string[][] pages, IEnumerable<string>? installed = null, Action<LayoutData>? more = null)
+{
+    LayoutData layout = new() { Grid = grid, Pages = pages.Select(p => p.Select(Id).ToList()).ToList() };
+    more?.Invoke(layout);
+    Board b = new(new Settings());
+    b.Load(layout, Apps(installed ?? pages.SelectMany(p => p)));
+    return b;
+}
+
+Console.WriteLine("Placing");
+Test("the first start puts every app A to Z, Chinese names by their pinyin", () =>
+{
+    Board b = Fresh("Zeta", "alpha", "微信", "Beta");
+    Is("alpha Beta 微信 Zeta", Show(b.Layout.Pages[0]), "order");
+    True(!b.Layout.New.Any(), "none of them is new");
+});
+Test("pages fill in order, 35 to a page", () => Is("35 5", Counts(Fresh(Names("A", 40))), "pages"));
+Test("an app installed later goes to the end of the last page and is new", () =>
+{
+    string[] names = Names("A", 40);
+    Board b = Fresh(names);
+    b.Merge(Apps(names.Append("Late")));
+    Is(Id("Late"), b.Layout.Pages[^1][^1], "last item");
+    True(b.IsNew(Id("Late")), "it is new");
+    b.Merge(Apps(names.Append("Late")));
+    Is(1, b.Layout.New.Count, "read again, it is new once");
+    True(b.Opened(Id("Late")) && !b.IsNew(Id("Late")), "opened, it isn't new any more");
+    True(!b.Opened(Id("Late")), "and opening it again changes nothing");
+});
+Test("on a full last page, a new app starts a new page", () =>
+{
+    string[] names = Names("A", 35);
+    Board b = Fresh(names);
+    b.Merge(Apps(names.Append("Late")));
+    Is("35 1", Counts(b), "pages");
+});
+Test("an app put on a full page pushes that page's last item to the start of the next", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Take(Id("A39"));
+    b.Insert(0, 0, Id("A39"));
+    Is(Id("A39"), b.Layout.Pages[0][0], "first on page 1");
+    Is(Id("A34"), b.Layout.Pages[1][0], "first on page 2");
+    Is("35 5", Counts(b), "pages");
+});
+Test("a page left empty goes; one page always stays", () =>
+{
+    Board b = Fresh(Names("A", 37));
+    b.Take(Id("A35"));
+    b.Take(Id("A36"));
+    b.Normalize();
+    Is("35", Counts(b), "pages");
+    foreach (string id in b.Layout.Pages[0].ToList()) b.Take(id);
+    b.Normalize();
+    Is("0", Counts(b), "pages");
+});
+
+Console.WriteLine("Folders");
+Test("one app dropped on another: a folder called Folder in the target's place", () =>
+{
+    Board b = Fresh("A", "B", "C", "D");
+    string? folder = b.Combine(Id("B"), Id("D"));
+    Is("folder:1", folder, "folder");
+    Is("A folder:1 C", Show(b.Layout.Pages[0]), "page");
+    Is("B D", Show(b.Folder("folder:1")!.Items), "inside");
+    Is("Folder", b.Folder("folder:1")!.Name, "name");
+    Is("Folder", b.Get("folder:1")!.Name, "shown name");
+});
+Test("an app dropped on a folder joins it at the end; a folder can't go into a folder", () =>
+{
+    Board b = Fresh("A", "B", "C", "D");
+    b.Combine(Id("B"), Id("D"));
+    Is("folder:1", b.Combine("folder:1", Id("A")), "joined");
+    Is("B D A", Show(b.Folder("folder:1")!.Items), "inside");
+    Is("folder:1 C", Show(b.Layout.Pages[0]), "page");
+    b.Combine(Id("C"), Id("A"));
+    Is(null, b.Combine(Id("C"), "folder:1"), "folder into folder");
+});
+Test("a folder left with one app gives way to it, in the folder's place", () =>
+{
+    Board b = Fresh("A", "B", "C", "D");
+    b.Combine(Id("B"), Id("D"));
+    b.Take(Id("B"));
+    Is("A D C", Show(b.Layout.Pages[0]), "page");
+    True(b.Folder("folder:1") == null && b.Get("folder:1") == null, "the folder is gone");
+});
+Test("Remove folder puts its apps where it was", () =>
+{
+    Board b = Fresh("A", "B", "C", "D");
+    b.Combine(Id("B"), Id("D"));
+    b.Dissolve("folder:1");
+    Is("A B D C", Show(b.Layout.Pages[0]), "page");
+});
+Test("a new folder from the menu goes to the end of the page, empty", () =>
+{
+    Board b = Fresh("A", "B");
+    string id = b.NewFolder(0);
+    Is($"A B {id}", Show(b.Layout.Pages[0]), "page");
+    Is(0, b.Folder(id)!.Items.Count, "inside");
+});
+Test("a folder's name changes; an empty one is ignored", () =>
+{
+    Board b = Fresh("A", "B");
+    b.Combine(Id("A"), Id("B"));
+    b.SetName("folder:1", " Games ");
+    b.SetName("folder:1", "");
+    Is("Games", b.Get("folder:1")!.Name, "name");
+});
+
+Console.WriteLine("Hiding, removing, renaming");
+Test("hiding an app on a full page closes the gap from the page after", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Hide(Id("A05"));
+    Is("35 4", Counts(b), "pages");
+    Is(Id("A35"), b.Layout.Pages[0][^1], "last on page 1");
+    Is(1, b.HiddenCount, "hidden");
+});
+Test("a page that wasn't full keeps its room when one after it closes up", () =>
+{
+    Board b = Saved("standard", new[] { Names("A", 20), Names("B", 35), Names("C", 5) });
+    b.Hide(Id("B00"));
+    Is("20 35 4", Counts(b), "pages");
+    Is(Id("C00"), b.Layout.Pages[1][^1], "last on page 2");
+});
+Test("an app shown again goes to the end, and isn't new", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Hide(Id("A05"));
+    b.Unhide(Id("A05"));
+    Is(Id("A05"), b.Layout.Pages[^1][^1], "last item");
+    Is(0, b.HiddenCount, "hidden");
+    True(!b.IsNew(Id("A05")), "not new");
+});
+Test("hiding or removing a new app takes its dot away", () =>
+{
+    Board b = Fresh("A");
+    b.Merge(Apps(new[] { "A", "B", "C" }));
+    b.Hide(Id("B"));
+    b.Remove(Id("C"));
+    Is(0, b.Layout.New.Count, "new");
+});
+Test("a removed app stays out when Windows lists it again", () =>
+{
+    Board b = Fresh("A", "B", "C");
+    b.Remove(Id("B"));
+    b.Merge(Apps(new[] { "A", "B", "C" }));
+    Is("A C", Show(b.Layout.Pages[0]), "page");
+    True(b.Layout.Removed.Contains(Id("B")), "listed as removed");
+});
+Test("a new name shows; an empty one brings Windows' back", () =>
+{
+    Board b = Fresh("A");
+    b.SetName(Id("A"), "Mine");
+    Is("Mine", b.Get(Id("A"))!.Name, "renamed");
+    b.SetName(Id("A"), "");
+    Is("A", b.Get(Id("A"))!.Name, "back");
+    True(!b.Layout.Custom.ContainsKey(Id("A")), "nothing kept for it");
+});
+Test("a file added twice is there once", () =>
+{
+    Board b = Fresh("A");
+    string path = Path.Combine(Path.GetTempPath(), "no such file 7f3a.txt");
+    string id = b.Add(path);
+    b.Add(path);
+    Is($"A {id}", Show(b.Layout.Pages[0]), "page");
+    True(b.Get(id)!.Missing, "a file that isn't there shows faded");
+    Is("no such file 7f3a.txt", b.Get(id)!.Name, "name");
+});
+
+Console.WriteLine("Grids");
+Test("a larger grid fills the room it makes, but not a page that had room", () =>
+{
+    Board b = Saved("standard", new[] { Names("A", 20), Names("B", 35), Names("C", 5) });
+    b.SetGrid("dense");
+    Is("20 40", Counts(b), "pages");
+});
+Test("a smaller grid moves each page's overflow to the start of the next", () =>
+{
+    Board b = Saved("dense", new[] { Names("A", 48), Names("B", 10) });
+    b.SetGrid("standard");
+    Is("35 23", Counts(b), "pages");
+    Is(Id("A35"), b.Layout.Pages[1][0], "first on page 2");
+});
+
+Console.WriteLine("Apps that leave and come back");
+Test("an app Windows doesn't list for now keeps its place, faded", () =>
+{
+    Board b = Fresh("A", "B", "C");
+    b.Merge(Apps(new[] { "A", "C" }));
+    Is("A B C", Show(b.Layout.Pages[0]), "page");
+    True(b.Get(Id("B"))!.Missing, "faded");
+    b.Merge(Apps(new[] { "A", "B", "C" }));
+    True(!b.Get(Id("B"))!.Missing, "back to full");
+});
+Test("an app that comes back goes between its old neighbours, not new", () =>
+{
+    Board b = Saved("standard", new[] { new[] { "A", "B", "C" } }, new[] { "A", "B", "C", "X" }, layout =>
+        layout.Gone[Id("X")] = new GonePlace { Time = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Page = 0, Index = 1, Prev = new() { Id("A") }, Next = new() { Id("B") } });
+    Is("A X B C", Show(b.Layout.Pages[0]), "page");
+    True(!b.IsNew(Id("X")), "not new");
+    True(!b.Layout.Gone.ContainsKey(Id("X")), "its old place is forgotten");
+});
+Test("one that was hidden comes back hidden", () =>
+{
+    Board b = Saved("standard", new[] { new[] { "A" } }, new[] { "A", "X" }, layout =>
+        layout.Gone[Id("X")] = new GonePlace { Time = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Hidden = true });
+    Is("A", Show(b.Layout.Pages[0]), "page");
+    Is(1, b.HiddenCount, "hidden");
+});
+Test("one that was in a folder goes back into it, where it was", () =>
+{
+    Board b = Saved("standard", new[] { new[] { "A", "folder:1" } }, new[] { "A", "B", "C", "X" }, layout =>
+    {
+        layout.Pages[0][1] = "folder:1";
+        layout.Folders["folder:1"] = new FolderData { Name = "Work", Items = new() { Id("B"), Id("C") } };
+        layout.Gone[Id("X")] = new GonePlace { Time = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Folder = "folder:1", FolderName = "Work", FolderIndex = 1, Partner = Id("B") };
+    });
+    Is("B X C", Show(b.Folder("folder:1")!.Items), "inside");
+    Is("A folder:1", Show(b.Layout.Pages[0]), "page");
+});
+Test("a place left more than 30 days ago is forgotten: the app joins the end", () =>
+{
+    Board b = Saved("standard", new[] { new[] { "A", "B", "C" } }, new[] { "A", "B", "C", "X" }, layout =>
+        layout.Gone[Id("X")] = new GonePlace { Time = DateTimeOffset.Now.AddDays(-31).ToUnixTimeMilliseconds(), Page = 0, Index = 1, Prev = new() { Id("A") }, Next = new() { Id("B") } });
+    Is("A B C X", Show(b.Layout.Pages[0]), "page");
+});
+
+Console.WriteLine("Undo and saving");
+Test("Undo puts back exactly what was there", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Combine(Id("A01"), Id("A02"));
+    string before = b.Snapshot();
+    b.Hide(Id("A05"));
+    b.Remove(Id("A06"));
+    b.Restore(before);
+    Is(before, b.Snapshot(), "layout");
+    Is("Folder", b.Get("folder:1")!.Name, "the folder's name");
+});
+string dir = Path.Combine(Path.GetTempPath(), "launchpad-layout-tests-" + Environment.ProcessId);
+Store.Init(dir);
+Test("a layout saved and read back is the same, new apps and all", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Merge(Apps(Names("A", 40).Append("Late")));
+    b.Combine(Id("A01"), Id("A02"));
+    b.SetName(Id("A03"), "Mine");
+    Store.SaveLayout(b.Layout);
+    LayoutData read = Store.LoadLayout()!;
+    Is(b.Snapshot(), System.Text.Json.JsonSerializer.Serialize(read, StoreJson.Default.LayoutData), "layout");
+    Is(Id("Late"), read.New.Single(), "new");
+});
+Test("an unreadable layout falls back to the newest backup", () =>
+{
+    Store.Init(Path.Combine(dir, "backups test"));
+    Board first = Fresh("A", "B");
+    Store.SaveLayout(first.Layout);
+    Board second = Fresh("A", "B", "C");
+    Store.SaveLayout(second.Layout, forceBackup: true);
+    Is(1, Store.Backups().Count, "backups");
+    File.WriteAllText(Path.Combine(dir, "backups test", "layout.json"), "{ not json");
+    LayoutData? read = Store.LoadLayout();
+    Is("A B", Show(read!.Pages[0]), "read from the backup");
+    True(PersonalApps.ThisApp.Logged.Any(l => l.StartsWith("layout unreadable")), "logged");
+});
+Test("the apps as last read are kept for the next start, and an old or damaged list isn't used", () =>
+{
+    string folder = Path.Combine(dir, "apps test");
+    Store.Init(folder);
+    Is(null, Store.LoadApps(), "nothing kept yet: the Apps folder is read first");
+    List<AppEntry> apps = new() { new("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "计算器", null), new(@"C:\Tools\tool.exe", "Tool", @"C:\Tools\tool.exe") { File = @"C:\Tools\tool.exe" } };
+    Store.SaveApps(apps, new() { ["计算器"] = new[] { "ji", "suan", "qi" } }, now: true);
+    AppsData read = Store.LoadApps()!;
+    True(apps.SequenceEqual(read.Apps), "the same apps, with their files");
+    Is("ji suan qi", string.Join(" ", read.Pinyin["计算器"]), "pinyin");
+    string file = Path.Combine(folder, "apps.json");
+    File.WriteAllText(file, File.ReadAllText(file).Replace("\"version\": 1", "\"version\": 0"));
+    Is(null, Store.LoadApps(), "another version");
+    File.WriteAllText(file, "{ not json");
+    Is(null, Store.LoadApps(), "damaged");
+    File.WriteAllText(file, "{ \"version\": 1, \"apps\": [ { \"parsing\": \"\", \"name\": \"x\" } ] }");
+    Is(null, Store.LoadApps(), "no usable app");
+    Store.Init(dir);
+});
+Test("a Chinese name's pinyin kept from before needs no dictionary; only names in use are kept again", () =>
+{
+    NameKey.ReleaseDictionary();
+    NameKey.TakeLoadedSinceTrim();
+    // Made-up pinyin, so it is clear the kept one was used.
+    NameKey.Remember(new() { ["测验"] = new[] { "ab", "cd" }, ["未用"] = new[] { "wei", "yong" }, ["坏"] = new[] { "a", "b" } });
+    Is("abcd", NameKey.Of("测验", false).Pinyin, "kept pinyin");
+    True(!NameKey.TakeLoadedSinceTrim(), "dictionary not loaded");
+    Is("huai", NameKey.Of("坏", false).Pinyin, "a kept entry of the wrong length is worked out again");
+    Dictionary<string, string[]> again = NameKey.Remembered();
+    True(again.ContainsKey("测验") && again.ContainsKey("坏") && !again.ContainsKey("未用"), "kept: " + string.Join(" ", again.Keys));
+    NameKey.ReleaseDictionary();
+});
+Test("the old picks.csv, which held what was typed, goes when Launchpad starts", () =>
+{
+    string folder = Path.Combine(dir, "picks test");
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "picks.csv"), "2026-11-27 16:04:00,\"rep\",pc,0");
+    Store.Init(folder);
+    True(!File.Exists(Path.Combine(folder, "picks.csv")), "picks.csv deleted");
+});
+Test("a save swaps in the whole file and leaves nothing behind", () =>
+{
+    string file = Path.Combine(dir, "safe.json");
+    PersonalApps.SafeFile.Write(file, "{ \"a\": 1 }");
+    PersonalApps.SafeFile.Write(file, "{ \"a\": 2 }");
+    Is("{ \"a\": 2 }", File.ReadAllText(file), "text");
+    True(!File.Exists(file + ".tmp"), "no temporary file left");
+});
+Test("a picture chosen in the icon editor is copied into the data folder and travels with an export", () =>
+{
+    // On a thread of the kind the shell wants, as Launchpad's shell thread is.
+    Exception? failure = null;
+    Thread sta = new(() =>
+    {
+        try
+        {
+            string data = Path.Combine(dir, "own pictures");
+            Icons.Init(data);
+            byte[] red = new byte[16 * 16 * 4];
+            for (int i = 0; i < red.Length; i += 4) { red[i + 2] = 255; red[i + 3] = 255; }
+            string chosen = Path.Combine(dir, "chosen.png");
+            Png.Write(chosen, new Icons.Bgra(16, 16, red));
+            string? kept = Icons.KeepOwn(chosen);
+            True(kept != null && kept.StartsWith("own:") && kept.EndsWith(".png"), $"kept as {kept}");
+            Is(kept, Icons.KeepOwn(chosen), "the same picture, the same name");
+            File.Delete(chosen);
+            string copy = Icons.Resolve(kept!);
+            True(File.Exists(copy) && copy.StartsWith(data), "the copy is in the data folder, and stays when the original goes");
+            Is(@"D:\old\picture.png", Icons.Resolve(@"D:\old\picture.png"), "an older layout's path is used as it is");
+            Dictionary<string, string> exported = Icons.OwnPictures(new[] { kept!, @"D:\old\picture.png" });
+            Is(1, exported.Count, "only Launchpad's own pictures are exported");
+            File.Delete(copy);
+            Icons.TakeOwnPictures(exported);
+            True(File.Exists(copy), "an import puts the picture back");
+            Icons.TakeOwnPictures(new Dictionary<string, string> { [@"own:..\..\evil.png"] = exported[kept!], ["own:0123456789ABCDEF0123.png"] = Convert.ToBase64String("not a png"u8.ToArray()) });
+            True(!File.Exists(Path.Combine(data, "evil.png")) && !File.Exists(Path.Combine(data, "icons", "own", "0123456789ABCDEF0123.png")), "other names and other files are refused");
+        }
+        catch (Exception e)
+        {
+            failure = e;
+        }
+    });
+    sta.SetApartmentState(ApartmentState.STA);
+    sta.Start();
+    sta.Join();
+    if (failure != null) throw failure;
+});
+
+Console.WriteLine("Repairing layouts");
+Test("a damaged or hand-made layout is put right as it loads", () =>
+{
+    PersonalApps.ThisApp.Logged.Clear();
+    LayoutData layout = new()
+    {
+        Grid = "huge",
+        Pages = new() { new() { Id("A"), Id("A"), "junk", "folder:9", Id("B") }, new() { "folder:1" } },
+        Folders = new()
+        {
+            ["folder:1"] = new FolderData { Name = "One", Items = new() { Id("C"), Id("A"), "folder:2" } },
+            ["folder:2"] = new FolderData { Name = "Two", Items = new() { Id("D") } },
+            ["folder:3"] = new FolderData { Name = "Three", Items = new() { Id("B") } },
+        },
+        Hidden = new() { Id("B"), Id("E"), @"path:C:\x" },
+        Removed = new() { Id("F"), Id("F") },
+    };
+    Board b = new(new Settings());
+    b.Load(layout, Apps(new[] { "A", "B", "C", "D", "E" }));
+    Is("standard", b.Layout.Grid, "an unknown grid");
+    Is("A B|folder:1 folder:2", string.Join("|", b.Layout.Pages.Select(Show)), "pages: twice, junk and a missing folder gone; a folder on no page at the end");
+    Is("C", Show(b.Folder("folder:1")!.Items), "a folder's items: once, and no folder inside");
+    Is("D", Show(b.Folder("folder:2")!.Items), "the folder that was inside keeps its own");
+    True(b.Folder("folder:3") == null, "a folder left with nothing of its own goes");
+    Is("E", Show(b.Layout.Hidden), "hidden: apps only, and not one that is placed");
+    Is(1, b.Layout.Removed.Count, "removed: once");
+    True(PersonalApps.ThisApp.Logged.Any(l => l.StartsWith("layout repaired:") && l.Contains("items shown more than once")), "said in the log");
+});
+Test("a sound layout is left exactly as it was, and nothing is logged", () =>
+{
+    PersonalApps.ThisApp.Logged.Clear();
+    Board b = Saved("standard", new[] { new[] { "A", "B" } }, more: l => l.Hidden.Add(Id("C")));
+    b.Combine(Id("A"), Id("B"));
+    string before = b.Snapshot();
+    b.Restore(before);
+    Is(before, b.Snapshot(), "unchanged");
+    True(!PersonalApps.ThisApp.Logged.Any(l => l.StartsWith("layout repaired")), "nothing logged");
+});
+Test("Undo and Import go through the same repair, and a newer format is read", () =>
+{
+    PersonalApps.ThisApp.Logged.Clear();
+    Board b = Fresh("A", "B");
+    LayoutData odd = new() { Version = 99, Pages = new() { new() { Id("A"), Id("B"), Id("B") } } };
+    b.Restore(System.Text.Json.JsonSerializer.Serialize(odd, StoreJson.Default.LayoutData));
+    Is("A B", Show(b.Layout.Pages[0]), "repaired");
+    Is(Board.LayoutVersion, b.Layout.Version, "now this build's format");
+    True(PersonalApps.ThisApp.Logged.Any(l => l.Contains("newer Launchpad")), "the log says it came from a newer Launchpad");
+});
+
+Console.WriteLine("Search history and ranking");
+Test("Clear history forgets what was opened and what was typed", () =>
+{
+    Store.Init(Path.Combine(dir, "history test"));
+    Usage.Opened(Id("A"), "Rep");
+    Store.FlushHistory();
+    True(File.ReadAllText(Path.Combine(dir, "history test", "history.json")).Contains("\"rep\""), "kept while not cleared");
+    True(Usage.You(Id("A"), "re") > 0.8, "and it counts");
+    Usage.Clear();
+    Store.FlushHistory();
+    Is("[]", File.ReadAllText(Path.Combine(dir, "history test", "history.json")).Trim(), "history.json");
+    Is(0.0, Usage.You(Id("A"), "re"), "it no longer counts");
+    True(Directory.GetFiles(Path.Combine(dir, "history test")).All(f => !File.ReadAllText(f).Contains("rep")), "nothing typed is left in the data folder");
+});
+Test("This PC ranking: home folders, documents, recent and opened files come first", () =>
+{
+    Store.Init(Path.Combine(dir, "ranking test"));
+    Settings s = new();
+    string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+    DateTime old = DateTime.Now.AddYears(-1);
+    double Rank(string folder, string name, DateTime when, string typed) => Ranker.Score(new Hit(name, folder, false, when, 0), typed, s).Score;
+    True(Rank(docs, "report.docx", old, "report") > Rank(Path.Combine(programs, "App"), "report.docx", old, "report"), "Documents over Program Files");
+    True(Rank(docs, "report.docx", old, "report") > Rank(docs, "report.dll", old, "report"), "a document over a library");
+    True(Rank(docs, "report.docx", DateTime.Now, "report") > Rank(docs, "report.docx", old, "report"), "today over a year ago");
+    True(Rank(docs, "report.docx", old, "report") > Rank(docs, "the old report.docx", old, "report"), "the name's start over its middle");
+    Usage.Opened(Path.Combine(docs, "plan.txt"), "plan");
+    True(Rank(docs, "plan.txt", old, "plan") > Rank(docs, "plan.md", old, "plan"), "opened through Launchpad before");
+    Usage.Clear();
+    Store.FlushHistory();
+});
+
+Console.WriteLine("Sizes on other screens");
+// In units (pixels divided by the scale), as the window has them.
+Launchpad.Pad.Metrics M(double w, double h, int cols = 7, int rows = 5, double text = 1) => Launchpad.Pad.Metrics.For(w, h, 1, cols, rows, text);
+Test("this laptop (2880 x 1800 at 175%) keeps exactly the sizes it had", () =>
+{
+    var m = M(1645.7, 1028.6);
+    Is(96.0, m.Icon, "icon");
+    Is(Launchpad.Pad.TileText.Usual, m.Text, "name and spacing");
+    Is(36.0, m.SearchRow, "search row");
+    var dense = M(1645.7, 1028.6, 8, 6);
+    Is(82.0, dense.Icon, "icon, Dense");
+});
+Test("a large screen grows its icons and names in step: 4K at 100% about twice this laptop's", () =>
+{
+    var m = M(3840, 2160);
+    True(m.Icon >= 190 && m.Icon <= 205, $"icon {m.Icon}");
+    True(m.Text.Size > 27 && m.Text.Size < 30, $"name size {m.Text.Size}");
+    True(m.CellH >= m.Icon + m.Text.Gap + 2 * m.Text.Line + 2 * m.Text.Pad, "icon and name fit their cell");
+    var qhd = M(2560, 1440);
+    True(qhd.Icon > 96 && qhd.Icon < m.Icon, $"1440p at 100%: {qhd.Icon}");
+});
+Test("small screens are as before: the icon is what fits its cell", () =>
+{
+    Is(57.0, M(1280, 720).Icon, "1920 x 1080 at 150%");
+    Is(65.0, M(1366, 768).Icon, "1366 x 768 at 100%");
+    Is(Launchpad.Pad.TileText.Usual, M(1280, 720).Text, "names as usual");
+});
+Test("Windows' larger text makes the names' line taller and the icons smaller, never cut off", () =>
+{
+    var usual = M(1645.7, 1028.6);
+    foreach (double k in new[] { 1.25, 1.5, 2.25 })
+    {
+        var m = M(1645.7, 1028.6, text: k);
+        True(m.Text.Line >= Math.Ceiling(19 * k), $"{k}: line {m.Text.Line}");
+        True(m.Icon <= usual.Icon, $"{k}: icon {m.Icon}");
+        True(m.CellH >= m.Icon + m.Text.Gap + 2 * m.Text.Line + 2 * m.Text.Pad, $"{k}: fits its cell");
+        True(m.SearchRow >= Math.Round(30 * k) + 6, $"{k}: search row {m.SearchRow}");
+    }
+});
+
+Console.WriteLine("Matching names");
+double Score(string typed, string name, bool file = false, string? folder = null) => Match.Score(typed, NameKey.Of(name, file), folder);
+Test("the whole name beats its start, a word, the initials and the middle, in that order", () =>
+{
+    double whole = Score("code", "code"), start = Score("code", "Codex"), word = Score("code", "Visual Studio Code"), initials = Score("vsc", "Visual Studio Code"), inside = Score("ode", "Visual Studio Code");
+    True(whole > start && start > word && word > initials && initials > inside && inside > 0, $"{whole} {start} {word} {initials} {inside}");
+});
+Test("a shorter name wins among equals", () => True(Score("notes", "Notes app") > Score("notes", "Notes from last year's meeting"), "shorter first"));
+Test("Chinese names by pinyin, its initials and a later syllable", () =>
+{
+    True(Score("weixin", "微信") >= 100, "pinyin");
+    True(Score("wx", "微信") >= 50, "initials");
+    True(Score("xin", "微信") >= 65, "a later syllable");
+    Is(0.0, Score("zz", "微信"), "nothing");
+});
+Test("a file by its name without the extension; a folder's path counts least", () =>
+{
+    True(Score("report", "report.docx", file: true) >= 100, "stem");
+    Is(10.0, Score("docs", "a.txt", file: true, folder: @"D:\docs"), "path");
+    Is(0.0, Score("", "anything"), "nothing typed");
+});
+
+try
+{
+    Directory.Delete(dir, true);
+}
+catch (IOException)
+{
+}
+Console.WriteLine($"{passed} passed, {failed} failed, {clock.ElapsedMilliseconds} ms");
+return failed;

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    LaunchpadOpen.exe: what the pinned icon, the Start menu entry, the jump list and Explorer's menu
+    start. Compiled ahead of time to plain machine code, it is ready in a few milliseconds, hands the
+    click to the running Launchpad and ends; if Launchpad isn't running, it starts Launchpad.exe.
+    Published into the same folder as Launchpad by Launchpad.csproj.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>LaunchpadOpen</AssemblyName>
+    <RootNamespace>Launchpad</RootNamespace>
+    <ApplicationIcon>..\Assets\AppIcon.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- No debugging file next to it: it would add 9 MB to the app's folder. -->
+    <DebugType>none</DebugType>
+    <!-- Nor the one an earlier build left in obj, which every publish copied. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="OpenProgram.cs" />
+    <Compile Include="..\Forwarding.cs" Link="Forwarding.cs" />
+  </ItemGroup>
+</Project>
