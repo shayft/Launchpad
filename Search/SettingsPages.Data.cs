@@ -55,7 +55,7 @@ internal static partial class SettingsPages
         new("yourinfo", "Your info", "你的信息", "Accounts", "账户", "profile picture 头像 个人资料"),
         new("signinoptions", "Sign-in options", "登录选项", "Accounts", "账户", "password pin face fingerprint windows hello 密码 指纹 人脸"),
         new("family-group", "Family", "家庭", "Accounts", "账户", "kids parental 儿童 家长"),
-        new("backup", "Windows Backup", "Windows 备份", "Accounts", "账户", "backup onedrive 备份"),
+        new("backup", "Windows backup", "Windows 备份", "Accounts", "账户", "backup onedrive 备份"),
         new("dateandtime", "Date & time", "日期和时间", "Time & language", "时间和语言", "clock time zone 时间 时区 时钟"),
         new("regionlanguage", "Language & region", "语言和区域", "Time & language", "时间和语言", "language region input method keyboard layout 语言 区域 输入法 键盘布局"),
         new("typing", "Typing", "输入", "Time & language", "时间和语言", "autocorrect spelling touch keyboard 自动更正 拼写 触摸键盘"),
