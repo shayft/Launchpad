@@ -172,7 +172,22 @@ public sealed partial class SettingsPage : UserControl
         Grid row = Row(Strings.Get("OpenLaunchpad"), null, keys);
         ((StackPanel)row.Children[0]).Children.Add(lone);
         ((StackPanel)row.Children[0]).Children.Add(problem);
-        Group(Strings.Get("Shortcuts"), row);
+
+        // The search bar: none of its own unless set, as Left Alt twice opens it.
+        ShortcutField barKeys = new() { Keys = App.BarKeys, TryChange = App.ChangeBarKeys };
+        TextBlock barProblem = new() { Style = Res<Style>("PaError"), Visibility = App.BarShortcutWorks || App.BarKeys.Length == 0 ? Visibility.Collapsed : Visibility.Visible, Text = Strings.Get("AlreadyInUse") };
+        TextBlock barLone = new() { Style = Res<Style>("PaCaption"), TextWrapping = TextWrapping.Wrap, Text = Strings.Get("LoneKeyNote"), Visibility = Lone(App.BarKeys) ? Visibility.Visible : Visibility.Collapsed };
+        barKeys.RecordingChanged += App.PauseShortcuts;
+        barKeys.Changed += k => barLone.Visibility = Lone(k) ? Visibility.Visible : Visibility.Collapsed;
+        barKeys.Problem += word =>
+        {
+            barProblem.Text = word == null ? "" : Strings.Get(word);
+            barProblem.Visibility = word == null ? Visibility.Collapsed : Visibility.Visible;
+        };
+        Grid barRow = Row(Strings.Get("OpenSearchBar"), null, barKeys);
+        ((StackPanel)barRow.Children[0]).Children.Add(barLone);
+        ((StackPanel)barRow.Children[0]).Children.Add(barProblem);
+        Group(Strings.Get("Shortcuts"), row, barRow, Row(Strings.Get("AltTwice"), Strings.Get("AltTwiceNote"), Switch(App.Settings.AltTwice, App.SetAltTwice)));
     }
 
     private void BuildAppearance()

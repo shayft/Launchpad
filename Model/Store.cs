@@ -102,6 +102,8 @@ public sealed class Settings
     public bool TrayIcon { get; set; } = true;
     /// <summary>This PC search, through Everything. On a first start it is on only when Everything is installed.</summary>
     public bool ThisPc { get; set; } = true;
+    /// <summary>Left Alt tapped twice opens the search bar (Settings → General).</summary>
+    public bool AltTwice { get; set; } = true;
     public List<string> Boost { get; set; } = new();
     public List<string> Skip { get; set; } = new();
     public bool FirstRunDone { get; set; }

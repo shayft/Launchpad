@@ -48,20 +48,37 @@ internal sealed partial class PadWindow
     private readonly HashSet<string> _iconsAsked = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _iconsWanted = new(StringComparer.OrdinalIgnoreCase);
     private bool _showScores;
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pcTimer;
     private bool _resultsShown;
     private int _entryIndex = -1;
-    private int _pcVersion;
-    /// <summary>The search (a <see cref="_pcVersion"/>) whose This PC rows are showing: Enter doesn't open one of them while a newer search is on its way.</summary>
+    /// <summary>This PC, asked of Everything (shared with the search bar's own).</summary>
+    private PcQuery? _pcQuery;
+    /// <summary>The search (a <see cref="PcQuery.Version"/>) whose This PC rows are showing: Enter doesn't open one of them while a newer search is on its way.</summary>
     private int _pcShownFor;
-    /// <summary>When the text changed that This PC searches for (milliseconds since Windows started), and how long Everything had loaded by then.</summary>
-    private long _pcAskedAt, _pcLoadingBefore;
     private bool _showMore;
     private int _tilesPerRow = 6;
     private List<Ranked> _pcResults = new();
     /// <summary>The This PC rows listed: the first of <see cref="_pcResults"/>, or all of them after Show more.</summary>
     private int _pcShown;
-    private bool _pcRunning;
+
+    private PcQuery Pc
+    {
+        get
+        {
+            if (_pcQuery != null) return _pcQuery;
+            _pcQuery = new PcQuery(DispatcherQueue, () => _board.Settings, PathsAbove, "This PC");
+            _pcQuery.Answered += (state, found) =>
+            {
+                if (state == null) _pcResults = new();
+                else if (found != null)
+                {
+                    _pcResults = found;
+                    _pcShownFor = _pcQuery.Version;
+                }
+                RenderPc(state);
+            };
+            return _pcQuery;
+        }
+    }
 
     private sealed record TileEntry(Tile Tile, Action<bool> Activate);
 
@@ -242,7 +259,7 @@ internal sealed partial class PadWindow
         _pcStart.Tag = "solid";
         _pcStart.Click += (_, _) =>
         {
-            if (Everything.StartNow()) QueuePcSearch(0);
+            if (Everything.StartNow()) Pc.Again();
         };
         _pcStatus.Children.Add(_pcStart);
         foreach (StackPanel row in _localRowPanels) _localRows.Children.Add(row);
@@ -329,10 +346,7 @@ internal sealed partial class PadWindow
                 _pcResults = new();
                 RenderPc(state: null);
             });
-            LogGivenUp();
-            _pcVersion++;
-            _pcRunning = false;
-            _pcTimer?.Stop();
+            Pc.Stop();
         }
     }
 
@@ -347,7 +361,6 @@ internal sealed partial class PadWindow
             ShowResults(false);
             return;
         }
-        LogGivenUp();
         _showMore = false;
         // From the first letter, so a stopped Everything has a head start before This PC needs it.
         if (_board.Settings.ThisPc) Everything.EnsureRunning();
@@ -356,92 +369,11 @@ internal sealed partial class PadWindow
         ShowLocal(text);
         _lastLocalMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if (_lastLocalMs > 100) FrameLog.Search($"the Launchpad items took {_lastLocalMs:0} ms");
-        _pcAskedAt = Environment.TickCount64;
-        _pcLoadingBefore = Everything.LoadingMs;
-        QueuePcSearch(0);
-    }
-
-    /// <summary>For the log: the text changed, or the results went, while This PC had kept Gu waiting.</summary>
-    private void LogGivenUp()
-    {
-        if (_pcRunning && Environment.TickCount64 - _pcAskedAt > 1000) LogPc("given up after");
-    }
-
-    private void LogPc(string what) =>
-        FrameLog.Search($"This PC {what} {Environment.TickCount64 - _pcAskedAt} ms, Everything loading for {Everything.LoadingMs - _pcLoadingBefore} of them{(Everything.IsRunning ? "" : ", not running")}");
-
-    /// <summary>This PC from two letters, or one Chinese character, as soon as the text changes. Queries for text that has changed since are skipped, so there is no need to wait for typing to pause.</summary>
-    private void QueuePcSearch(int ms)
-    {
-        string text = _search.Text.Trim();
-        int version = ++_pcVersion;
-        _pcTimer?.Stop();
-        bool wanted = _board.Settings.ThisPc && (text.Length >= 2 || text.Any(NameKey.IsChinese));
-        if (!wanted)
-        {
-            _pcResults = new();
-            _pcRunning = false;
-            RenderPc(state: null);
-            return;
-        }
-        _pcRunning = true;
-        _pcTimer = After(ms, () => SearchPc(text, version));
-    }
-
-    private async void SearchPc(string text, int version)
-    {
-        if (version != _pcVersion) return;
-        try
-        {
-            if (!Everything.IsRunning)
-            {
-                // Launchpad starts Everything itself and asks again once its window is there.
-                if (Everything.EnsureRunning())
-                {
-                    RenderPc(state: "Loading");
-                    QueuePcSearch(150);
-                    return;
-                }
-                _pcRunning = false;
-                LogPc("not answered after");
-                RenderPc(state: Everything.ExePath() == null ? "NotInstalled" : "NotRunning");
-                return;
-            }
-            Task<List<Ranked>?> search = Ranker.SearchAsync(text, _board.Settings, () => version != _pcVersion, PathsAbove());
-            // Rows of the text before stay until the new ones come, but not for long: a line says it works.
-            if (await Task.WhenAny(search, Task.Delay(400)) != search && version == _pcVersion) RenderPc(state: "Loading");
-            List<Ranked>? found = await search;
-            if (version != _pcVersion) return;
-            if (found == null && !Everything.Refused && Everything.IsRunning && Environment.TickCount64 - _pcAskedAt < 30_000)
-            {
-                // Busy, or started again meanwhile: asked again until it answers.
-                RenderPc(state: "Loading");
-                QueuePcSearch(500);
-                return;
-            }
-            _pcRunning = false;
-            if (found == null)
-            {
-                LogPc("not answered after");
-                RenderPc(state: Everything.Refused ? "NotAnswering" : "NotRunning");
-                return;
-            }
-            if (Environment.TickCount64 - _pcAskedAt > 500) LogPc("answered after");
-            _pcResults = found;
-            _pcShownFor = version;
-            RenderPc(state: "");
-        }
-        catch (Exception e)
-        {
-            ThisApp.Log($"this pc: {e}");
-            if (version != _pcVersion) return;
-            _pcRunning = false;
-            RenderPc(state: "NotRunning");
-        }
+        Pc.Ask(text);
     }
 
     /// <summary>What the Launchpad section shows isn't shown again under This PC; left out while the rows are chosen, so they still fill up.</summary>
-    private HashSet<string> PathsAbove() => new(_localPaths, StringComparer.OrdinalIgnoreCase);
+    private IReadOnlySet<string> PathsAbove() => new HashSet<string>(_localPaths, StringComparer.OrdinalIgnoreCase);
 
     private readonly List<string> _localPaths = new();
 
@@ -451,17 +383,7 @@ internal sealed partial class PadWindow
     /// </summary>
     private void ShowLocal(string text)
     {
-        HashSet<string> hidden = new(_board.Layout.Hidden, StringComparer.OrdinalIgnoreCase);
-        HashSet<string> placed = new(_board.AllPlacedIds(), StringComparer.OrdinalIgnoreCase);
-        List<(Item Item, double Score)> hits = new();
-        foreach (Item item in _board.Items.Values)
-        {
-            if (hidden.Contains(item.Id) || !placed.Contains(item.Id)) continue;
-            double match = Match.Score(text, item.Key);
-            if (match <= 0) continue;
-            hits.Add((item, match * (1 + Usage.You(item.Id, text))));
-        }
-        List<Item> top = hits.OrderByDescending(h => h.Score).ThenBy(h => h.Item.Name.Length).Take(_tilesPerRow * 2).Select(h => h.Item).ToList();
+        List<Item> top = LocalSearch.Find(_board, text, _tilesPerRow * 2);
         _localPaths.Clear();
         _localPaths.AddRange(top.Where(i => i.Path != null).Select(i => i.Path!));
         _tileEntries.Clear();
@@ -675,15 +597,15 @@ internal sealed partial class PadWindow
     private async void ExpandPc()
     {
         // The rows are of the text before: the new ones are on their way, with a Show more of their own.
-        if (_showMore || _pcShownFor != _pcVersion) return;
-        int version = _pcVersion;
+        if (_showMore || _pcShownFor != Pc.Version) return;
+        int version = Pc.Version;
         _showMore = true;
         RenderPc("");
         try
         {
             string text = _search.Text.Trim();
-            List<Ranked>? all = await Ranker.SearchAsync(text, _board.Settings, () => version != _pcVersion, PathsAbove(), all: true);
-            if (all == null || version != _pcVersion) return;
+            List<Ranked>? all = await Ranker.SearchAsync(text, _board.Settings, () => version != Pc.Version, PathsAbove(), all: true);
+            if (all == null || version != Pc.Version) return;
             HashSet<string> listed = new(_pcResults.Select(r => r.Hit.FullPath), StringComparer.OrdinalIgnoreCase);
             List<Ranked> rows = new(_pcResults);
             rows.AddRange(all.Where(r => !listed.Contains(r.Hit.FullPath)));
@@ -760,16 +682,19 @@ internal sealed partial class PadWindow
         _pcRowPool.Add(slot);
     }
 
-    private static string ShortFolder(string folder)
+    internal static string ShortFolder(string folder)
     {
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return folder.StartsWith(profile + "\\", StringComparison.OrdinalIgnoreCase) ? folder[(profile.Length + 1)..] : folder;
     }
 
-    private static string KindOf(Hit hit)
+    private static string KindOf(Hit hit) => KindOf(hit.Name, hit.IsFolder);
+
+    /// <summary>One word for what kind of file a name is ("Document"), or its extension in capitals.</summary>
+    internal static string KindOf(string name, bool folder)
     {
-        if (hit.IsFolder) return Strings.Get("Folder");
-        string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
+        if (folder) return Strings.Get("Folder");
+        string ext = Path.GetExtension(name).ToLowerInvariant();
         string? word = ext switch
         {
             ".doc" or ".docx" or ".odt" or ".rtf" => "Document",
@@ -850,7 +775,7 @@ internal sealed partial class PadWindow
 
     private void UpdateNoResults()
     {
-        bool none = _localCount == 0 && _pcResults.Count == 0 && !_pcRunning && _pcStatus.Visibility != Visibility.Visible;
+        bool none = _localCount == 0 && _pcResults.Count == 0 && !Pc.Running && _pcStatus.Visibility != Visibility.Visible;
         _noResults.Text = Strings.Get("NoResults");
         _noResults.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
         if (none) _pcBox.Visibility = _pcHead.Visibility = Visibility.Collapsed;
@@ -935,7 +860,7 @@ internal sealed partial class PadWindow
             case EntryKind.Row:
                 // Enter on a row from the search before the text changed would open something for the old text
                 // (a review's finding): it does nothing until the new rows are there. A click opens what was aimed at.
-                if (_pcShownFor == _pcVersion) OpenPc(_pcResults[at], ctrl);
+                if (_pcShownFor == Pc.Version) OpenPc(_pcResults[at], ctrl);
                 break;
             case EntryKind.More:
                 ExpandPc();

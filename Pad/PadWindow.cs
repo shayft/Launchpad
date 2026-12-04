@@ -66,6 +66,8 @@ internal sealed partial class PadWindow : Window
     private bool _hadFocus;
     /// <summary>The window that had the keyboard before the Launchpad opened.</summary>
     private nint _previous;
+    /// <summary>The window that had the keyboard before the Launchpad opened.</summary>
+    internal nint Previous => _previous;
 
     public bool IsOpen { get; private set; }
 
@@ -281,7 +283,7 @@ internal sealed partial class PadWindow : Window
                 Cloak(false);
                 DimGlass();
             }
-            (SystemBackdrop as GlassBackdrop)?.Show(true);
+            _glass?.Show(true);
         }
         if (!Soaking)
         {
@@ -564,7 +566,9 @@ internal sealed partial class PadWindow : Window
     /// </summary>
     public void Close(bool animate = true, bool returnFocus = true)
     {
-        if (!IsOpen || _closing) return;
+        // Quitting: WinUI takes the windows down, and the Launchpad hears that it lost the front. Closing
+        // it then reached into a window being destroyed, and .NET crashed (5 Dec 2026, see AllowQuit).
+        if (!IsOpen || _closing || AllowQuit) return;
         Steps.Note(animate ? "close" : "close at once");
         _closing = true;
         _fades++;
@@ -573,7 +577,7 @@ internal sealed partial class PadWindow : Window
         _backing.Hide();
         FrameLog.Interrupt();
         _strip.Hide();
-        (SystemBackdrop as GlassBackdrop)?.Show(false);
+        _glass?.Show(false);
         KeepDisplayAwake(false);
         KeepAboveTaskbar(false);
         CancelDrag();
@@ -920,12 +924,19 @@ internal sealed partial class PadWindow : Window
     /// shows open windows blurred and costs more while open. Acrylic belongs to the window itself,
     /// so with Glass only the dark layer and the icons fade.
     /// </summary>
+    /// <summary>
+    /// The Glass background while it is chosen. Kept here rather than read back from the window: reading
+    /// the window's SystemBackdrop while WinUI destroyed it on Quit crashed .NET (5 Dec 2026).
+    /// </summary>
+    private GlassBackdrop? _glass;
+
     public void ApplyBackground()
     {
         // High contrast: the window's own color, no wallpaper and no glass (see PadColors).
         if (PadColors.High)
         {
             if (SystemBackdrop is not ClearBackdrop) SystemBackdrop = new ClearBackdrop();
+            _glass = null;
             _root.Background = new SolidColorBrush(PadColors.Back);
             _wall.Visibility = Visibility.Collapsed;
             _wallNext.Visibility = Visibility.Collapsed;
@@ -936,8 +947,8 @@ internal sealed partial class PadWindow : Window
         bool glass = _board.Settings.Background == "glass";
         if (glass)
         {
-            if (SystemBackdrop is not GlassBackdrop) SystemBackdrop = new GlassBackdrop();
-            (SystemBackdrop as GlassBackdrop)?.Show(IsOpen && !_closing);
+            if (_glass == null) SystemBackdrop = _glass = new GlassBackdrop();
+            _glass.Show(IsOpen && !_closing);
             // Glass shows the windows behind: nothing solid may stand between.
             _backing.Hide();
             _root.Background = new SolidColorBrush(Colors.Transparent);
@@ -950,6 +961,7 @@ internal sealed partial class PadWindow : Window
         else
         {
             if (SystemBackdrop is not ClearBackdrop) SystemBackdrop = new ClearBackdrop();
+            _glass = null;
             FillUnderWallpaper();
             _wall.Visibility = Visibility.Visible;
             _tint.Visibility = Visibility.Collapsed;
@@ -1198,6 +1210,9 @@ internal sealed partial class PadWindow : Window
         item.Kind == ItemKind.Folder ? string.Join(",", (_board.Folder(item.Id)?.Items ?? new()).Take(Plates.InFolderIcon).Select(id => id + _board.Get(id)?.Icon?.File + _board.LookKey(id))) : "";
 
     private bool Plain => _board.Settings.Icons == "plain";
+
+    /// <summary>The grid's icon size: the search bar decodes its small icons as this, so they share the grid's pictures.</summary>
+    internal double GridIcon => _m.Icon;
 
     /// <summary>Redraws every tile, after the icon style or the grid changed.</summary>
     public void RefreshTiles()

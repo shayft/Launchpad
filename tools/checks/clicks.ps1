@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, settings, quit.
+# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -83,7 +83,10 @@ function OpenPad {
   # Not while the closed test copy still holds the keyboard: it gives it back 2 s after a launch.
   $t = [Diagnostics.Stopwatch]::StartNew(); while ((Ours) -and $t.ElapsedMilliseconds -lt 4000) { Nap 100 }
   & $open --data $data
-  $t.Restart(); while (-not (Ours) -and $t.ElapsedMilliseconds -lt 12000) { Nap 100 }
+  $t.Restart(); while (-not (Ours) -and $t.ElapsedMilliseconds -lt 3000) { Nap 100 }
+  # A Launchpad left open behind other windows (the 'behind' part restores it from outside, which
+  # can't give it the front) is closed by that request: a second one opens it.
+  if (-not (Ours)) { & $open --data $data; $t.Restart(); while (-not (Ours) -and $t.ElapsedMilliseconds -lt 10000) { Nap 100 } }
   if (-not (Ours)) { throw 'the test copy never came to the front' }
   Nap 1000
 }
@@ -717,6 +720,60 @@ try {
     }
     $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close(); Nap 1500
     Check (-not $script:proc.HasExited) 'Settings closes; Launchpad keeps running'
+  }
+
+  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Esc, over the Launchpad' {
+    # Left Alt tapped twice; sent only while this script's shield or the test copy is in front.
+    function InFront { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); [pscustomobject]@{ Shield = $p -eq $PID; Ours = $p -eq $script:proc.Id } }
+    function AltTwice {
+      Guard; $f = InFront; if (-not ($f.Shield -or $f.Ours)) { throw 'neither the shield nor the test copy is in front: no key sent' }
+      foreach ($i in 1, 2) { [CK.M]::keybd_event(0xA4, 0x38, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 50; [CK.M]::keybd_event(0xA4, 0x38, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+    }
+    function BarIn { (Ours) -and $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.Name -eq 'Launchpad search' }
+    function WaitBar([bool]$in, [int]$ms = 1500) { $t = [Diagnostics.Stopwatch]::StartNew(); while ((BarIn) -ne $in -and $t.ElapsedMilliseconds -lt $ms) { Start-Sleep -Milliseconds 10 }; $t.ElapsedMilliseconds }
+    # The bar's rows, top first, with whether each is the chosen one.
+    function Rows {
+      $w = $UIA::FromHandle([CK.M]::GetForegroundWindow())
+      $cond = New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ListItem)
+      @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) | ForEach-Object { [pscustomobject]@{ Name = $_.Current.Name; Chosen = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected; Y = $_.Current.BoundingRectangle.Y } } | Sort-Object Y)
+    }
+    # The 999 item: the parts before rename the 777 one.
+    function Type999 { foreach ($i in 1..3) { Key 0x39; Nap 80 }; Nap 900 }
+    # Enter only on the test item, found by its name and chosen.
+    function EnterOnTest { $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Name -eq $last -and $r[0].Chosen)) { throw "the chosen row isn't '$last': Enter not pressed" }; Key 0x0D }
+    $full = $shield.Bounds
+    try {
+      $shield.Activate(); Nap 400
+      AltTwice; Nap 900
+      Check (-not (BarIn)) 'not over a full-screen window (the shield)'
+      # The shield a few pixels short of the screen: no longer full-screen.
+      $shield.Bounds = New-Object System.Drawing.Rectangle 0, 0, $sw, ($sh - 6); $shield.Activate(); Nap 500
+      AltTwice; $ms = WaitBar $true; Nap 400; Shot 'bar-open'
+      $box = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
+      Check ((BarIn) -and (TypingIn)) "Left Alt twice opens it in front, typing into its field ($ms ms after the second Alt)"
+      # Windows counts a border of its own around it, about 12 px, unseen.
+      Check ([Math]::Abs($box.X + $box.Width / 2 - $sw / 2) -le 4 -and $box.Y -gt $sh * 0.12 -and $box.Y -lt $sh * 0.25 -and $box.Width - 600 * $scale -ge 0 -and $box.Width - 600 * $scale -le 30) ("in the upper middle, 600 wide: {0:N0},{1:N0} {2:N0}x{3:N0}" -f $box.X, $box.Y, $box.Width, $box.Height)
+      Type999; Shot 'bar-999'
+      $rows = Rows
+      Check ($rows.Count -ge 1 -and $rows[0].Name -eq $last -and $rows[0].Chosen) "typing 999 lists '$last' first, chosen ($(($rows | ForEach-Object Name) -join ', '))"
+      $grown = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
+      Check ([Math]::Abs($grown.Height - $box.Height - (1 + 4 + 44 * $rows.Count) * $scale) -le 3 -and $grown.Y -eq $box.Y) ("grown down by its rows: {0:N0} more for {1}" -f ($grown.Height - $box.Height), $rows.Count)
+      Key 0x1B; Nap 400
+      Check ((BarIn) -and (Rows).Count -eq 0) 'Esc clears the field first'
+      Key 0x1B; Nap 600
+      Check (-not (Ours) -and (InFront).Shield) 'a second Esc closes it, and the keyboard goes back to the window before'
+      AltTwice; [void](WaitBar $true); Type999
+      $n = Launches; EnterOnTest; Nap 2600
+      Check (((Launches) - $n) -eq 1 -and -not (BarIn)) "Enter opens the chosen row ($((Launches) - $n)) and closes it"
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600
+      Check (-not (Ours) -and (InFront).Shield) 'Left Alt twice again closes it'
+      OpenPad; AltTwice; $ms = WaitBar $true; Nap 300; Shot 'bar-over-launchpad'
+      Check (BarIn) "over the Launchpad: the Launchpad closes and the bar opens ($ms ms)"
+      Key 0x1B; Nap 600
+      Check (-not (Ours) -and (InFront).Shield) 'Esc gives the keyboard back to the window before the Launchpad'
+    }
+    finally { $shield.Bounds = $full; $shield.Activate(); Nap 300 }
   }
 
   if (Wanted 'quit') {

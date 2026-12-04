@@ -16,6 +16,9 @@ namespace Launchpad;
 public partial class App : Application
 {
     private const string OpenShortcut = "Open";
+    private const string BarShortcut = "SearchBar";
+    /// <summary>Held by a trial copy with its own data folder: the installed copy leaves Left Alt twice to it meanwhile (a test of it).</summary>
+    private const string TrialAltName = @"Local\Launchpad-AltTwice-Trial";
 
     private static Tray? _tray;
     private static MainWindow? _settingsWindow;
@@ -28,6 +31,11 @@ public partial class App : Application
     internal static Model.Settings Settings { get; private set; } = new();
     internal static Board Board { get; private set; } = new(new Model.Settings());
     internal static PadWindow? Pad { get; private set; }
+    /// <summary>The search bar (Left Alt twice, or its own shortcut); made with the tray and the shortcut.</summary>
+    internal static SearchBar? Bar { get; private set; }
+    private static AltTwice? _altTwice;
+    private static Mutex? _trialAlt;
+    private static bool _ownFolder;
 
     /// <summary>Tried in turn on the first start when Ctrl+Alt+Space is taken: ones other programs rarely use (Gu, 2 Dec 2026).</summary>
     private static readonly string[] OtherOpenKeys = { "Ctrl+Shift+Alt+Space", "Ctrl+Alt+L" };
@@ -46,6 +54,12 @@ public partial class App : Application
 
     /// <summary>The shortcut chosen in Settings, or Ctrl+Alt+Space. "" when it was cleared.</summary>
     public static string OpenKeys => Preferences.Shortcuts.GetValueOrDefault(OpenShortcut, "Ctrl+Alt+Space");
+
+    /// <summary>False when another program already holds the search bar's keys.</summary>
+    public static bool BarShortcutWorks { get; private set; }
+
+    /// <summary>The search bar's own keys, none ("") unless set in Settings: Left Alt twice opens it.</summary>
+    public static string BarKeys => Preferences.Shortcuts.GetValueOrDefault(BarShortcut, "");
 
     public App()
     {
@@ -98,6 +112,7 @@ public partial class App : Application
 
         // Everything else lives in %LocalAppData%\Launchpad, or in the folder a --data run names.
         bool ownFolder = !ThisApp.DataDir.Equals(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Launchpad"), StringComparison.OrdinalIgnoreCase);
+        _ownFolder = ownFolder;
         string data = ownFolder ? ThisApp.DataDir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad");
         // A trial copy that crashes stays ended.
         if (!ownFolder && !ThisApp.IsTestRun) Steps.StartAgain();
@@ -192,6 +207,16 @@ public partial class App : Application
                         break;
                     }
                 }
+                // The search bar (Gu, 4 Dec 2026): Left Alt twice, and keys of its own if some were set.
+                string barKeys = BarKeys;
+                BarShortcutWorks = barKeys.Length > 0 && _tray.SetShortcut(BarShortcut, barKeys, ToggleBar);
+                if (ownFolder) _trialAlt = new Mutex(false, TrialAltName);
+                _altTwice = new AltTwice(() => Pad?.DispatcherQueue.TryEnqueue(AltTapped));
+                _altTwice.On = Settings.AltTwice;
+                // Made, and shown once while cloaked, so the first open is as quick as the rest; not
+                // while nothing can open it, as a window costs memory even unseen.
+                if (Settings.AltTwice || barKeys.Length > 0)
+                    Pad.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => EnsureBar().Prepare());
                 WatchApps();
                 WatchPackages();
                 // The apps the window was made from are as last read: Windows is asked again now, or after
@@ -689,7 +714,66 @@ public partial class App : Application
         return true;
     }
 
-    public static void PauseShortcuts(bool pause) => _tray?.PauseShortcuts(pause);
+    /// <summary>While a shortcut is being recorded in Settings: no shortcut, nor Left Alt twice, acts.</summary>
+    public static void PauseShortcuts(bool pause)
+    {
+        _tray?.PauseShortcuts(pause);
+        if (_altTwice != null) _altTwice.On = !pause && Settings.AltTwice;
+    }
+
+    /// <summary>Gives the search bar new keys, or none for "". False when another program already holds them.</summary>
+    public static bool ChangeBarKeys(string keys)
+    {
+        if (_tray != null)
+        {
+            if (keys.Length == 0) _tray.RemoveShortcut(BarShortcut);
+            else if (!_tray.SetShortcut(BarShortcut, keys, ToggleBar)) return false;
+            BarShortcutWorks = keys.Length > 0;
+        }
+        Preferences.Shortcuts[BarShortcut] = keys;
+        Preferences.Save();
+        return true;
+    }
+
+    /// <summary>Left Alt twice opens the search bar, or not (Settings → General).</summary>
+    public static void SetAltTwice(bool on)
+    {
+        Settings.AltTwice = on;
+        Store.SaveSettings(Settings);
+        if (_altTwice != null) _altTwice.On = on;
+    }
+
+    /// <summary>The search bar, made the first time it is needed.</summary>
+    private static SearchBar EnsureBar() => Bar ??= new SearchBar(Board, () => Pad?.GridIcon ?? 0);
+
+    /// <summary>The search bar's keys: it opens over the Launchpad too, which closes first.</summary>
+    private static void ToggleBar()
+    {
+        if (Pad == null) return;
+        SearchBar bar = EnsureBar();
+        nint previous = 0;
+        if (!bar.IsOpen && Pad.IsOpen)
+        {
+            previous = Pad.Previous;
+            Pad.Close(animate: false, returnFocus: false);
+        }
+        bar.Toggle(previous);
+    }
+
+    /// <summary>Left Alt tapped twice: as the bar's keys, but not over a full-screen game or video.</summary>
+    private static void AltTapped()
+    {
+        if (Pad == null) return;
+        // The installed copy leaves it to a trial copy while one runs.
+        if (!_ownFolder && Mutex.TryOpenExisting(TrialAltName, out Mutex? trial))
+        {
+            trial.Dispose();
+            return;
+        }
+        Steps.Note("Left Alt twice");
+        if (Bar?.IsOpen != true && !Pad.IsOpen && SearchBar.FullScreenInFront()) return;
+        ToggleBar();
+    }
 
     /// <summary>Quits once whatever asked has finished: a menu still closing when its app goes away stops the app from ending.</summary>
     public static void Quit()
@@ -703,6 +787,7 @@ public partial class App : Application
             _tray?.Remove();
             // A shortcut pressed while the windows close would open a window that's gone.
             _tray?.PauseShortcuts(true);
+            if (_altTwice != null) _altTwice.On = false;
             Icons.Save();
             Preferences.Save();
             Store.FlushLayout();
@@ -711,6 +796,7 @@ public partial class App : Application
             Store.FlushHistory();
             _settingsWindow?.Quit();
             if (Pad != null) Pad.AllowQuit = true;
+            if (Bar != null) Bar.Quitting = true;
             // All is saved: an error while the windows close is no crash to start again from.
             Steps.Done();
             try

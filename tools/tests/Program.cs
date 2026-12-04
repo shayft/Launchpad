@@ -797,6 +797,51 @@ Test("over a white window, just dark enough for white names at 4.5:1", () =>
     True(WhiteOn(shown, read) >= 4.5 && WhiteOn(shown, read) < 4.8, $"white over the glass at {WhiteOn(shown, read):0.00}:1");
 });
 
+Console.WriteLine("Left Alt twice");
+// Left Alt tapped twice opens the search bar: keys as (key, down, time in ms).
+static bool Taps(params (int Vk, bool Down, uint At)[] keys)
+{
+    Launchpad.Pad.AltTaps taps = new();
+    bool fired = false;
+    foreach ((int vk, bool down, uint at) in keys) fired = taps.Key(vk, down, at);
+    return fired;
+}
+const int LAlt = 0xA4, RAlt = 0xA5, Tab = 0x09, Shift = 0xA0, KeyA = 0x41;
+Test("Left Alt tapped twice opens the search bar, and only on the second key-up", () =>
+{
+    True(Taps((LAlt, true, 1000), (LAlt, false, 1080), (LAlt, true, 1250), (LAlt, false, 1330)), "a quick double tap");
+    True(!Taps((LAlt, true, 1000), (LAlt, false, 1080), (LAlt, true, 1250)), "not before the second goes up");
+    // Held, Windows repeats the key-down: still one tap.
+    True(Taps((LAlt, true, 1000), (LAlt, true, 1030), (LAlt, true, 1060), (LAlt, false, 1100), (LAlt, true, 1200), (LAlt, false, 1260)), "repeats while held");
+    // The time Windows stamps wraps around after 49 days.
+    True(Taps((LAlt, true, uint.MaxValue - 100), (LAlt, false, uint.MaxValue - 20), (LAlt, true, 100), (LAlt, false, 180)), "across the wrap");
+});
+Test("Alt+Tab, Alt+Shift, Right Alt, a held Alt and slow taps don't open it", () =>
+{
+    True(!Taps((LAlt, true, 1000), (Tab, true, 1050), (Tab, false, 1100), (LAlt, false, 1150), (LAlt, true, 1250), (LAlt, false, 1300)), "Alt+Tab, then a tap");
+    True(!Taps((LAlt, true, 1000), (LAlt, false, 1080), (LAlt, true, 1200), (Shift, true, 1220), (Shift, false, 1260), (LAlt, false, 1300)), "Alt+Shift switches the keyboard");
+    True(!Taps((LAlt, true, 1000), (LAlt, false, 1080), (KeyA, true, 1100), (KeyA, false, 1150), (LAlt, true, 1200), (LAlt, false, 1280)), "a letter between the taps");
+    True(!Taps((RAlt, true, 1000), (RAlt, false, 1080), (RAlt, true, 1200), (RAlt, false, 1280)), "Right Alt");
+    True(!Taps((RAlt, true, 1000), (RAlt, false, 1080), (LAlt, true, 1200), (LAlt, false, 1280)), "one of each");
+    True(!Taps((LAlt, true, 1000), (LAlt, false, 1600), (LAlt, true, 1700), (LAlt, false, 1780)), "the first held 0.6 s");
+    True(!Taps((LAlt, true, 1000), (LAlt, false, 1080), (LAlt, true, 1700), (LAlt, false, 1780)), "0.6 s apart");
+    True(!Taps((LAlt, false, 1000), (LAlt, true, 1100), (LAlt, false, 1180)), "a key-up whose down came before the watch, then one tap");
+});
+Test("three taps open it once; four open it twice (open, then close)", () =>
+{
+    Launchpad.Pad.AltTaps taps = new();
+    int fired = 0;
+    uint at = 1000;
+    for (int i = 0; i < 4; i++)
+    {
+        taps.Key(LAlt, true, at);
+        if (taps.Key(LAlt, false, at + 60)) fired++;
+        at += 200;
+        if (i == 2) Is(1, fired, "after three");
+    }
+    Is(2, fired, "after four");
+});
+
 try
 {
     Directory.Delete(dir, true);

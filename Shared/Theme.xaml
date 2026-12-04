@@ -401,6 +401,16 @@
         <Setter Property="LineHeight" Value="16" />
     </Style>
 
+    <!-- A text box with no box, for the search bar's field (the design system's Launcher). -->
+    <Style x:Key="PaBareTextBox" TargetType="TextBox" BasedOn="{StaticResource DefaultTextBoxStyle}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <!-- The box stays 32 high with its text at the top: without padding above and below, the text sat 5 above the middle (Launchpad's search bar, 4 Dec 2026). -->
+        <Setter Property="Padding" Value="0,5,0,6" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
     <!-- One round colour swatch (the icon editor's plate colours). -->
     <Style x:Key="PaSwatch" TargetType="Button">
         <Setter Property="Width" Value="24" />

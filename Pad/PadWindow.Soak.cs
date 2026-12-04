@@ -66,7 +66,7 @@ internal sealed partial class PadWindow
                 await FramesAsync(1);
             }
             long until = Environment.TickCount64 + 1500;
-            while (_pcRunning && Environment.TickCount64 < until) await Task.Delay(10);
+            while (Pc.Running && Environment.TickCount64 < until) await Task.Delay(10);
             Close(animate: false);
             await FramesAsync(3);
             if (i % searchStep == 0) Sample(i, "search");

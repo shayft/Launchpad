@@ -23,6 +23,7 @@ Settings opens on General, showing the shortcut that opens Launchpad: Ctrl+Alt+S
 - **Open:** the shortcut, the tray icon, or Launchpad in the Start menu (pin it to the taskbar from there). **Close:** Esc, a click on empty space, the Windows key, or opening something.
 - **Pages:** swipe sideways on a touchpad, turn the mouse wheel, press Page Up and Page Down, or click the dots.
 - **Search:** just type. Apps are found by name, initials and, for Chinese names, pinyin ("wx" finds 微信).
+- **Search bar:** press Left Alt twice, anywhere, for a small search field at the top of the screen that finds the same things without opening Launchpad. Up and Down choose, Enter opens, Ctrl+Enter opens the location, Esc closes. It doesn't open over a full-screen game or video, and probably not over a window running as administrator; give it a shortcut of its own in Settings for those.
 - **Arrange:** drag an icon to move it. Drop it on another to make a folder; click a folder's name to rename it.
 - **Right-click** an icon for Rename, Edit icon, Hide, Remove, Run as admin and Open location; empty space for New folder, Add file, Add folder, Hidden and Settings. Hide and Remove can be undone for a few seconds.
 - **Add files, folders and shortcuts** with Add file, or with Add to Launchpad in Explorer.
@@ -34,7 +35,7 @@ With [Everything](https://www.voidtools.com/) installed, typing two letters also
 
 ## Settings
 
-- **General:** theme, language (English or 中文), Start with Windows, tray icon, Explorer menu, the shortcut, Rebuild icons, Reset layout, Remove from this PC.
+- **General:** theme, language (English or 中文), Start with Windows, tray icon, Explorer menu, the shortcuts (Launchpad's, the search bar's, and Left Alt twice on or off), Rebuild icons, Reset layout, Remove from this PC.
 - **Appearance:** icons on plates or plain, the Launchpad's own light or dark theme, the grid (6 × 4, 7 × 5 or 8 × 6), a background of your wallpaper or of the blurred windows behind, and whether it covers the taskbar.
 - **Search**, **Hidden items**, and **Storage:** export and import your layout, and its backups.
 
