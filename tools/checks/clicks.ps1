@@ -138,6 +138,10 @@ $ids = foreach ($n in $alone, $inside, $last) {
   "path:$lnk"
 }
 foreach ($f in 'settings.json', 'history.json') { Copy-Item (Join-Path $env:LOCALAPPDATA "Launchpad\$f") $data -ErrorAction SilentlyContinue }
+# Gu's settings, but the wallpaper as background whatever Gu chose: the checks of the solid window behind
+# expect it, as Glass has none (Gu had Glass on during the run of 4 Dec 2026).
+$sf = Join-Path $data 'settings.json'
+if (Test-Path $sf) { $k = Get-Content $sf -Raw | ConvertFrom-Json; $k.background = 'wallpaper'; $k | ConvertTo-Json | Set-Content $sf -Encoding utf8 }
 Copy-Item (Join-Path $env:LOCALAPPDATA 'Launchpad\icons') (Join-Path $data 'icons') -Recurse
 $made = python (Join-Path $PSScriptRoot 'clicklayout.py') (Join-Path $env:LOCALAPPDATA 'Launchpad\layout.json') (Join-Path $data 'layout.json') (Join-Path $env:APPDATA 'Launchpad\preferences.json') (Join-Path $data 'preferences.json') $ids[0] $ids[1] $ids[2]
 Say "  $made"

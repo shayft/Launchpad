@@ -276,7 +276,11 @@ internal sealed partial class PadWindow : Window
                 if (IsIconic(Handle)) ShowWindow(Handle, 9);
             }
             // The soak test opens and closes thousands of times while you may be using the PC: it stays cloaked and never takes the keyboard.
-            if (!Soaking) Cloak(false);
+            if (!Soaking)
+            {
+                Cloak(false);
+                DimGlass();
+            }
         }
         if (!Soaking)
         {
@@ -422,6 +426,35 @@ internal sealed partial class PadWindow : Window
     }
 
     private Heartbeat? _heartbeat;
+
+    /// <summary>The dark layer's strength over Glass: the last one measured.</summary>
+    private double _glassDim = GlassDim.First;
+    private int _glassReadings;
+
+    /// <summary>
+    /// With Glass, the screen behind is read off the window thread as the Launchpad appears (still all
+    /// but see-through, so the reading is of the glass and what is behind it), and the dark layer takes
+    /// the strength white names need there, starting from the last open's.
+    /// </summary>
+    private void DimGlass()
+    {
+        if (_board.Settings.Background != "glass" || PadColors.High) return;
+        int reading = ++_glassReadings;
+        RectInt32 area = _bounds;
+        Task.Run(() => GlassDim.Read(area.X, area.Y, area.Width, area.Height)).ContinueWith(done =>
+        {
+            if (done.IsFaulted || done.Result is not double dim) return;
+            DispatcherQueue.Post(() =>
+            {
+                if (reading != _glassReadings || !IsOpen || _closing || _board.Settings.Background != "glass") return;
+                if (Math.Abs(dim - _glassDim) < 0.02) return;
+                _glassDim = dim;
+                // At once while the Launchpad is still mostly see-through, as it is when the reading comes
+                // (about 35 ms in): easing it over the fade-in cost a refresh in each open (measured).
+                Motion2.Fade(_tint, (float)dim, Motion2.Shown(_root) < 0.5 ? 0 : 150, even: true);
+            });
+        }, TaskScheduler.Default);
+    }
 
     /// <summary>
     /// While open over the taskbar, twice a second: if the taskbar has come above the Launchpad, the
@@ -907,8 +940,9 @@ internal sealed partial class PadWindow : Window
             _root.Background = new SolidColorBrush(Colors.Transparent);
             _wall.Visibility = Visibility.Collapsed;
             _tint.Visibility = Visibility.Visible;
-            // A third black over the glass, so white names stay readable over light windows too.
-            _tint.Fill = new SolidColorBrush(Color.FromArgb(84, 0, 0, 0));
+            // Black, as strong as white names need over what is behind: measured at each open (see DimGlass).
+            _tint.Fill = new SolidColorBrush(Colors.Black);
+            Motion2.Fade(_tint, (float)_glassDim, 0);
         }
         else
         {

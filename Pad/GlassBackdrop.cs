@@ -7,11 +7,11 @@ using Windows.UI;
 namespace Launchpad.Pad;
 
 /// <summary>
-/// The Glass background: Windows' Acrylic, mixed so the blurred windows behind show through. WinUI's
-/// own DesktopAcrylicBackdrop lays an almost opaque dark layer over the blur in the dark theme (its
-/// luminosity layer), so over dark windows, such as the Claude app, the Launchpad came out nearly
-/// black (28,28,28 on screen; Gu saw "completely black"). This one keeps less of that layer, and the
-/// Launchpad's own dark layer on top keeps the white names readable.
+/// The Glass background: Windows' Acrylic, mixed so the blurred windows behind show through as they
+/// are. WinUI's own DesktopAcrylicBackdrop lays an almost opaque dark layer over the blur in the dark
+/// theme (its luminosity layer), and even half of it, with a tint, took a white window down to 56%
+/// (measured 4 Dec 2026). This one keeps a trace of it; the Launchpad's own dark layer on top is only
+/// as strong as white names need over what is behind (see GlassDim).
 /// </summary>
 internal sealed partial class GlassBackdrop : SystemBackdrop
 {
@@ -25,8 +25,8 @@ internal sealed partial class GlassBackdrop : SystemBackdrop
         {
             Kind = DesktopAcrylicKind.Thin,
             TintColor = Color.FromArgb(255, 30, 30, 34),
-            TintOpacity = 0.1f,
-            LuminosityOpacity = 0.5f,
+            TintOpacity = 0f,
+            LuminosityOpacity = 0.15f,
             FallbackColor = Color.FromArgb(255, 44, 44, 48),
         };
         // Always counted as in front: Windows turns Acrylic into its plain fallback colour for a window

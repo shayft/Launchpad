@@ -771,6 +771,28 @@ Test("uninstallers are left out, but not a program called Uninstall Tool, nor he
     True(Launchpad.Model.Apps.Wanted("获取帮助", "Microsoft.GetHelp_8wekyb3d8bbwe!App", null), "a Store app whatever its name");
 });
 
+Console.WriteLine("Glass");
+static byte[] Screen(params (byte Grey, int Count)[] parts) => parts.SelectMany(p => Enumerable.Repeat(new[] { p.Grey, p.Grey, p.Grey, (byte)0 }, p.Count).SelectMany(x => x)).ToArray();
+static double WhiteOn(double grey, double dim)
+{
+    double c = grey * (1 - dim) / 255, l = c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+    return 1.05 / (l + 0.05);
+}
+Test("over dark windows the glass isn't darkened at all", () =>
+{
+    Is(0.0, Launchpad.Pad.GlassDim.For(Screen((30, 900), (90, 100))), "dark");
+    Is(0.0, Launchpad.Pad.GlassDim.For(Screen((20, 970), (255, 30))), "a little white, under 5%");
+});
+Test("over a white window, just dark enough for white names at 4.5:1", () =>
+{
+    double dim = Launchpad.Pad.GlassDim.For(Screen((255, 1000)));
+    True(dim > 0.45 && dim < 0.6, $"strength {dim:0.00}");
+    double contrast = WhiteOn(255, dim);
+    True(contrast >= 4.5 && contrast < 4.8, $"contrast {contrast:0.00}");
+    double mixed = Launchpad.Pad.GlassDim.For(Screen((30, 800), (240, 200)));
+    True(WhiteOn(240, mixed) >= 4.5, "the brightest part decides");
+});
+
 try
 {
     Directory.Delete(dir, true);
