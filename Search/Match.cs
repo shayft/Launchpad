@@ -182,7 +182,9 @@ public static class Match
         foreach (string word in k.Words) if (word.StartsWith(q, StringComparison.Ordinal)) return 65;
         if (q.Length >= 2 && k.Initials.StartsWith(q, StringComparison.Ordinal)) return 50;
         double best = k.Lower.Contains(q, StringComparison.Ordinal) ? 35 : 0;
-        if (k.Pinyin is { } py && IsLatin(q))
+        // Pinyin typed in the input method's Chinese mode can come with its syllable marks ("lan'ya").
+        if (q.Contains('\'')) q = q.Replace("'", "");
+        if (k.Pinyin is { } py && q.Length > 0 && IsLatin(q))
         {
             if (py == q) return 100;
             if (py.StartsWith(q, StringComparison.Ordinal)) return Math.Max(best, 80);

@@ -842,6 +842,48 @@ Test("three taps open it once; four open it twice (open, then close)", () =>
     Is(2, fired, "after four");
 });
 
+Console.WriteLine("Windows Settings pages in the search bar");
+static string FirstPage(string typed) => Launchpad.Search.SettingsPages.Find(typed, 3).FirstOrDefault()?.Uri ?? "(none)";
+Test("Settings pages by English name, Chinese name, pinyin and more words", () =>
+{
+    Is("bluetooth", FirstPage("bluetooth"), "bluetooth");
+    Is("bluetooth", FirstPage("蓝牙"), "蓝牙");
+    Is("bluetooth", FirstPage("lanya"), "lanya");
+    Is("bluetooth", FirstPage("lan'ya"), "lan'ya, as the input method writes it while composing");
+    Is("sound", FirstPage("sound"), "sound");
+    Is("sound", FirstPage("声音"), "声音");
+    Is("sound", FirstPage("shengyin"), "shengyin");
+    Is("personalization-background", FirstPage("wallpaper"), "wallpaper");
+    Is("personalization-background", FirstPage("bizhi"), "bizhi");
+    Is("colors", FirstPage("dark mode"), "dark mode");
+    Is("colors", FirstPage("深色"), "深色");
+    Is("network-wifi", FirstPage("wifi"), "wifi");
+    Is("display", FirstPage("fenbianlv"), "fenbianlv");
+    Is("display", FirstPage("屏幕"), "屏幕");
+    Is("windowsupdate", FirstPage("windows update"), "windows update");
+    Is("appsfeatures", FirstPage("uninstall"), "uninstall");
+    Is("recovery", FirstPage("chongzhi"), "chongzhi (重置)");
+});
+Test("no Settings pages for one letter or for nonsense", () =>
+{
+    Is("(none)", FirstPage("s"), "one letter");
+    Is("(none)", FirstPage("xyzzy"), "xyzzy");
+    Is("(none)", FirstPage("qq"), "qq");
+});
+Test("every Chinese name and word of the Settings list has its pinyin, so the dictionary is never loaded for them", () =>
+{
+    var pages = (Launchpad.Search.SettingsPages.Page[])typeof(Launchpad.Search.SettingsPages).GetField("List", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+    var pinyin = (Dictionary<string, string>)typeof(Launchpad.Search.SettingsPages).GetField("Pinyin", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+    List<string> missing = new();
+    foreach (var p in pages)
+    {
+        if (p.Zh.Any(NameKey.IsChinese) && !pinyin.ContainsKey(p.Zh)) missing.Add(p.Zh);
+        foreach (string w in p.Words.Split(' ', StringSplitOptions.RemoveEmptyEntries)) if (w.Any(NameKey.IsChinese) && !pinyin.ContainsKey(w)) missing.Add(w);
+    }
+    Is(0, missing.Count, "missing: " + string.Join(", ", missing));
+    Is(pages.Length, pages.Select(p => p.Uri).Distinct().Count(), "each address once");
+});
+
 try
 {
     Directory.Delete(dir, true);

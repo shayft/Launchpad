@@ -34,8 +34,8 @@ internal sealed class SearchBar : Window
 {
     private const double BarWidth = 600, FieldHeight = 52, RowHeight = 44, IconSize = 28;
     private const int MaxRows = 6;
-    /// <summary>The Launchpad's items take at most this many rows while This PC has rows to show too.</summary>
-    private const int LocalFirst = 4;
+    /// <summary>Windows' Settings app: its icon on the rows of Settings pages.</summary>
+    private const string SettingsApp = "app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
     private readonly Board _board;
     private readonly Func<double> _gridIcon;
@@ -47,6 +47,7 @@ internal sealed class SearchBar : Window
     private readonly List<Row> _rows = new();
     private readonly PcQuery _pc;
     private List<Item> _local = new();
+    private List<SettingsPages.Page> _settings = new();
     private List<Ranked> _pcFound = new();
     /// <summary>The This PC rows are of the text before: the new ones are on their way.</summary>
     private bool _pcStale;
@@ -65,6 +66,9 @@ internal sealed class SearchBar : Window
         public required Image FileIcon;
         public required TextBlock Name, Folder, Kind;
         public required Border EnterKey;
+        /// <summary>The Settings app's icon for this row, made when first needed: an icon is in one row at a time.</summary>
+        public FrameworkElement? SettingsIcon;
+        public string? SettingsLook;
     }
 
     /// <param name="gridIcon">The grid's icon size: icons are decoded as that, sharing the grid's pictures.</param>
@@ -296,6 +300,7 @@ internal sealed class SearchBar : Window
         if (text.Length == 0)
         {
             _local = new();
+            _settings = new();
             _pcFound = new();
             _pcStale = false;
             _pc.Stop();
@@ -304,6 +309,7 @@ internal sealed class SearchBar : Window
         }
         // Not the Launchpad's own folders (the bar opens things), nor apps no longer installed.
         _local = LocalSearch.Find(_board, text, MaxRows, folders: false).Where(i => !(i.Missing && i.Kind == ItemKind.App)).ToList();
+        _settings = SettingsPages.Find(text, 3);
         _pcStale = _pcFound.Count > 0;
         // Answers at once (with nothing) when This PC isn't asked: too short, or off.
         _pc.Ask(text);
@@ -327,19 +333,24 @@ internal sealed class SearchBar : Window
     /// <param name="select">The row to choose, or null to keep the choice.</param>
     private void Render(int? select)
     {
-        int l = _local.Count, p = _pcFound.Count;
-        // The Launchpad's items first, leaving This PC at least two rows when it has them; while its
-        // first answer is on its way, room for it is kept, so rows are only added when it comes.
+        int l = _local.Count, s = _settings.Count, p = _pcFound.Count;
+        // The Launchpad's items first, then Settings pages, then This PC. Settings and This PC keep two
+        // rows each when they have rows (This PC also while its first answer is on its way, so rows are
+        // only added when it comes); the Launchpad's items take the rest.
         bool coming = _pc.Running && p == 0;
-        int localShown = Math.Min(l, coming ? LocalFirst : Math.Max(LocalFirst, MaxRows - p));
-        int pcShown = Math.Min(p, MaxRows - localShown);
+        int pcRoom = coming ? 2 : Math.Min(p, 2);
+        int localShown = Math.Min(l, MaxRows - Math.Min(s, 2) - pcRoom);
+        int settingsShown = Math.Min(s, MaxRows - localShown - pcRoom);
+        int pcShown = Math.Min(p, MaxRows - localShown - settingsShown);
         int keep = _list.SelectedIndex;
         _targets.Clear();
         for (int i = 0; i < localShown; i++) _targets.Add(_local[i]);
+        for (int i = 0; i < settingsShown; i++) _targets.Add(_settings[i]);
         for (int i = 0; i < pcShown; i++) _targets.Add(_pcFound[i]);
         for (int i = 0; i < _targets.Count; i++)
         {
             if (_targets[i] is Item item) FillLocal(_rows[i], item);
+            else if (_targets[i] is SettingsPages.Page page) FillSettings(_rows[i], page);
             else FillPc(_rows[i], (Ranked)_targets[i]);
         }
         // The list holds exactly the rows in use, in order; the same rows each time.
@@ -381,6 +392,27 @@ internal sealed class SearchBar : Window
             _itemIcons[item.Id] = known;
         }
         ShowIcon(row, known.Icon);
+    }
+
+    private void FillSettings(Row row, SettingsPages.Page page)
+    {
+        row.Name.Text = page.Name;
+        row.Folder.Text = page.In;
+        row.Kind.Text = Strings.Get("Settings");
+        AutomationProperties.SetName(row.Item, page.Name);
+        // The Settings app's own icon, as the Launchpad shows it; a gear if it isn't on the Launchpad.
+        Item? app = _board.Get(SettingsApp);
+        double scale = Floating.Scale(this);
+        bool plain = _board.Settings.Icons == "plain";
+        string look = app == null ? "gear" : $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}";
+        if (row.SettingsIcon == null || row.SettingsLook != look)
+        {
+            row.SettingsIcon = app != null
+                ? Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()))
+                : new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE713", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            row.SettingsLook = look;
+        }
+        ShowIcon(row, row.SettingsIcon);
     }
 
     private void FillPc(Row row, Ranked r)
@@ -497,6 +529,14 @@ internal sealed class SearchBar : Window
                     _board.RaiseChanged();
                 }
             }
+        }
+        else if (_targets[at] is SettingsPages.Page page)
+        {
+            // A page has no location to show.
+            if (ctrl) return;
+            Steps.Note("search bar opens a Settings page");
+            Apps.Launch("url:" + page.Address, null, admin: false);
+            Usage.Opened(page.Key, typed);
         }
         else
         {

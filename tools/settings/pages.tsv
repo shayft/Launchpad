@@ -1,0 +1,69 @@
+display	Display	屏幕	System	系统	screen brightness resolution scale monitor hdr 显示 亮度 分辨率 缩放 显示器
+nightlight	Night light	夜间模式	System	系统	blue light 蓝光 护眼
+sound	Sound	声音	System	系统	volume audio speaker headphones microphone output input 音量 音频 扬声器 耳机 输出 输入
+apps-volume	Volume mixer	音量合成器	System	系统	mixer app volume 混音
+notifications	Notifications	通知	System	系统	alerts banners 提醒 消息
+quiethours	Focus	专注	System	系统	do not disturb 请勿打扰 免打扰
+powersleep	Power & battery	电源和电池	System	系统	battery sleep power mode energy saver 电池 睡眠 电源模式 节能 节电 省电
+storagesense	Storage	存储	System	系统	disk space cleanup drive 磁盘 空间 清理 硬盘
+multitasking	Multitasking	多任务处理	System	系统	snap windows 贴靠 分屏 窗口
+clipboard	Clipboard	剪贴板	System	系统	copy paste history 复制 粘贴
+remotedesktop	Remote Desktop	远程桌面	System	系统	rdp remote 远程
+about	About	系统信息	System	系统	device name pc rename specs version 关于 设备名称 重命名 版本 配置
+recovery	Recovery	恢复	System	系统	reset reinstall 重置 重装
+activation	Activation	激活	System	系统	product key license 产品密钥 许可证
+troubleshoot	Troubleshoot	疑难解答	System	系统	fix problems 修复 问题
+optionalfeatures	Optional features	可选功能	System	系统	features 功能
+developers	Advanced	高级	System	系统	developer mode developers 开发者 开发人员 开发者模式
+bluetooth	Devices	设备	Bluetooth & devices	蓝牙和其他设备	bluetooth bt wireless pair 蓝牙 配对 无线
+printers	Printers & scanners	打印机和扫描仪	Bluetooth & devices	蓝牙和其他设备	print scan printer 打印 扫描
+mousetouchpad	Mouse	鼠标	Bluetooth & devices	蓝牙和其他设备	scroll speed 滚动 速度
+devices-touchpad	Touchpad	触摸板	Bluetooth & devices	蓝牙和其他设备	trackpad gestures 手势 触控板
+pen	Pen & Windows Ink	笔和 Windows Ink	Bluetooth & devices	蓝牙和其他设备	stylus 手写笔
+autoplay	AutoPlay	自动播放	Bluetooth & devices	蓝牙和其他设备	autorun
+usb	USB	USB	Bluetooth & devices	蓝牙和其他设备
+camera	Cameras	摄像头	Bluetooth & devices	蓝牙和其他设备	webcam camera 相机 摄像
+mobile-devices	Mobile devices	移动设备	Bluetooth & devices	蓝牙和其他设备	phone link android iphone 手机 手机连接
+network	Network & internet	网络和 Internet	Network & internet	网络和 Internet	internet ethernet network 网络 以太网 网线
+network-wifi	Wi-Fi	WLAN	Network & internet	网络和 Internet	wifi wlan wireless 无线 无线网
+network-vpn	VPN	VPN	Network & internet	网络和 Internet
+network-mobilehotspot	Mobile hotspot	移动热点	Network & internet	网络和 Internet	hotspot tethering 热点 共享网络
+network-airplanemode	Airplane mode	飞行模式	Network & internet	网络和 Internet	flight mode
+network-proxy	Proxy	代理	Network & internet	网络和 Internet	proxy
+personalization	Personalization	个性化	Personalization	个性化	personalize 个性
+personalization-background	Background	背景	Personalization	个性化	wallpaper desktop 壁纸 桌面
+colors	Colors	颜色	Personalization	个性化	dark mode light mode accent color transparency 深色模式 浅色模式 暗色 主题色 透明
+themes	Themes	主题	Personalization	个性化	theme
+lockscreen	Lock screen	锁屏界面	Personalization	个性化	lock 锁屏
+personalization-start	Start	开始	Personalization	个性化	start menu 开始菜单
+taskbar	Taskbar	任务栏	Personalization	个性化
+fonts	Fonts	字体	Personalization	个性化	font
+appsfeatures	Installed apps	安装的应用	Apps	应用	uninstall programs apps 卸载 程序 软件 应用
+defaultapps	Default apps	默认应用	Apps	应用	browser open with 浏览器 打开方式
+startupapps	Startup	启动	Apps	应用	startup apps autostart 自启动 开机启动
+accounts	Accounts	帐户	Accounts	账户	user microsoft account 用户 微软账户 账户
+yourinfo	Your info	你的信息	Accounts	账户	profile picture 头像 个人资料
+signinoptions	Sign-in options	登录选项	Accounts	账户	password pin face fingerprint windows hello 密码 指纹 人脸
+family-group	Family	家庭	Accounts	账户	kids parental 儿童 家长
+backup	Windows Backup	Windows 备份	Accounts	账户	backup onedrive 备份
+dateandtime	Date & time	日期和时间	Time & language	时间和语言	clock time zone 时间 时区 时钟
+regionlanguage	Language & region	语言和区域	Time & language	时间和语言	language region input method keyboard layout 语言 区域 输入法 键盘布局
+typing	Typing	输入	Time & language	时间和语言	autocorrect spelling touch keyboard 自动更正 拼写 触摸键盘
+speech	Speech	语音	Time & language	时间和语言	voice 语音识别
+gaming-gamebar	Game Bar	Game Bar	Gaming	游戏	xbox record capture 录屏 游戏栏
+gaming-gamemode	Game Mode	游戏模式	Gaming	游戏	game 游戏
+easeofaccess	Accessibility	辅助功能	Accessibility	辅助功能	ease of access 无障碍
+easeofaccess-display	Text size	文本大小	Accessibility	辅助功能	font size bigger larger 字体大小 字号
+easeofaccess-visualeffects	Visual effects	视觉效果	Accessibility	辅助功能	animation transparency 动画 透明效果
+easeofaccess-mousepointer	Mouse pointer and touch	鼠标指针与触控	Accessibility	辅助功能	cursor pointer 光标 指针
+easeofaccess-highcontrast	Contrast themes	对比度主题	Accessibility	辅助功能	high contrast 高对比度
+easeofaccess-magnifier	Magnifier	放大镜	Accessibility	辅助功能	zoom 放大
+easeofaccess-narrator	Narrator	讲述人	Accessibility	辅助功能	screen reader 读屏
+easeofaccess-keyboard	Keyboard	键盘	Accessibility	辅助功能	sticky keys on-screen keyboard 粘滞键 屏幕键盘
+privacy	Privacy & security	隐私和安全性	Privacy & security	隐私和安全性	permissions 权限 隐私
+windowsdefender	Windows Security	Windows 安全中心	Privacy & security	隐私和安全性	antivirus defender firewall virus 杀毒 病毒 防火墙 安全
+findmydevice	Find my device	查找我的设备	Privacy & security	隐私和安全性	lost 丢失
+privacy-location	Location	位置	Privacy & security	隐私和安全性	gps 定位
+privacy-microphone	Microphone	麦克风	Privacy & security	隐私和安全性	mic
+privacy-webcam	Camera	摄像头	Privacy & security	隐私和安全性	camera permission 相机 权限
+windowsupdate	Windows Update	Windows 更新	Windows Update	Windows 更新	update upgrade 更新 升级

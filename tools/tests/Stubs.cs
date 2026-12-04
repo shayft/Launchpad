@@ -18,4 +18,6 @@ internal static class Safe
 internal static class Strings
 {
     public static string Get(string key) => key;
+
+    public static bool Chinese { get; set; }
 }

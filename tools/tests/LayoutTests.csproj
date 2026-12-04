@@ -17,7 +17,7 @@
 
   <ItemGroup>
     <!-- The app's own files, compiled in as they are; Stubs.cs stands in for the two WinUI helpers they call. -->
-    <Compile Include="..\..\Shared\SafeFile.cs;..\..\Model\Board.cs;..\..\Model\Store.cs;..\..\Model\Apps.cs;..\..\Model\Icons.cs;..\..\Model\Native.cs;..\..\Search\Match.cs;..\..\Search\Ranker.cs;..\..\Search\Everything.cs;..\..\Pad\Metrics.cs;..\..\Pad\GlassDim.cs;..\..\Pad\AltTaps.cs" Link="App\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Shared\SafeFile.cs;..\..\Model\Board.cs;..\..\Model\Store.cs;..\..\Model\Apps.cs;..\..\Model\Icons.cs;..\..\Model\Native.cs;..\..\Search\Match.cs;..\..\Search\Ranker.cs;..\..\Search\Everything.cs;..\..\Pad\Metrics.cs;..\..\Pad\GlassDim.cs;..\..\Pad\AltTaps.cs;..\..\Search\SettingsPages.cs;..\..\Search\SettingsPages.Data.cs" Link="App\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

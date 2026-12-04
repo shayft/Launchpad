@@ -760,6 +760,11 @@ try {
       Check ([Math]::Abs($grown.Height - $box.Height - (1 + 4 + 44 * $rows.Count) * $scale) -le 3 -and $grown.Y -eq $box.Y) ("grown down by its rows: {0:N0} more for {1}" -f ($grown.Height - $box.Height), $rows.Count)
       Key 0x1B; Nap 400
       Check ((BarIn) -and (Rows).Count -eq 0) 'Esc clears the field first'
+      # A Windows Settings page by its pinyin: looked for by name, never opened.
+      foreach ($k in 0x4C, 0x41, 0x4E, 0x59, 0x41) { Key ([byte]$k); Nap 80 }; Nap 900; Shot 'bar-settings'
+      $rows = Rows
+      Check (@($rows | Where-Object { $_.Name -in 'Devices', '设备' }).Count -eq 1) "typing lanya lists Settings' Bluetooth & devices page ($(($rows | ForEach-Object Name) -join ', '))"
+      Key 0x1B; Nap 400
       Key 0x1B; Nap 600
       Check (-not (Ours) -and (InFront).Shield) 'a second Esc closes it, and the keyboard goes back to the window before'
       AltTwice; [void](WaitBar $true); Type999
