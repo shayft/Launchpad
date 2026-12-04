@@ -42,7 +42,7 @@ Your layout, settings and icon cache are in `%LocalAppData%\Launchpad`; preferen
 
 ## Removing it
 
-Settings → General → **Remove from this PC** takes away its Start menu entry, Explorer menu and Start with Windows, then quits. Its dialog can delete your layout and settings too. Then delete Launchpad's folder, and unpin it from the taskbar if it was pinned.
+Settings → General → **Remove from this PC** takes away its Start menu entry, its Desktop shortcut (to the Recycle Bin), Explorer menu and Start with Windows, then quits. Its dialog can delete your layout and settings too. Then delete Launchpad's folder, and unpin it from the taskbar if it was pinned.
 
 ## Building it yourself
 

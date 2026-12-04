@@ -107,9 +107,18 @@ public partial class App : Application
             Store.Init(data);
             Icons.Init(data);
             Usage.Load();
-            Settings = Store.LoadSettings();
+            Settings = Store.LoadSettings(out bool settingsRead);
             Board = new Board(Settings);
             LayoutData? saved = Store.LoadLayout();
+            // Settings missing or damaged beside a layout: the usual ones, but not a first start, which would
+            // turn Start with Windows on again, make the Start menu entry again and open Settings (4 Dec 2026).
+            if (!settingsRead && saved != null && !ThisApp.IsTestRun)
+            {
+                ThisApp.Log("settings.json missing or unreadable: the usual settings, kept as they are");
+                Settings.FirstRunDone = true;
+                Settings.StartMenuMade = true;
+                Store.SaveSettings(Settings);
+            }
             bool soak = own.TryGetValue("--soak", out string? soakRounds) && ownFolder;
             bool firstRun = !Settings.FirstRunDone && !ThisApp.IsTestRun && !soak;
             // This PC needs Everything: on a new PC it is on only where Everything is installed, so nobody
@@ -194,6 +203,8 @@ public partial class App : Application
                 }
                 // Apps the layout has that Windows no longer does: read again once they have been gone a minute.
                 if (Board.GonePending) QueueRescan(Board.GoneFor + TimeSpan.FromSeconds(1));
+                // A first read that listed too few apps to go by (see Board.ShortRead).
+                if (Board.ShortRead) QueueRescan(TimeSpan.FromSeconds(10));
                 // Everything is started with Launchpad rather than by the first search: after a restart it
                 // may read both drives again, and the search waited for that (9.4 s, measured 1 Dec 2026).
                 // A trial run leaves it to the first search.
@@ -381,7 +392,9 @@ public partial class App : Application
         string before = Board.Snapshot();
         Store.SaveLayout(Board.Layout, forceBackup: true);
         Board.Restore(json);
-        Board.Merge(_apps);
+        // Installed apps the file doesn't name join the end, without the dot of a newly installed app: an
+        // Import from another PC put one on nearly every app (4 Dec 2026).
+        Board.Merge(_apps, markNew: false);
         Board.Save();
         BuildIcons(Board.Items.Values.Where(i => i.Icon == null).ToList());
         Pad?.RefreshTiles();
@@ -540,7 +553,18 @@ public partial class App : Application
         }
         // Apps found gone: read again once they have been gone long enough to be taken off.
         if (Board.GonePending) QueueRescan(Board.GoneFor + TimeSpan.FromSeconds(1));
+        // A read that listed too few apps to go by (see Board.ShortRead): again in 10 s, then less and less
+        // often, at most every 5 minutes, until one lists them.
+        if (Board.ShortRead)
+        {
+            ThisApp.Log($"apps read: {_apps.Count} listed, too few to go by; reading again");
+            QueueRescan(TimeSpan.FromSeconds(Math.Min(300, 10 << Math.Min(5, _shortReads++))));
+        }
+        else _shortReads = 0;
     }
+
+    /// <summary>Reads of the Apps folder in a row that listed too few apps.</summary>
+    private static int _shortReads;
 
     /// <summary>
     /// Keeps the apps just read for the next start (see AppsData), unless Windows listed fewer than half as

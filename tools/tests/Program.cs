@@ -544,6 +544,233 @@ Test("a file by its name without the extension; a folder's path counts least", (
     Is(0.0, Score("", "anything"), "nothing typed");
 });
 
+Console.WriteLine("Edge cases (4 Dec 2026)");
+static List<string> AllPlaced(Board b) => b.AllPlacedIds().Where(x => !x.StartsWith("folder:")).ToList();
+Test("an item dropped on itself makes no folder and changes nothing", () =>
+{
+    Board b = Fresh(Names("A", 10));
+    string before = b.Snapshot();
+    string? made = null;
+    try
+    {
+        made = b.Combine(Id("A03"), Id("A03"));
+    }
+    catch (Exception e)
+    {
+        throw new Exception($"threw {e.GetType().Name}");
+    }
+    Is(null, made, "folder");
+    Is(before, b.Snapshot(), "layout");
+});
+Test("an item dropped on the two-item folder it is in stays on the Launchpad", () =>
+{
+    Board b = Fresh(Names("A", 10));
+    string folder = b.Combine(Id("A01"), Id("A02"))!;
+    b.Combine(folder, Id("A02"));
+    Is(10, AllPlaced(b).Distinct().Count(), "items placed");
+});
+Test("an app Windows lists twice is placed once", () =>
+{
+    Board first = Fresh("A", "B", "A");
+    Is("A B", Show(first.Layout.Pages[0]), "first start");
+    Board later = Fresh("A", "B");
+    later.Merge(Apps(new[] { "A", "B", "C", "C" }));
+    Is("A B C", Show(later.Layout.Pages[0]), "a later read");
+});
+Test("a read that finds no apps at all (the shell failed) fades nothing", () =>
+{
+    Board b = Fresh(Names("A", 10));
+    b.Merge(new List<AppEntry>());
+    Is(0, b.Items.Values.Count(i => i.Missing), "faded");
+    Is(10, AllPlaced(b).Count, "placed");
+});
+Test("a folder taken apart on a full page keeps every item, in order", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    List<string> order = AllPlaced(b);
+    string folder = b.Combine(Id("A00"), Id("A01"))!;
+    for (int i = 2; i < 12; i++) b.Combine(folder, Id($"A{i:00}"));
+    b.Dissolve(folder);
+    Is(string.Join(" ", order), string.Join(" ", AllPlaced(b)), "order");
+    True(b.Layout.Pages.All(p => p.Count <= b.Capacity), "no page over full: " + Counts(b));
+});
+Test("hiding one app of a two-app folder: the folder gives way; shown again, it goes to the end", () =>
+{
+    Board b = Fresh(Names("A", 10));
+    string folder = b.Combine(Id("A01"), Id("A02"))!;
+    b.Hide(Id("A02"));
+    True(b.Folder(folder) == null, "the folder is gone");
+    Is(Id("A01"), b.Layout.Pages[0][1], "A01 in the folder's place");
+    Is(1, b.HiddenCount, "hidden");
+    b.Unhide(Id("A02"));
+    Is(Id("A02"), b.Layout.Pages[^1][^1], "at the end");
+    Is(0, b.HiddenCount, "none hidden");
+});
+Test("a hidden app removed leaves the hidden list and doesn't come back", () =>
+{
+    Board b = Fresh(Names("A", 5));
+    b.Hide(Id("A02"));
+    b.Remove(Id("A02"));
+    Is(0, b.HiddenCount, "hidden");
+    b.Merge(Apps(Names("A", 5)));
+    True(!AllPlaced(b).Contains(Id("A02")) && !b.Layout.Hidden.Contains(Id("A02")), "stays out");
+});
+Test("Reset brings removed and hidden apps back, A to Z, with no folders", () =>
+{
+    Store.Init(Path.Combine(dir, "reset test"));
+    Board b = Fresh(Names("A", 8));
+    b.Remove(Id("A03"));
+    b.Hide(Id("A04"));
+    b.Combine(Id("A00"), Id("A01"));
+    Store.SaveLayout(b.Layout);
+    b.Reset(Apps(Names("A", 8)));
+    Is(string.Join(" ", Names("A", 8)), Show(b.Layout.Pages[0]), "pages");
+    True(b.Layout.Folders.Count == 0 && b.Layout.Hidden.Count == 0 && b.Layout.Removed.Count == 0, "no folders, hidden or removed");
+    True(Store.Backups().Count >= 1, "the layout before was backed up");
+});
+Test("a file removed and added again is there once", () =>
+{
+    Board b = Fresh("A");
+    string file = Path.Combine(dir, "again.txt");
+    File.WriteAllText(file, "x");
+    string id = b.Add(file);
+    b.Remove(id);
+    b.Add(file);
+    Is(1, AllPlaced(b).Count(x => x == id), "placed");
+});
+Test("a file that goes fades, and comes back when it is there again", () =>
+{
+    Board b = Fresh("A");
+    string file = Path.Combine(dir, "comes and goes.txt");
+    File.WriteAllText(file, "x");
+    string id = b.Add(file);
+    File.Delete(file);
+    b.RefreshPaths(Board.PathFacts(b.AddedPaths()));
+    True(b.Get(id)!.Missing, "faded");
+    File.WriteAllText(file, "x");
+    List<Item> back = b.RefreshPaths(Board.PathFacts(b.AddedPaths()));
+    True(!b.Get(id)!.Missing && back.Count == 1, "back");
+});
+Test("grids switched smaller and larger keep every item, in order", () =>
+{
+    Board b = Fresh(Names("A", 100));
+    string order = string.Join(" ", AllPlaced(b));
+    foreach (string grid in new[] { "roomy", "dense", "standard", "dense", "roomy", "standard" })
+    {
+        b.SetGrid(grid);
+        Is(order, string.Join(" ", AllPlaced(b)), grid);
+        True(b.Layout.Pages.All(p => p.Count is > 0 && p.Count <= b.Capacity), $"{grid}: pages {Counts(b)}");
+    }
+});
+Test("the last item removed leaves one empty page", () =>
+{
+    Board b = Fresh("A");
+    b.Remove(Id("A"));
+    Is(1, b.Layout.Pages.Count, "pages");
+    Is(0, b.Layout.Pages[0].Count, "items");
+});
+Test("a new folder made on a full page loses nothing and lands next to that page", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    string folder = b.NewFolder(0);
+    (int page, _) = b.Find(folder);
+    True(page is 0 or 1, $"on page {page}");
+    Is(40, AllPlaced(b).Count, "items");
+});
+Test("an app on a page and in a folder at once (a hand-made layout) is shown once", () =>
+{
+    LayoutData layout = new() { Pages = new() { new() { Id("A"), "folder:1", Id("B") } }, Folders = new() { ["folder:1"] = new FolderData { Name = "F", Items = new() { Id("B"), Id("C") } } } };
+    Board b = new(new Settings());
+    b.Load(layout, Apps(new[] { "A", "B", "C" }));
+    Is(3, AllPlaced(b).Count, "placed: " + string.Join(" ", AllPlaced(b)));
+});
+Test("names with no letters, or empty, can be matched without errors", () =>
+{
+    foreach (string name in new[] { "", " ", "+++", "...", "7-Zip", "C++ Builder", "😀 Fun" })
+    {
+        NameKey key = NameKey.Of(name, false);
+        Match.Score("+", key);
+        Match.Score("7", key);
+    }
+    True(Score("c++", "C++ Builder") >= 80, "c++");
+    True(Score("7z", "7-Zip") > 0, "7z");
+});
+Test("typed text is matched whatever its case and the spaces around it", () =>
+{
+    Is(Score("notes", "Notes"), Score("  NOTES ", "Notes"), "case and spaces");
+    True(Score("wei xin", "微信") >= 65, "pinyin in two words");
+    True(Score("微", "微信") >= 80, "a Chinese start");
+});
+Test("an icon look at its usual values isn't kept", () =>
+{
+    Board b = Fresh("A");
+    b.SetLook(Id("A"), new IconLook());
+    True(!b.Layout.Custom.ContainsKey(Id("A")), "nothing kept");
+    b.SetLook(Id("A"), new IconLook { Scale = 1.2 });
+    True(b.Layout.Custom.ContainsKey(Id("A")), "a change is kept");
+    b.SetLook(Id("A"), null);
+    True(!b.Layout.Custom.ContainsKey(Id("A")), "Reset forgets it");
+});
+Test("a damaged settings file is read as the usual settings, and says it wasn't read", () =>
+{
+    string folder = Path.Combine(dir, "settings test");
+    Store.Init(folder);
+    Store.LoadSettings(out bool read);
+    True(!read, "missing: not read");
+    Store.SaveSettings(new Settings { Icons = "plain", FirstRunDone = true });
+    Settings good = Store.LoadSettings(out read);
+    True(read && good.Icons == "plain", "read");
+    File.WriteAllText(Path.Combine(folder, "settings.json"), "{ \"icons\": ");
+    PersonalApps.ThisApp.Logged.Clear();
+    Settings s = Store.LoadSettings(out read);
+    True(!read && s.Icons == "plate" && !s.FirstRunDone, "damaged: the usual ones, not read");
+    True(PersonalApps.ThisApp.Logged.Any(l => l.Contains("settings.json")), "logged");
+});
+Test("a read listing under half the apps fades none and asks for another; a fuller one fades the missing", () =>
+{
+    Board b = Fresh(Names("A", 10));
+    b.Merge(Apps(Names("A", 4)));
+    True(b.ShortRead, "short");
+    Is(0, b.Items.Values.Count(i => i.Missing), "faded after a short read");
+    b.Merge(Apps(Names("A", 8)));
+    True(!b.ShortRead, "not short");
+    Is("A08 A09", string.Join(" ", b.Items.Values.Where(i => i.Missing).Select(i => i.Id[4..]).OrderBy(x => x)), "faded after a fuller read");
+    b.Merge(Apps(Names("A", 10)));
+    Is(0, b.Items.Values.Count(i => i.Missing), "all back");
+});
+Test("after an Import, installed apps the file didn't name join the end without a dot", () =>
+{
+    Board b = Fresh(Names("A", 6));
+    Board other = Fresh("A00", "A01", "Other");
+    b.Restore(other.Snapshot());
+    b.Merge(Apps(Names("A", 6)), markNew: false);
+    Is(6, AllPlaced(b).Count(id => id != Id("Other")), "every installed app placed");
+    Is(0, b.Layout.New.Count, "dots");
+});
+Test("uninstallers are left out, but not a program called Uninstall Tool, nor helpers", () =>
+{
+    AppEntry App(string name, string? target) => new(target ?? ("Auto." + name), name, target);
+    List<AppEntry> listed = new()
+    {
+        App("Uninstall Tool", @"D:\Uninstall Tool\UninstallTool.exe"),
+        App("Node.js", @"C:\Program Files\nodejs\node.exe"),
+        App("Uninstall Node.js", null),
+        App("腾讯会议", @"D:\TencentMeeting\WeMeet\wemeetapp.exe"),
+        App("卸载 腾讯会议", null),
+        App("卸载", null),
+        App("Uninstall Foo", null),
+    };
+    Is("Uninstall Tool|Node.js|腾讯会议|Uninstall Foo", string.Join("|", Launchpad.Model.Apps.LeaveOutUninstallers(listed).Select(a => a.Name)), "left");
+    True(Launchpad.Model.Apps.IsUninstallerFile(@"D:\WeMeet\WeMeetUninstall.exe") && Launchpad.Model.Apps.IsUninstallerFile(@"C:\x\unins000.exe") && Launchpad.Model.Apps.IsUninstallerFile(@"D:\YoudaoDict\uninst.exe") && Launchpad.Model.Apps.IsUninstallerFile(@"C:\x\Uninstall.exe"), "uninstaller files");
+    True(!Launchpad.Model.Apps.IsUninstallerFile(@"D:\Uninstall Tool\UninstallTool.exe") && !Launchpad.Model.Apps.IsUninstallerFile(@"C:\x\uninstall.txt"), "not uninstallers");
+    True(Launchpad.Model.Apps.Wanted("Uninstall Tool", @"D:\Uninstall Tool\UninstallTool.exe", @"D:\Uninstall Tool\UninstallTool.exe"), "Uninstall Tool wanted");
+    True(!Launchpad.Model.Apps.Wanted("卸载网易有道翻译", @"D:\YoudaoDict\uninst.exe", @"D:\YoudaoDict\uninst.exe"), "an uninstaller by its file");
+    True(Launchpad.Model.Apps.Wanted("WeChat Helper", @"C:\WeChat\helper.exe", @"C:\WeChat\helper.exe"), "a Helper is an app");
+    True(!Launchpad.Model.Apps.Wanted("WinRAR help", @"C:\WinRAR\WinRAR.exe", @"C:\WinRAR\WinRAR.exe"), "help is left out");
+    True(!Launchpad.Model.Apps.Wanted("Python 3.13 Manuals (64-bit)", @"C:\Python\Doc\index.exe", @"C:\Python\Doc\index.exe"), "a manual is left out");
+    True(Launchpad.Model.Apps.Wanted("获取帮助", "Microsoft.GetHelp_8wekyb3d8bbwe!App", null), "a Store app whatever its name");
+});
+
 try
 {
     Directory.Delete(dir, true);

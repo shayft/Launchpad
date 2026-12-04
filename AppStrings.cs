@@ -77,9 +77,9 @@ internal static class AppStrings
         ["ExplorerMenu"] = ("Explorer menu", "资源管理器菜单"),
         ["ExplorerMenuNote"] = ("Add to Launchpad on files and folders", "在文件和文件夹的右键菜单中添加到 Launchpad"),
         ["RemoveFromPc"] = ("Remove from this PC", "从此电脑移除"),
-        ["RemoveFromPcNote"] = ("Start menu, Explorer menu, start with Windows", "开始菜单、资源管理器菜单和开机启动"),
+        ["RemoveFromPcNote"] = ("Start menu, Desktop shortcut, Explorer menu, start with Windows", "开始菜单、桌面快捷方式、资源管理器菜单和开机启动"),
         ["RemoveFromPcTitle"] = ("Remove Launchpad from this PC?", "要从此电脑移除 Launchpad 吗？"),
-        ["RemoveFromPcBody"] = ("Its Start menu entry, Explorer menu and start with Windows go, and it quits.", "将移除开始菜单项、资源管理器菜单和开机启动，然后退出。"),
+        ["RemoveFromPcBody"] = ("Its Start menu entry, Desktop shortcut, Explorer menu and start with Windows go, and it quits.", "将移除开始菜单项、桌面快捷方式、资源管理器菜单和开机启动，然后退出。"),
         ["DeleteDataToo"] = ("Delete layout and settings too", "同时删除布局和设置"),
         ["ErrorLog"] = ("Error log", "错误日志"),
 

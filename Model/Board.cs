@@ -239,19 +239,28 @@ internal sealed class Board
     /// <summary>Apps are gone but not yet for <see cref="GoneFor"/>: the Apps folder should be read again after that.</summary>
     public bool GonePending => _goneSince.Count > 0;
 
+    /// <summary>The last read listed fewer than half the apps the Launchpad has: nothing faded or left, and the Apps folder should be read again soon.</summary>
+    public bool ShortRead { get; private set; }
+
     /// <summary>
     /// The Apps folder changed: new apps join the end of the last page. An app Windows no longer has
     /// fades to 40% and, once it has been gone for a minute, leaves the Launchpad (Gu's choice, 23 Nov
     /// 2026). When Windows has it again within 30 days, it goes back where it was with its own name and
     /// look (1 Dec 2026): PowerToys' updates take over a minute, and it came back at the end each time.
     /// </summary>
-    public void Merge(List<AppEntry> apps, bool sortAll = false)
+    public void Merge(List<AppEntry> apps, bool sortAll = false, bool markNew = true)
     {
         string before = Look();
-        HashSet<string> present = new(StringComparer.OrdinalIgnoreCase);
+        // An app Windows lists twice is one app.
+        apps = apps.DistinctBy(a => a.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        HashSet<string> present = new(apps.Select(a => a.Id), StringComparer.OrdinalIgnoreCase);
+        // A read listing fewer than half the apps the Launchpad has (none, if the shell failed; part, just
+        // after signing in) says nothing about the others: they keep their look, and the app reads again
+        // soon (see ShortRead). Before 4 Dec 2026 they faded and said "Not installed" until the next read.
+        int knownApps = AllPlacedIds().Concat(Layout.Hidden).Count(id => id.StartsWith("app:", StringComparison.Ordinal));
+        ShortRead = present.Count * 2 < knownApps;
         foreach (AppEntry app in apps)
         {
-            present.Add(app.Id);
             if (!Items.TryGetValue(app.Id, out Item? item))
             {
                 item = new Item { Id = app.Id, Kind = ItemKind.App };
@@ -267,11 +276,13 @@ internal sealed class Board
         {
             if (Items.TryGetValue(id, out Item? known))
             {
-                if (known.Kind == ItemKind.App) known.Missing = !present.Contains(id);
+                if (known.Kind == ItemKind.App && !ShortRead) known.Missing = !present.Contains(id);
                 continue;
             }
             Item? made = Make(id);
-            if (made != null) Items[id] = made;
+            if (made == null) continue;
+            if (made.Kind == ItemKind.App && ShortRead) made.Missing = false;
+            Items[id] = made;
         }
         // An app that is back has its own name and look again.
         foreach (string id in present)
@@ -289,7 +300,8 @@ internal sealed class Board
             if (PutBack(item.Id)) continue;
             Append(item.Id);
             // Not on the first start or after Reset, when every app is placed at once.
-            if (!sortAll && !IsNew(item.Id)) Layout.New.Add(item.Id);
+            // Nor after an Import or a restored backup: apps the file didn't name aren't new to the user.
+            if (!sortAll && markNew && !IsNew(item.Id)) Layout.New.Add(item.Id);
         }
         Normalize();
         DoneNaming();
@@ -641,9 +653,15 @@ internal sealed class Board
     /// </summary>
     public string? Combine(string targetId, string droppedId)
     {
-        if (droppedId.StartsWith("folder:")) return null;
+        if (droppedId.StartsWith("folder:") || string.Equals(targetId, droppedId, StringComparison.OrdinalIgnoreCase)) return null;
         if (Folder(targetId) is { } existing)
         {
+            // Already in it: to its end. Taken out first, a folder of two gave way and the item was lost.
+            if (existing.Items.RemoveAll(x => string.Equals(x, droppedId, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                existing.Items.Add(droppedId);
+                return targetId;
+            }
             Take(droppedId);
             existing.Items.Add(droppedId);
             // The page it was alone on goes (it stayed, empty, until the next start; a review's finding, 26 Nov 2026).

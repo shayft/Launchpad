@@ -202,7 +202,10 @@ internal static class Store
         {
             Function = 3, // delete
             From = file + "\0\0",
-            Flags = 0x0040 | 0x0010 | 0x0004 | 0x0400, // allow undo (the Recycle Bin), no confirmation, silent, no error dialog
+            // Allow undo (the Recycle Bin), no confirmation, silent, no error dialog; but a warning before anything
+            // would be deleted for good, as Windows does with what is too large for the Recycle Bin or on a drive
+            // without one (4 Dec 2026: it went without a word).
+            Flags = 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000,
         };
         return SHFileOperation(ref op) == 0 && !op.Aborted && !File.Exists(file) && !Directory.Exists(file);
     }
@@ -386,7 +389,15 @@ internal static class Store
         }
     }
 
-    public static Settings LoadSettings() => TryRead(SettingsFile, StoreJson.Default.Settings) ?? new Settings();
+    public static Settings LoadSettings() => LoadSettings(out _);
+
+    /// <summary>The settings, and whether they were read: false when the file is missing or damaged, and the usual ones are given.</summary>
+    public static Settings LoadSettings(out bool read)
+    {
+        Settings? settings = TryRead(SettingsFile, StoreJson.Default.Settings);
+        read = settings != null;
+        return settings ?? new Settings();
+    }
 
     public static void SaveSettings(Settings settings) => Write(SettingsFile, JsonSerializer.Serialize(settings, StoreJson.Default.Settings));
 

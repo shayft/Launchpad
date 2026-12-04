@@ -86,6 +86,19 @@ try {
   & $open --data $first --quit
   Check (Ended $p 10) 'it quits'
 
+  Say 'A damaged settings file beside a layout'
+  $broken = Profile 'broken'
+  '{ "icons": ' | Set-Content (Join-Path $broken 'settings.json')
+  $p = Start-Process $exe -ArgumentList '--data', "`"$broken`"" -PassThru; $procs += $p
+  Nap 6000
+  $mine = New-Object System.Windows.Automation.PropertyCondition ($UIA::ProcessIdProperty), $p.Id
+  $settings = @($UIA::RootElement.FindAll($Tree::Children, $mine) | Where-Object { $_.Current.Name -like '*settings*' })
+  $s = Json (Join-Path $broken 'settings.json')
+  Check ($settings.Count -eq 0 -and $s.FirstRunDone -and $s.StartMenuMade) 'not taken for a first start: no Settings, and the settings are written again'
+  Check ((Get-Content (Join-Path $broken 'error.log') -Raw -ErrorAction SilentlyContinue) -match 'settings.json') 'it says so in error.log'
+  & $open --data $broken --quit
+  Check (Ended $p 10) 'it quits'
+
   Say 'Remove from this PC, keeping layout and settings'
   $keep = Profile 'keep'
   $p = Start-Process $exe -ArgumentList '--data', "`"$keep`"", '--settings', 'General' -PassThru; $procs += $p
@@ -123,6 +136,6 @@ try {
 catch { $script:failed++; Say "STOPPED: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" }
 finally {
   foreach ($p in $procs) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; Say "  a test copy was still running: ended" } }
-  foreach ($d in 'first', 'keep') { $err = Join-Path $Root "$d\error.log"; if (Test-Path $err) { Say "  $d's error.log:"; Get-Content $err | Select-String -NotMatch '^\s+at ' | ForEach-Object { Say "    $_" } } }
+  foreach ($d in 'first', 'keep', 'broken') { $err = Join-Path $Root "$d\error.log"; if (Test-Path $err) { Say "  $d's error.log:"; Get-Content $err | Select-String -NotMatch '^\s+at ' | ForEach-Object { Say "    $_" } } }
   Say "  failed: $($script:failed)"
 }

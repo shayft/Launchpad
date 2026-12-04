@@ -78,7 +78,9 @@ internal sealed record AppEntry(string Parsing, string Name, string? Target)
 
 internal static class Apps
 {
-    private static readonly string[] SkipWords = { "uninstall", "卸载", "readme", "read me", "help", "帮助", "documentation", "manual", "website", "web site", "license", "release notes", "changelog" };
+    /// <summary>Words of names left out, matched as whole words, plural too ("help" and "Manuals", not "Helper"; 4 Dec 2026).</summary>
+    private static readonly string[] SkipWords = { "readme", "read me", "help", "帮助", "documentation", "manual", "website", "web site", "license", "release notes", "changelog" };
+    private static readonly string[] UninstallWords = { "uninstall", "卸载" };
     private static readonly string[] SkipEndings = { ".url", ".txt", ".chm", ".htm", ".html", ".pdf", ".rtf", ".md", ".ini", ".log", ".hlp", ".xml" };
 
     /// <summary>Every app in shell:AppsFolder, leaving out uninstallers, help and readme files and website links. Runs on the shell thread.</summary>
@@ -125,19 +127,56 @@ internal static class Apps
         }
         Marshal.ReleaseComObject(items);
         Marshal.ReleaseComObject(folder);
-        return found;
+        return LeaveOutUninstallers(found);
     }
 
-    private static bool Wanted(string name, string parsing, string? target)
+    /// <summary>
+    /// Uninstallers named like one ("Uninstall Node.js", "卸载 腾讯会议") whose program isn't one already
+    /// known to be an uninstaller (see <see cref="IsUninstallerFile"/>): left out when the rest of the name
+    /// is empty or names another app in the list. Every name with "uninstall" in it was left out until
+    /// 4 Dec 2026, Uninstall Tool, a program of its own, included.
+    /// </summary>
+    internal static List<AppEntry> LeaveOutUninstallers(List<AppEntry> apps)
+    {
+        static string Rest(string name, string word) => name.Remove(name.IndexOf(word, StringComparison.OrdinalIgnoreCase), word.Length).Trim(' ', '-', '_', ':', '.', '(', ')').ToLowerInvariant();
+        static bool Starts(string longer, string shorter) => longer.Length > shorter.Length && longer.StartsWith(shorter, StringComparison.Ordinal) && !char.IsLetterOrDigit(longer[shorter.Length]);
+        HashSet<string> names = new(apps.Select(a => a.Name.Trim().ToLowerInvariant()));
+        return apps.Where(app =>
+        {
+            string? word = UninstallWords.FirstOrDefault(w => app.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
+            if (word == null) return true;
+            string rest = Rest(app.Name, word);
+            if (rest.Length == 0) return false;
+            return !names.Any(other => other.Length >= 2 && (other == rest || Starts(rest, other) || Starts(other, rest)));
+        }).ToList();
+    }
+
+    /// <summary>A program file that is an uninstaller by its name: unins000.exe, uninst.exe, uninstall.exe, WeMeetUninstall.exe.</summary>
+    internal static bool IsUninstallerFile(string path)
+    {
+        string file = Path.GetFileName(path).ToLowerInvariant();
+        if (!file.EndsWith(".exe", StringComparison.Ordinal)) return false;
+        string stem = file[..^4];
+        return System.Text.RegularExpressions.Regex.IsMatch(stem, @"^unins\d*$") || stem.EndsWith("uninst", StringComparison.Ordinal)
+            || stem.EndsWith("uninstall", StringComparison.Ordinal) || stem.EndsWith("uninstaller", StringComparison.Ordinal);
+    }
+
+    private static bool HasWord(string lower, string word) =>
+        word.Any(NameKeyIsChinese) ? lower.Contains(word, StringComparison.Ordinal)
+            : System.Text.RegularExpressions.Regex.IsMatch(lower, $@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(word)}s?(?![\p{{L}}\p{{N}}])");
+
+    private static bool NameKeyIsChinese(char c) => Launchpad.Search.NameKey.IsChinese(c);
+
+    internal static bool Wanted(string name, string parsing, string? target)
     {
         string lower = name.ToLowerInvariant();
         bool store = parsing.Contains('!') && !parsing.Contains('\\');
         if (parsing.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return false;
         string ending = (target ?? parsing).ToLowerInvariant();
         if (SkipEndings.Any(ending.EndsWith)) return false;
-        if (ending.Contains("unins") && ending.EndsWith(".exe")) return false;
+        if (IsUninstallerFile(target ?? parsing)) return false;
         // Store apps are real apps whatever they are called ("Get Help" is one).
-        if (!store && SkipWords.Any(lower.Contains)) return false;
+        if (!store && SkipWords.Any(w => HasWord(lower, w))) return false;
         if (lower == "launchpad") return false;
         return true;
     }

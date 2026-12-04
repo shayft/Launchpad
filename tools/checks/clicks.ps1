@@ -6,7 +6,8 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # sent only while the test copy is in front, and it stops when the mouse is moved by hand.
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
-# -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search, quit.
+# -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search,
+# hide, newfolder, makefolder, close, keys, local, addagain, editor, settings, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -335,6 +336,8 @@ try {
     Say 'The last page''s only icon dropped into a folder on the page before'
     OpenPad; GoPage ($pages - 1); $f = Tile 'Smallfold'
     Key 0x22; Nap 700
+    # Apps Windows lists that the daily layout hasn't placed join the last page in the test copy: then it stays.
+    $had = @((Layout).pages | ForEach-Object { @($_).Count }); $want = if ($had[-1] -eq 1) { $had.Count - 1 } else { $had.Count }
     $t = if (NameOf $alone) { Tile (NameOf $alone) } else { Tile $alone }
     MouseTo $t.X $t.Y; Nap 350; Down; Nap 150
     Glide $t.X $t.Y ($t.X + 24) $t.Y 3 40
@@ -349,7 +352,7 @@ try {
     Nap 480; Shot 'drop-over-folder'
     Up; Nap 1500; Side; Shot 'drop-after'
     $l = Layout; $counts = @($l.pages | ForEach-Object { @($_).Count })
-    Check (@($l.folders.'folder:1'.items).Count -eq 4 -and $counts -notcontains 0 -and $counts.Count -eq $pages - 1) "the folder holds $(@($l.folders.'folder:1'.items).Count), the pages $($counts -join ', ')"
+    Check (@($l.folders.'folder:1'.items).Count -eq 4 -and $counts -notcontains 0 -and $counts.Count -eq $want) "the folder holds $(@($l.folders.'folder:1'.items).Count), the pages $($counts -join ', ')"
     # Arrow keys past the end of what is now the last page.
     Key 0x27; Nap 150; for ($i = 0; $i -lt 6; $i++) { Key 0x28; Nap 120 }; Key 0x27; Nap 500
     ClosePad
@@ -489,9 +492,204 @@ try {
     Key 0x1B; Nap 500; ClosePad
   }
 
+  # The parts below (4 Dec 2026) each stop on their own: one that fails leaves the others to run.
+  function Part([string]$name, [string]$what, [scriptblock]$body) {
+    if (-not (Wanted $name)) { return }
+    Say $what
+    try { & $body }
+    catch {
+      if ($_.Exception.Message -like '*moved by hand*') { throw }
+      $script:failed++; Say "  FAIL  stopped: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+      for ($i = 0; $i -lt 4 -and (Ours); $i++) { Key 0x1B; Nap 500 }
+      Up; Nap 1000
+    }
+  }
+  # Names of apps on the page in view, top left first, each shown once (not the test items or folders).
+  function AppNames {
+    $texts = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))) | Where-Object { $r = $_.Current.BoundingRectangle; -not $r.IsEmpty -and $r.X -gt 0 -and $r.X -lt $sw -and $r.Y -gt 250 -and $r.Y -lt $sh - 150 -and $_.Current.Name.Length -gt 0 -and $_.Current.Name -notin 'Smallfold', 'Bigfold', 'Search', $alone, $inside, $last })
+    $names = $texts | Sort-Object { $_.Current.BoundingRectangle.Y }, { $_.Current.BoundingRectangle.X } | ForEach-Object { $_.Current.Name }
+    @($names | Where-Object { @($names -eq $_).Count -eq 1 })
+  }
+  # Empty space whatever the page holds: the margin left of the grid (8% of the width).
+  function Empty { MouseTo ($sw * 0.03) ($sh * 0.5); Nap 400 }
+  # The page an item is on (1 for the first), or 0 when it is in a folder or gone.
+  function PageOf([string]$id) { @((Layout).pages | ForEach-Object { @($_) -contains $id }).IndexOf($true) + 1 }
+  function ClickOn($e) { MouseTo ($e.X + $e.W / 2) ($e.Y + $e.H / 2); Nap 300; Click }
+  function UndoToast { $u = Find 'Undo' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; if (-not $u) { throw 'no Undo in the toast' }; ClickOn $u; Nap 1200 }
+  function Folders { @((Layout).folders.PSObject.Properties) }
+  # An element of the test copy's windows, by name, through UI Automation.
+  function Element([string]$name, $type = $null) {
+    $cond = New-Object System.Windows.Automation.PropertyCondition ($UIA::NameProperty), $name
+    $mine = New-Object System.Windows.Automation.PropertyCondition ($UIA::ProcessIdProperty), $script:proc.Id
+    foreach ($w in $UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $mine)) {
+      foreach ($e in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { if (-not $type -or $e.Current.ControlType -eq $type) { return $e } }
+    }
+  }
+
+  Part 'hide' 'Hide with Undo, the Hidden panel and Show' {
+    OpenPad; GoPage ($pages - 1); Side
+    $name = (AppNames)[0]; if (-not $name) { throw 'no app on the page' }
+    $before = (Layout).pages | ConvertTo-Json -Compress -Depth 5
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Hide'; Nap 1000
+    Check (@((Layout).hidden).Count -eq 1 -and -not (Shown $name) -and (Shown 'Hidden')) "Hide: '$name' leaves the page, listed hidden, with a toast"
+    UndoToast
+    Check (@((Layout).hidden).Count -eq 0 -and ((Layout).pages | ConvertTo-Json -Compress -Depth 5) -eq $before -and (Shown $name)) 'Undo: back in its place'
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Hide'; Nap 1000
+    $id = @((Layout).hidden)[0]
+    Key 0x22; Nap 800; Empty; RightClick; Nap 800; MenuClick 'Hidden'; Nap 1200; Shot 'hidden-panel'
+    Check (Shown $name) 'the empty-space menu opens the Hidden panel, which lists it'
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Show'; Nap 1500
+    $l = Layout
+    Check (@($l.hidden).Count -eq 0 -and @(@($l.pages)[-1])[-1] -eq $id) 'Show: at the end of the last page'
+    ClosePad
+  }
+
+  Part 'newfolder' 'New folder from the menu, named; Remove folder with Undo' {
+    OpenPad; GoPage $pages; Side
+    $had = @(Folders).Count
+    Empty; RightClick; Nap 800; MenuClick 'New folder'; Nap 1300
+    $box = TypingIn
+    Check ($box -and $box.Seen -and -not $box.Search) 'it opens with its name box, with the keyboard'
+    Key 0x36; Nap 100; Key 0x36; Nap 300; Key 0x0D; Nap 900
+    $new = Folders | Where-Object { $_.Value.name -eq '66' } | Select-Object -First 1
+    Check ($new -and @(Folders).Count -eq $had + 1 -and @($new.Value.items).Count -eq 0) "named 66, empty ($(@(Folders).Count) folders)"
+    Key 0x1B; Nap 900; Side
+    $f = Tile '66'; MouseTo $f.X $f.Y; Nap 450; RightClick; Nap 800; MenuClick 'Remove folder'; Nap 1000
+    Check (-not (Folders | Where-Object Name -eq $new.Name) -and -not (Shown '66')) 'Remove folder takes it away'
+    UndoToast
+    Check ((Folders | Where-Object Name -eq $new.Name).Value.name -eq '66' -and (Shown '66')) 'Undo brings it back'
+    ClosePad
+  }
+
+  Part 'makefolder' 'One app dropped on another makes a folder, opened to be named' {
+    OpenPad; GoPage ($pages - 1); Side
+    $names = AppNames; if ($names.Count -lt 2) { throw 'not two apps on the page' }
+    $a = Tile $names[0]; $b = Tile $names[1]; $had = @(Folders).Count
+    MouseTo $a.X $a.Y; Nap 400; Down; Nap 150
+    Glide $a.X $a.Y ($a.X + 25) ($a.Y + 25) 4 20; Glide ($a.X + 25) ($a.Y + 25) $b.X $b.Y 12 25; Nap 800; Shot 'makefolder-over'
+    Up; Nap 1300; Shot 'makefolder-made'
+    $new = Folders | Where-Object { $_.Name -notin 'folder:1', 'folder:2' -and @($_.Value.items).Count -eq 2 } | Select-Object -First 1
+    Check ($new -and @(Folders).Count -eq $had + 1) "a folder of '$($names[0])' and '$($names[1])'"
+    $box = TypingIn
+    Check ($box -and $box.Seen -and -not $box.Search) 'it opens with its name box'
+    # Esc leaves the name as it was; the folder stays open. One of its two items dragged out of the panel:
+    # the folder gives way to the other.
+    Key 0x1B; Nap 700; Side
+    if (-not ($new -and (Find 'Folder' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale }))) { throw 'the new folder is not open' }
+    $in = Tile $names[0]
+    MouseTo $in.X $in.Y; Nap 400; Down; Nap 150
+    Glide $in.X $in.Y $in.X ($sh * 0.9) 14 25; Nap 900; Up; Nap 1300; Shot 'makefolder-out'
+    $placed = @((Layout).pages | ForEach-Object { $_ })
+    Check (-not (Folders | Where-Object Name -eq $new.Name) -and @($new.Value.items | Where-Object { $placed -contains $_ }).Count -eq 2) 'one dragged out of the two: the folder gives way, both on the page'
+    ClosePad
+  }
+
+  Part 'close' 'Closing: a click on empty space, Alt+F4' {
+    OpenPad; GoPage $pages; Empty; Click; Nap 1000
+    Check (-not (Ours)) 'a click on empty space closes it'
+    OpenPad; Guard
+    if (-not (Ours)) { throw 'not in front' }
+    [CK.M]::keybd_event(0x12, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x73, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30
+    [CK.M]::keybd_event(0x73, 0, 2, [IntPtr]::Zero); [CK.M]::keybd_event(0x12, 0, 2, [IntPtr]::Zero); Nap 1200
+    Check (-not (Ours) -and -not $script:proc.HasExited) 'Alt+F4 closes it, and Launchpad keeps running'
+    OpenPad
+    Check (Ours) 'and it opens again'
+    ClosePad
+  }
+
+  # Earlier parts move and rename the test icons, so these work from the layout as it is, and only ever
+  # open the third test icon ($last), whose name and place nothing else changes; Enter is pressed only once
+  # it is shown. (On 4 Dec 2026 a check that pressed Enter on what it took for a test icon opened a real
+  # app and a file instead.)
+  Part 'keys' 'Keys: PageDown and PageUp' {
+    $at = PageOf 'folder:1'; if ($at -lt 2) { throw "Smallfold isn't on a page after the first ($at)" }
+    OpenPad
+    Check (-not (Shown 'Smallfold')) 'the first page, without Smallfold'
+    GoPage $at
+    Check (Shown 'Smallfold') "PageDown to page $at, with Smallfold"
+    Key 0x21; Nap 800
+    Check (-not (Shown 'Smallfold')) 'PageUp back from it'
+    ClosePad
+  }
+
+  Part 'local' 'Search of the Launchpad''s own items: arrows and Enter' {
+    OpenPad; Key 0x39; Nap 80; Key 0x39; Nap 80; Key 0x39; Nap 1200; Shot 'local-search'
+    $found = Shown $last
+    Check $found "typing 999 finds '$last', inside a folder"
+    if ($found) {
+      # Right moves the choice on, Left back to the first result, which Enter opens.
+      Key 0x27; Nap 200; Key 0x25; Nap 200
+      $n = Launches; Key 0x0D; Nap 2600
+      Check (((Launches) - $n) -eq 1 -and -not (Ours)) "Right, Left, Enter: it starts ($((Launches) - $n)) and the Launchpad closes"
+    }
+    else { Key 0x1B; Nap 400 }
+    OpenPad
+    Check ((TypingIn).Search -and -not (Shown 'This PC')) 'opened again, the search is empty'
+    ClosePad
+  }
+
+  Part 'addagain' 'Add to Launchpad on an item already in a folder shows it there' {
+    $lnk = Join-Path $Root "$last.lnk"
+    OpenPad
+    & $open --data $data --add $lnk; Nap 2500; Shot 'add-again'
+    Check ((Find 'Bigfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale }) -and (Shown $last)) "Bigfold opens, showing '$last'"
+    Check (@((Layout).pages | ForEach-Object { $_ }) -notcontains "path:$lnk") 'and it is not added a second time'
+    ClosePad
+  }
+
+  Part 'editor' 'The icon editor: a size kept with Done, Reset taken back' {
+    OpenPad; GoPage 2; Side
+    $name = (AppNames)[0]; if (-not $name) { throw 'no app on the page' }
+    $had = @((Layout).custom.PSObject.Properties | Where-Object { $_.Value.look } | ForEach-Object Name)
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200; Shot 'editor'
+    $size = Element 'Size' ([System.Windows.Automation.ControlType]::Slider)
+    if (-not $size) { throw 'no Size slider' }
+    $size.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(120); Nap 500
+    $done = Find 'Done' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; ClickOn $done; Nap 1200
+    $new = @((Layout).custom.PSObject.Properties | Where-Object { $_.Value.look -and $had -notcontains $_.Name })
+    Check ($new.Count -eq 1 -and [Math]::Abs($new[0].Value.look.scale - 1.2) -lt 0.001) "Done keeps '$name' at 120% ($($new.Count) changed)"
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200
+    $reset = Find 'Reset' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; ClickOn $reset; Nap 500
+    Key 0x1B; Nap 1200
+    Check ($new.Count -eq 1 -and -not (Layout).custom.($new[0].Name).look) 'Reset, then Esc: drawn as Launchpad draws it'
+    ClosePad
+  }
+
+  Part 'settings' 'Settings: every page opens, and the grid is changed from there' {
+    OpenPad; GoPage $pages; Empty; RightClick; Nap 800; MenuClick 'Settings'; Nap 3000
+    $mine = New-Object System.Windows.Automation.PropertyCondition ($UIA::ProcessIdProperty), $script:proc.Id
+    $win = @($UIA::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $mine) | Where-Object { $_.Current.Name -like '*Settings*' })[0]
+    Check ([bool]$win) 'Settings opens from the empty-space menu'
+    if (-not $win) { return }
+    $found = $null
+    foreach ($page in 'General', 'Appearance', 'Search', 'Hidden items', 'Storage') {
+      $item = Element $page ([System.Windows.Automation.ControlType]::ListItem)
+      if (-not $item) { Check $false "$page in the list"; continue }
+      $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Nap 1000; Shot "settings-$page"
+      # Its title, right of the list of pages.
+      $right = $item.Current.BoundingRectangle.Right
+      $title = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::NameProperty), $page)) | Where-Object { $_.Current.BoundingRectangle.X -gt $right })
+      Check ($title.Count -ge 1) "$page opens"
+      if (-not $found -and (Element 'Roomy' ([System.Windows.Automation.ControlType]::Button))) { $found = $page }
+    }
+    Check ([bool]$found) "the grid's choice is on $found"
+    if ($found) {
+      (Element $found ([System.Windows.Automation.ControlType]::ListItem)).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Nap 1000
+      $count = @((Layout).pages).Count
+      (Element 'Roomy' ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Nap 1500
+      $roomy = Layout
+      Check ($roomy.grid -eq 'roomy' -and @($roomy.pages).Count -gt $count -and -not (@($roomy.pages) | Where-Object { @($_).Count -gt 24 })) "Roomy: $(@($roomy.pages).Count) pages of at most 24"
+      (Element 'Dense' ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Nap 1500
+      Check ((Layout).grid -eq 'dense') 'and back to Dense'
+    }
+    $win.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close(); Nap 1500
+    Check (-not $script:proc.HasExited) 'Settings closes; Launchpad keeps running'
+  }
+
   if (Wanted 'quit') {
     Say 'Quit while a name is being changed'
-    OpenPad; GoPage ($pages - 1)
+    # Its page from the layout: the parts before may have moved it.
+    OpenPad; GoPage (@((Layout).pages | ForEach-Object { @($_).Contains('folder:1') }).IndexOf($true) + 1)
     $t = Tile 'Smallfold'; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Rename'; Nap 700
     if ((TypingIn).Search) { throw 'no name box' }
     Key 0x37; Nap 300

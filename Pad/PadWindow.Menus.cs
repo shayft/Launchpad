@@ -269,8 +269,21 @@ internal sealed partial class PadWindow
     {
         string id = _board.Add(path);
         _board.Save();
-        if (_resultsShown) _search.Text = "";
+        if (_resultsShown)
+        {
+            _search.Text = "";
+            ShowResults(false);
+        }
         PlaceTiles(animate: true);
+        // Already there, in a folder: the folder opens on its page, with it chosen. Nothing showed before (4 Dec 2026).
+        if (_board.FolderOf(id) != null)
+        {
+            DispatcherQueue.Post(() =>
+            {
+                if (BringIntoView(id) != null) SelectTile(id);
+            });
+            return;
+        }
         (int page, _) = _board.Find(id);
         if (page >= 0) GoToPage(page);
         if (_board.Get(id) is { } item)

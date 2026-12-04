@@ -75,6 +75,8 @@ internal static class Setup
     public static void Unregister()
     {
         Try("start menu", () => { if (File.Exists(StartMenuLink)) File.Delete(StartMenuLink); });
+        // A Desktop shortcut to Launchpad here, to the Recycle Bin: left, it pointed at a folder about to go (4 Dec 2026).
+        Try("desktop", () => { if (PointsHere(DesktopLink)) Store.Recycle(DesktopLink); });
         Try("explorer menu", RemoveVerbs);
         Try("jump list", () =>
         {
@@ -116,6 +118,25 @@ internal static class Setup
         {
             _report?.Invoke($"{what}: {e}");
             PersonalApps.ThisApp.Log($"setup {what}: {e.Message}");
+        }
+    }
+
+    /// <summary>Whether a shortcut starts Launchpad from this folder (LaunchpadOpen.exe or Launchpad.exe). Runs on the shell thread.</summary>
+    internal static bool PointsHere(string file)
+    {
+        if (!File.Exists(file)) return false;
+        IShellLinkW link = NewLink();
+        try
+        {
+            ((IPersistFile)link).Load(file, 0);
+            StringBuilder found = new(1024);
+            link.GetPath(found, found.Capacity, 0, 0);
+            string target = found.ToString();
+            return target.Equals(Exe, StringComparison.OrdinalIgnoreCase) || target.Equals(Target, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(link);
         }
     }
 
