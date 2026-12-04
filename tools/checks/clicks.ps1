@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, close, keys, local, addagain, editor, settings, quit.
+# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, settings, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -635,6 +635,35 @@ try {
     Check ((Find 'Bigfold' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.H -gt 30 * $scale }) -and (Shown $last)) "Bigfold opens, showing '$last'"
     Check (@((Layout).pages | ForEach-Object { $_ }) -notcontains "path:$lnk") 'and it is not added a second time'
     ClosePad
+  }
+
+  # Without the cover for a moment: a full-screen window, it makes Windows tuck the taskbar away, which
+  # hid the problem. Nothing is clicked; keys go only to the test copy.
+  Part 'ontop' 'Over the taskbar, even after Windows took it off the always-on-top layer' {
+    if (-not ('CKT.U' -as [type])) {
+      Add-Type -Name U -Namespace CKT -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr w, System.IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string name);
+[DllImport("user32.dll")] public static extern System.IntPtr GetWindow(System.IntPtr w, uint cmd);
+[DllImport("user32.dll")] public static extern int GetWindowLong(System.IntPtr w, int i);
+'@
+    }
+    $lpw = [CK.M]::Find([uint32]$script:proc.Id, 'WinUIDesktopWin32WindowClass'); $tray = [CKT.U]::FindWindow('Shell_TrayWnd', $null)
+    function OnTop { ([CKT.U]::GetWindowLong($lpw, -20) -band 8) -ne 0 }
+    function TrayAbove { $w = $lpw; for ($i = 0; $i -lt 300; $i++) { $w = [CKT.U]::GetWindow($w, 3); if ($w -eq [IntPtr]::Zero) { return $false }; if ($w -eq $tray) { return $true } }; $false }
+    $shield.Hide(); Nap 300
+    try {
+      # Off the layer from outside, as Windows did to Gu's copy after waking (4 Dec 2026).
+      [void][CKT.U]::SetWindowPos($lpw, [IntPtr](-2), 0, 0, 0, 0, 0x13)
+      OpenPad; Nap 1000
+      Check ((OnTop) -and -not (TrayAbove)) "opened: on top again, the taskbar under it"
+      # While open: off the layer again, and the taskbar raised over it.
+      [void][CKT.U]::SetWindowPos($lpw, [IntPtr](-2), 0, 0, 0, 0, 0x13); [void][CKT.U]::SetWindowPos($tray, [IntPtr](-1), 0, 0, 0, 0, 0x13)
+      Nap 100; $was = TrayAbove; Nap 1200
+      Check ($was -and (OnTop) -and -not (TrayAbove)) "the taskbar raised over it ($was) goes back under it within a second"
+      ClosePad
+    }
+    finally { $shield.Show(); $shield.Activate(); Nap 500 }
   }
 
   Part 'editor' 'The icon editor: a size kept with Done, Reset taken back' {

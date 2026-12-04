@@ -282,6 +282,7 @@ internal sealed partial class PadWindow : Window
         {
             Activate();
             Native.SetForegroundWindow(Handle);
+            KeepAboveTaskbar(true);
             // The Windows key on its own closes the Launchpad instead of opening Start over it.
             _winKeys ??= new WinKeyGuard(() => DispatcherQueue.Post(() =>
             {
@@ -422,6 +423,61 @@ internal sealed partial class PadWindow : Window
 
     private Heartbeat? _heartbeat;
 
+    /// <summary>
+    /// While open over the taskbar, twice a second: if the taskbar has come above the Launchpad, the
+    /// Launchpad goes back on top, without taking the keyboard. Gu saw the taskbar over it after opening
+    /// with the shortcut (4 Dec 2026); tests didn't show it, so each time goes to frames.log.
+    /// </summary>
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _onTop;
+
+    private void KeepAboveTaskbar(bool on)
+    {
+        if (!on || !_board.Settings.CoverTaskbar || Soaking)
+        {
+            _onTop?.Stop();
+            return;
+        }
+        if (_onTop == null)
+        {
+            _onTop = DispatcherQueue.CreateTimer();
+            _onTop.Interval = TimeSpan.FromMilliseconds(500);
+            _onTop.OnTick(_ => RaiseAboveTaskbar());
+        }
+        RaiseAboveTaskbar();
+        _onTop.Start();
+    }
+
+    private void RaiseAboveTaskbar()
+    {
+        if (!IsOpen || _closing)
+        {
+            _onTop?.Stop();
+            return;
+        }
+        // The windows above the Launchpad, nearest first: a taskbar among them covers its bottom.
+        nint above = Handle;
+        System.Text.StringBuilder name = new(32);
+        for (int i = 0; i < 100; i++)
+        {
+            above = GetWindow(above, 3);
+            if (above == 0) return;
+            if (!IsWindowVisible(above)) continue;
+            name.Clear();
+            GetClassName(above, name, name.Capacity);
+            if (name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") break;
+        }
+        if (above == 0) return;
+        // HWND_TOPMOST, without moving, sizing or activating.
+        SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        FrameLog.Event("the taskbar was above the Launchpad: put back under it");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetClassName(nint window, System.Text.StringBuilder name, int size);
+
     /// <summary>While open, the display is kept at its full refresh rate, so a slide or swipe starts at once (see <see cref="Heartbeat"/>).</summary>
     private void KeepDisplayAwake(bool on)
     {
@@ -484,6 +540,7 @@ internal sealed partial class PadWindow : Window
         FrameLog.Interrupt();
         _strip.Hide();
         KeepDisplayAwake(false);
+        KeepAboveTaskbar(false);
         CancelDrag();
         EndRename(save: true);
         int ms = animate ? (int)(CloseMs * Motion2.Shown(_root)) : 0;
@@ -797,6 +854,15 @@ internal sealed partial class PadWindow : Window
             AppWindow.SetPresenter(overlapped);
             AppWindow.IsShownInSwitchers = false;
             NoFrame();
+        }
+        // The window itself, not WinUI's idea of it: Windows took Gu's Launchpad off the always-on-top layer
+        // while WinUI's presenter still said it was on it, and the taskbar showed over the Launchpad (4 Dec 2026).
+        if ((GetWindowLongPtr(Handle, -20) & 0x8) == 0)
+        {
+            // HWND_TOPMOST, without moving, sizing or activating.
+            SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            Steps.Note("always on top again");
+            FrameLog.Event("the window had lost always-on-top: put back");
         }
         GetCursorPos(out PointInt32 pointer);
         DisplayArea area = DisplayArea.GetFromPoint(pointer, DisplayAreaFallback.Nearest);
