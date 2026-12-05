@@ -134,6 +134,11 @@ function NameOf([string]$part) { ((Layout).custom.PSObject.Properties | Where-Ob
 if (Test-Path $data) { & $open --data $data --quit; Start-Sleep 3; Remove-Item $data -Recurse -Force }
 New-Item -ItemType Directory $data | Out-Null
 Remove-Item $launches -ErrorAction SilentlyContinue
+# A stand-in for Chrome, so the search bar's web search is checked without opening the real one: it notes what it was given.
+$chromeLog = Join-Path $Root 'chrome.log'; $chromeStandIn = Join-Path $Root 'chrome-standin.cmd'
+Set-Content $chromeStandIn ('@echo %*>>"' + $chromeLog + '"') -Encoding ascii
+Remove-Item $chromeLog -ErrorAction SilentlyContinue
+$env:LAUNCHPAD_CHROME = $chromeStandIn
 $ws = New-Object -ComObject WScript.Shell
 $ids = foreach ($n in $alone, $inside, $last) {
   $lnk = Join-Path $Root "$n.lnk"
@@ -728,7 +733,7 @@ try {
     Check (-not $script:proc.HasExited) 'Settings closes; Launchpad keeps running'
   }
 
-  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Ctrl+Enter, Esc, over the Launchpad' {
+  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Ctrl+Enter, the web search, Esc, over the Launchpad' {
     # Left Alt tapped twice; sent only while this script's shield or the test copy is in front.
     function InFront { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); [pscustomobject]@{ Shield = $p -eq $PID; Ours = $p -eq $script:proc.Id } }
     function AltTwice {
@@ -747,15 +752,15 @@ try {
     function Rows {
       $w = $UIA::FromHandle([CK.M]::GetForegroundWindow())
       $cond = New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ListItem)
-      @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) | ForEach-Object { [pscustomobject]@{ Name = $_.Current.Name; Chosen = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected; Y = $_.Current.BoundingRectangle.Y } } | Sort-Object Y)
+      @($w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) | ForEach-Object { [pscustomobject]@{ Name = $_.Current.Name; Help = $_.Current.HelpText; Chosen = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected; Y = $_.Current.BoundingRectangle.Y } } | Sort-Object Y)
     }
     # The 999 item: the parts before rename the 777 one.
     function Type999 { foreach ($i in 1..3) { Key 0x39; Nap 80 }; Nap 900 }
     # Enter only on the test item, found by its name and chosen.
-    function EnterOnTest { $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Name -eq $last -and $r[0].Chosen)) { throw "the chosen row isn't '$last': Enter not pressed" }; Key 0x0D }
+    function EnterOnTest { $c = @(Rows | Where-Object Chosen); if (-not ($c.Count -eq 1 -and $c[0].Name -eq $last)) { throw "the chosen row isn't '$last': Enter not pressed" }; Key 0x0D }
     # Ctrl+Enter, the same way: only on the test item.
     function CtrlEnterOnTest {
-      $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Name -eq $last -and $r[0].Chosen)) { throw "the chosen row isn't '$last': Ctrl+Enter not pressed" }
+      $c = @(Rows | Where-Object Chosen); if (-not ($c.Count -eq 1 -and $c[0].Name -eq $last)) { throw "the chosen row isn't '$last': Ctrl+Enter not pressed" }
       Guard; if (-not (Ours)) { throw "the test copy isn't in front: no key sent" }
       [CK.M]::keybd_event(0xA2, 0x1D, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
       try { Key 0x0D } finally { Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA2, 0x1D, 2, [IntPtr]::Zero) }
@@ -781,7 +786,7 @@ try {
       Check ([Math]::Abs($box.X + $box.Width / 2 - $sw / 2) -le 4 -and $box.Y -gt $sh * 0.12 -and $box.Y -lt $sh * 0.25 -and $box.Width - 600 * $scale -ge 0 -and $box.Width - 600 * $scale -le 30) ("in the upper middle, 600 wide: {0:N0},{1:N0} {2:N0}x{3:N0}" -f $box.X, $box.Y, $box.Width, $box.Height)
       Type999; Shot 'bar-999'
       $rows = Rows
-      Check ($rows.Count -ge 1 -and $rows[0].Name -eq $last -and $rows[0].Chosen) "typing 999 lists '$last' first, chosen ($(($rows | ForEach-Object Name) -join ', '))"
+      Check ($rows.Count -ge 2 -and $rows[0].Name -like '*: 999' -and -not $rows[0].Chosen -and $rows[1].Name -eq $last -and $rows[1].Chosen) "typing 999 lists a web search on top, not chosen, then '$last', chosen ($(($rows | ForEach-Object Name) -join ', '))"
       $grown = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
       Check ([Math]::Abs($grown.Height - $box.Height - (1 + 4 + 44 * $rows.Count) * $scale) -le 3 -and $grown.Y -eq $box.Y) ("grown down by its rows: {0:N0} more for {1}" -f ($grown.Height - $box.Height), $rows.Count)
       Key 0x1B; Nap 400
@@ -807,6 +812,30 @@ try {
       Check ($new.Count -eq 1 -and $picked -contains (Join-Path $Root "$last.lnk") -and ((Launches) - $n) -eq 0 -and -not (BarIn)) "Ctrl+Enter shows the chosen row in File Explorer, selected ($($picked -join ', ')), opens nothing and closes the bar"
       foreach ($w in $new) { $w.Quit() }
       Nap 600
+      # The web search on top: Up chooses it, and Enter searches only when it uses the test's stand-in for Chrome.
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Type999
+      Key 0x26; Nap 300
+      $r = @(Rows)
+      Check ($r.Count -ge 2 -and $r[0].Chosen -and $r[0].Name -like '*: 999') "Up chooses the web search ($($r[0].Name))"
+      Key 0x28; Nap 300
+      Check (@(Rows)[1].Chosen) 'Down goes back to the first result'
+      Key 0x26; Nap 300
+      $r = @(Rows); if (-not ($r[0].Chosen -and $r[0].Help -eq $chromeStandIn)) { throw "the web search doesn't use the test's stand-in for Chrome ('$($r[0].Help)'): Enter not pressed" }
+      $had = if (Test-Path $chromeLog) { @(Get-Content $chromeLog).Count } else { 0 }
+      Key 0x0D
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      while (-not ((Test-Path $chromeLog) -and @(Get-Content $chromeLog).Count -gt $had) -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 100 }
+      $line = if (Test-Path $chromeLog) { @(Get-Content $chromeLog)[-1] } else { '' }
+      Check ($line -match 'https://www\.google\.com/search\?q=999' -and -not (BarIn)) "Enter on it gives Chrome a Google search for 999 ($line) and closes the bar"
+      # Nothing else found: the web search is chosen, so Enter searches. Put in through UI Automation, not typed, so no input method.
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true)
+      $edit = $UIA::FromHandle([CK.M]::GetForegroundWindow()).FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit)))
+      $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('zqxjkwvqz'); Nap 1200
+      $r = @(Rows)
+      Check ($r.Count -eq 1 -and $r[0].Chosen) "with nothing else found, the web search is the one row and chosen ($(($r | ForEach-Object Name) -join ', '))"
+      Key 0x1B; Nap 300; Key 0x1B; Nap 500
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600
       Check (-not (Ours) -and (InFront).Shield) 'Left Alt twice again closes it'

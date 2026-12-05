@@ -223,6 +223,39 @@ internal static class Apps
         }
     }
 
+    /// <summary>A search of the web for the text: Google's, as Chrome searches here when nothing else is set (Gu, 5 Dec 2026).</summary>
+    public static string SearchUrl(string text) => "https://www.google.com/search?q=" + Uri.EscapeDataString(text);
+
+    /// <summary>
+    /// Chrome's program, as Windows' App Paths name it (this user's install first, then the machine's), or
+    /// null where Chrome isn't installed. LAUNCHPAD_CHROME, a test's stand-in, comes before both.
+    /// </summary>
+    public static string? ChromePath()
+    {
+        if (Environment.GetEnvironmentVariable("LAUNCHPAD_CHROME") is { Length: > 0 } test && File.Exists(test)) return test;
+        foreach (Microsoft.Win32.RegistryKey root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+        {
+            using Microsoft.Win32.RegistryKey? key = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe");
+            if (key?.GetValue(null) is string value && value.Trim('"') is { Length: > 0 } path && File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Searches the web for the text in Chrome (Gu, 5 Dec 2026): a running Chrome opens it in a new tab of
+    /// its last window, and one that isn't running starts with it. Where Chrome isn't installed, the
+    /// default browser opens it. What was searched is never logged.
+    /// </summary>
+    public static void SearchWeb(string text, string? chrome)
+    {
+        string url = SearchUrl(text);
+        ShellThread.Post(() =>
+        {
+            ShellExecuteInfo info = new() { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), nShow = 1, lpFile = chrome ?? url, lpParameters = chrome != null ? "\"" + url + "\"" : null };
+            if (!ShellExecuteEx(ref info)) PersonalApps.ThisApp.Log($"web search failed: {Marshal.GetLastWin32Error()}");
+        });
+    }
+
     /// <summary>A classic app's own file, from its shortcut or from a known-folder path such as {6D809377-...}\App\App.exe.</summary>
     public static string? FileOf(AppEntry app)
     {

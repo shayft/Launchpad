@@ -24,7 +24,8 @@ namespace Launchpad.Pad;
 /// the upper middle of the screen over whatever is in front, and what is typed finds the Launchpad's
 /// items first, then This PC, matched and ranked as in the Launchpad's own search. It is the design
 /// system's Launcher: 600 wide, a 52 field, up to six 44 rows with the kind of thing at the right,
-/// frosted glass. Its rows show no Enter key (Gu, 5 Dec 2026). Up and Down move, Enter opens,
+/// frosted glass. Its rows show no Enter key (Gu, 5 Dec 2026). On top, a row searches the web in Chrome
+/// for what was typed, not chosen unless nothing else is listed (Gu, 5 Dec 2026). Up and Down move, Enter opens,
 /// Ctrl+Enter opens the location in File Explorer, Esc clears and then closes; so do Left Alt twice
 /// again, a click elsewhere and opening something. The keyboard goes back to the window that had it.
 ///
@@ -48,6 +49,8 @@ internal sealed partial class SearchBar : Window
     private const int EdgeDark = 0x00606060, EdgeLight = 0x00B4B4B4;
     /// <summary>Windows' Settings app: its icon on the rows of Settings pages.</summary>
     private const string SettingsApp = "app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+    /// <summary>Chrome: its icon on the row that searches the web.</summary>
+    private const string ChromeApp = "app:Chrome";
 
     private readonly Board _board;
     private readonly Func<double> _gridIcon;
@@ -71,6 +74,15 @@ internal sealed partial class SearchBar : Window
     private List<Item> _local = new();
     private List<SettingsPages.Page> _settings = new();
     private List<Ranked> _pcFound = new();
+    /// <summary>
+    /// The text the top row searches the web for (Gu, 5 Dec 2026), or null with nothing typed. The row is
+    /// never the chosen one by itself while others are listed: Up reaches it, or a click.
+    /// </summary>
+    private string? _web;
+    /// <summary>Chrome's program, looked for at each opening; null where it isn't installed (the default browser searches).</summary>
+    private string? _chrome;
+    /// <summary>Up or Down chose a row since the last letter: the choice stays where it was put.</summary>
+    private bool _moved;
     /// <summary>The This PC rows are of the text before: the new ones are on their way.</summary>
     private bool _pcStale;
     /// <summary>Enter on a This PC row of the text before: it opens what comes in its place.</summary>
@@ -92,6 +104,9 @@ internal sealed partial class SearchBar : Window
         /// <summary>The Settings app's icon for this row, made when first needed: an icon is in one row at a time.</summary>
         public FrameworkElement? SettingsIcon;
         public string? SettingsLook;
+        /// <summary>The same for Chrome's icon, on the row that searches the web.</summary>
+        public FrameworkElement? WebIcon;
+        public string? WebLook;
     }
 
     /// <param name="gridIcon">The grid's icon size: icons are decoded as that, sharing the grid's pictures.</param>
@@ -294,6 +309,7 @@ internal sealed partial class SearchBar : Window
         int edge = PadColors.High ? unchecked((int)0xFFFFFFFF) : dark == 1 ? EdgeDark : EdgeLight;
         Native.DwmSetWindowAttribute(Handle, 34, ref edge, sizeof(int));
         _query.PlaceholderText = Strings.Get("Search");
+        _chrome = Apps.ChromePath();
         // Moved to the screen under the pointer first, so it is sized at that screen's scale.
         PointInt32 pointer = Floating.Pointer();
         AppWindow.Move(pointer);
@@ -413,6 +429,8 @@ internal sealed partial class SearchBar : Window
     private void Search()
     {
         string text = _query.Text.Trim();
+        _moved = false;
+        _web = text.Length > 0 ? text : null;
         if (text.Length == 0)
         {
             _local = new();
@@ -421,7 +439,7 @@ internal sealed partial class SearchBar : Window
             _pcStale = false;
             _pc.Stop();
             _hold?.Stop();
-            Render(select: 0);
+            Render(top: true);
             return;
         }
         // Not the Launchpad's own folders (the bar opens things), nor apps no longer installed.
@@ -433,7 +451,7 @@ internal sealed partial class SearchBar : Window
         _pc.Ask(text);
         if (!_pc.Running)
         {
-            Render(select: 0);
+            Render(top: true);
             return;
         }
         // One change on screen for each letter: the rows wait up to 0.1 s for This PC's answer.
@@ -446,7 +464,7 @@ internal sealed partial class SearchBar : Window
             {
                 h.Stop();
                 if (!_textChanged) return;
-                Render(select: 0);
+                Render(top: true);
                 PickIfWaiting();
             });
         }
@@ -469,29 +487,32 @@ internal sealed partial class SearchBar : Window
         _hold?.Stop();
         _pcFound = found ?? new();
         _pcStale = false;
-        Render(select: _textChanged ? 0 : null);
+        Render(top: _textChanged);
         PickIfWaiting();
     }
 
-    /// <param name="select">The row to choose, or null to keep the choice.</param>
-    private void Render(int? select)
+    /// <param name="top">Choose the top result (the first row below the web search's), or else keep the choice.</param>
+    private void Render(bool top)
     {
         int l = _local.Count, s = _settings.Count, p = _pcFound.Count;
-        // The Launchpad's items first, then Settings pages, then This PC. Settings and This PC keep two
-        // rows each when they have rows (This PC also while its first answer is on its way, so rows are
-        // only added when it comes); the Launchpad's items take the rest.
+        // The web search on top, then the Launchpad's items, Settings pages and This PC. Settings and This
+        // PC keep two rows each when they have rows (This PC also while its first answer is on its way, so
+        // rows are only added when it comes); the Launchpad's items take the rest.
+        int rows = MaxRows - (_web != null ? 1 : 0);
         bool coming = _pc.Running && p == 0;
         int pcRoom = coming ? 2 : Math.Min(p, 2);
-        int localShown = Math.Min(l, MaxRows - Math.Min(s, 2) - pcRoom);
-        int settingsShown = Math.Min(s, MaxRows - localShown - pcRoom);
-        int pcShown = Math.Min(p, MaxRows - localShown - settingsShown);
+        int localShown = Math.Min(l, rows - Math.Min(s, 2) - pcRoom);
+        int settingsShown = Math.Min(s, rows - localShown - pcRoom);
+        int pcShown = Math.Min(p, rows - localShown - settingsShown);
         _targets.Clear();
+        if (_web != null) _targets.Add(new WebSearch(_web));
         for (int i = 0; i < localShown; i++) _targets.Add(_local[i]);
         for (int i = 0; i < settingsShown; i++) _targets.Add(_settings[i]);
         for (int i = 0; i < pcShown; i++) _targets.Add(_pcFound[i]);
         for (int i = 0; i < _targets.Count; i++)
         {
-            if (_targets[i] is Item item) FillLocal(_rows[i], item);
+            if (_targets[i] is WebSearch web) FillWeb(_rows[i], web);
+            else if (_targets[i] is Item item) FillLocal(_rows[i], item);
             else if (_targets[i] is SettingsPages.Page page) FillSettings(_rows[i], page);
             else FillPc(_rows[i], (Ranked)_targets[i]);
         }
@@ -502,7 +523,11 @@ internal sealed partial class SearchBar : Window
         }
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        _selected = any ? Math.Clamp(select ?? Math.Max(0, _selected), 0, _targets.Count - 1) : -1;
+        // The web search is chosen only when nothing else is listed, or when Up put the choice there.
+        int first = _web != null && _targets.Count > 1 ? 1 : 0;
+        if (!any) _selected = -1;
+        else if (top || _selected < 0 || (_selected == 0 && first == 1 && !_moved)) _selected = first;
+        else _selected = Math.Min(_selected, _targets.Count - 1);
         _textChanged = false;
         Mark();
         if (IsOpen) SizeTo(_targets.Count);
@@ -534,6 +559,37 @@ internal sealed partial class SearchBar : Window
         ShowIcon(row, known.Icon);
     }
 
+    /// <summary>The row that searches the web: what was typed, "Search in Chrome", and Chrome's icon as the Launchpad shows it.</summary>
+    private void FillWeb(Row row, WebSearch web)
+    {
+        row.Name.Text = web.Text;
+        row.Folder.Text = Strings.Get(_chrome != null ? "SearchInChrome" : "SearchTheWeb");
+        row.Kind.Text = Strings.Get("Web");
+        AutomationProperties.SetName(row.Item, $"{row.Folder.Text}: {web.Text}");
+        // The program that will search, for UI Automation: a test presses Enter here only on its stand-in.
+        AutomationProperties.SetHelpText(row.Item, _chrome ?? "");
+        Item? app = _chrome != null ? _board.Get(ChromeApp) : null;
+        double scale = Floating.Scale(this);
+        bool plain = _board.Settings.Icons == "plain";
+        string look = app != null ? $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}" : _chrome ?? "globe";
+        if (row.WebIcon == null || row.WebLook != look)
+        {
+            if (app != null) row.WebIcon = Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()));
+            else if (_chrome != null)
+            {
+                // Chrome isn't on the Launchpad: its program's own icon.
+                Image image = new() { Width = IconSize, Height = IconSize, Stretch = Stretch.Uniform };
+                LoadIcon(_chrome, Path.GetFileName(_chrome), false, image);
+                row.WebIcon = image;
+            }
+            else row.WebIcon = new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE774", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            row.WebLook = look;
+        }
+        ShowIcon(row, row.WebIcon);
+    }
+
+    private sealed record WebSearch(string Text);
+
     private void FillSettings(Row row, SettingsPages.Page page)
     {
         row.Name.Text = page.Name;
@@ -562,7 +618,7 @@ internal sealed partial class SearchBar : Window
         row.Folder.Text = PadWindow.ShortFolder(hit.Folder);
         row.Kind.Text = PadWindow.KindOf(hit.Name, hit.IsFolder);
         AutomationProperties.SetName(row.Item, hit.Name);
-        LoadFileIcon(hit, row.FileIcon);
+        LoadIcon(hit.FullPath, hit.Name, hit.IsFolder, row.FileIcon);
         ShowIcon(row, row.FileIcon);
     }
 
@@ -579,11 +635,11 @@ internal sealed partial class SearchBar : Window
     /// A file's icon, from a cache of at most 200: one per kind of file from Windows' icons by type, and
     /// one per file for programs, shortcuts and icons, which have their own (as in the Launchpad's search).
     /// </summary>
-    private void LoadFileIcon(Hit hit, Image image)
+    private void LoadIcon(string fullPath, string name, bool isFolder, Image image)
     {
-        string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
-        bool own = !hit.IsFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
-        string key = hit.IsFolder ? "<folder>" : own ? hit.FullPath : ext;
+        string ext = Path.GetExtension(name).ToLowerInvariant();
+        bool own = !isFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
+        string key = isFolder ? "<folder>" : own ? fullPath : ext;
         image.Tag = key;
         if (_fileIcons.TryGetValue(key, out ImageSource? known))
         {
@@ -592,8 +648,8 @@ internal sealed partial class SearchBar : Window
         }
         image.Source = null;
         int pixels = (int)Math.Round(IconSize * Floating.Scale(this));
-        string path = hit.FullPath;
-        bool folder = hit.IsFolder;
+        string path = fullPath;
+        bool folder = isFolder;
         ShellThread.PostIcon(() =>
         {
             Icons.Bgra? picture = own ? Icons.Small(path, pixels) ?? Icons.ForType(ext, false) : Icons.ForType(ext, folder);
@@ -638,6 +694,7 @@ internal sealed partial class SearchBar : Window
             case VirtualKey.Down or VirtualKey.Up:
                 e.Handled = true;
                 if (_targets.Count == 0) return;
+                _moved = true;
                 Choose(Math.Clamp(_selected + (e.Key == VirtualKey.Down ? 1 : -1), 0, _targets.Count - 1));
                 break;
             case VirtualKey.Enter:
@@ -670,7 +727,14 @@ internal sealed partial class SearchBar : Window
         int at = _selected;
         if (at < 0 || at >= _targets.Count) return;
         string typed = _query.Text;
-        if (_targets[at] is Item item)
+        if (_targets[at] is WebSearch web)
+        {
+            // A search has no location to show.
+            if (ctrl) return;
+            Steps.Note("search bar searches the web");
+            Apps.SearchWeb(web.Text, _chrome);
+        }
+        else if (_targets[at] is Item item)
         {
             if (ctrl)
             {

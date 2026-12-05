@@ -916,6 +916,12 @@ Test("Settings pages by English name, Chinese name, pinyin and more words", () =
     Is("appsfeatures", FirstPage("uninstall"), "uninstall");
     Is("recovery", FirstPage("chongzhi"), "chongzhi (重置)");
 });
+Test("the search bar's web search: Google, with what was typed kept whole (spaces, Chinese, & = # ?)", () =>
+{
+    Is("https://www.google.com/search?q=note", Launchpad.Model.Apps.SearchUrl("note"), "a word");
+    Is("https://www.google.com/search?q=%E8%93%9D%E7%89%99%20%E8%AE%BE%E7%BD%AE", Launchpad.Model.Apps.SearchUrl("蓝牙 设置"), "Chinese and a space");
+    Is("https://www.google.com/search?q=a%26b%3Dc%23d%3Fe%2Bf", Launchpad.Model.Apps.SearchUrl("a&b=c#d?e+f"), "signs that would end the search early");
+});
 Test("no Settings pages for one letter or for nonsense", () =>
 {
     Is("(none)", FirstPage("s"), "one letter");
