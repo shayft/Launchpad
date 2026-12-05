@@ -828,6 +828,19 @@ try {
       while (-not ((Test-Path $chromeLog) -and @(Get-Content $chromeLog).Count -gt $had) -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 100 }
       $line = if (Test-Path $chromeLog) { @(Get-Content $chromeLog)[-1] } else { '' }
       Check ($line -match 'https://www\.google\.com/search\?q=999' -and -not (BarIn)) "Enter on it gives Chrome a Google search for 999 ($line) and closes the bar"
+      # Shift+Enter searches at once, with the first result still chosen; again only through the stand-in.
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Type999
+      $r = @(Rows); if (-not ($r.Count -ge 2 -and $r[0].Help -eq $chromeStandIn -and $r[1].Chosen)) { throw "the web search doesn't use the test's stand-in for Chrome ('$($r[0].Help)'), or the first result isn't chosen: Shift+Enter not pressed" }
+      $had = @(Get-Content $chromeLog).Count; $n = Launches
+      Guard; if (-not (Ours)) { throw "the test copy isn't in front: no key sent" }
+      [CK.M]::keybd_event(0xA0, 0x2A, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+      try { Key 0x0D } finally { Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA0, 0x2A, 2, [IntPtr]::Zero) }
+      $t = [Diagnostics.Stopwatch]::StartNew()
+      while (@(Get-Content $chromeLog).Count -le $had -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 100 }
+      Nap 500
+      $line = @(Get-Content $chromeLog)[-1]
+      Check (@(Get-Content $chromeLog).Count -eq $had + 1 -and $line -match 'https://www\.google\.com/search\?q=999' -and ((Launches) - $n) -eq 0 -and -not (BarIn)) "Shift+Enter searches Chrome for 999 at once ($line), opens nothing else and closes the bar"
       # Nothing else found: the web search is chosen, so Enter searches. Put in through UI Automation, not typed, so no input method.
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true)

@@ -25,7 +25,7 @@ namespace Launchpad.Pad;
 /// items first, then This PC, matched and ranked as in the Launchpad's own search. It is the design
 /// system's Launcher: 600 wide, a 52 field, up to six 44 rows with the kind of thing at the right,
 /// frosted glass. Its rows show no Enter key (Gu, 5 Dec 2026). On top, a row searches the web in Chrome
-/// for what was typed, not chosen unless nothing else is listed (Gu, 5 Dec 2026). Up and Down move, Enter opens,
+/// for what was typed, not chosen unless nothing else is listed (Gu, 5 Dec 2026); Shift+Enter searches with it at once. Up and Down move, Enter opens,
 /// Ctrl+Enter opens the location in File Explorer, Esc clears and then closes; so do Left Alt twice
 /// again, a click elsewhere and opening something. The keyboard goes back to the window that had it.
 ///
@@ -699,7 +699,9 @@ internal sealed partial class SearchBar : Window
                 break;
             case VirtualKey.Enter:
                 e.Handled = true;
-                Pick(InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down));
+                // Shift+Enter searches the web whichever row is chosen (Gu, 5 Dec 2026); Ctrl+Enter opens the chosen row's location.
+                if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down)) SearchWeb();
+                else Pick(InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down));
                 break;
             case VirtualKey.Escape:
                 e.Handled = true;
@@ -711,6 +713,15 @@ internal sealed partial class SearchBar : Window
                 e.Handled = true;
                 break;
         }
+    }
+
+    /// <summary>Searches the web for what is typed, in Chrome, then closes. At once: the text is known before the rows show it.</summary>
+    private void SearchWeb()
+    {
+        if (!IsOpen || _web == null) return;
+        Steps.Note("search bar searches the web");
+        Apps.SearchWeb(_web, _chrome);
+        Close(returnFocus: false);
     }
 
     /// <summary>Opens the chosen row (its location with Ctrl), then closes.</summary>
@@ -727,12 +738,12 @@ internal sealed partial class SearchBar : Window
         int at = _selected;
         if (at < 0 || at >= _targets.Count) return;
         string typed = _query.Text;
-        if (_targets[at] is WebSearch web)
+        if (_targets[at] is WebSearch)
         {
             // A search has no location to show.
             if (ctrl) return;
-            Steps.Note("search bar searches the web");
-            Apps.SearchWeb(web.Text, _chrome);
+            SearchWeb();
+            return;
         }
         else if (_targets[at] is Item item)
         {
