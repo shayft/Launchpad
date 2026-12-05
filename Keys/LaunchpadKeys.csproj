@@ -10,6 +10,9 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AssemblyName>LaunchpadKeys</AssemblyName>
+    <!-- Raise it whenever KeysProgram.cs or what it uses changes: Settings offers Update (one admin prompt) only when
+         this is newer than the copy in Program Files. 1.0.0 hears Left Alt and Ctrl. -->
+    <Version>1.0.0</Version>
     <RootNamespace>Launchpad</RootNamespace>
     <ApplicationIcon>..\Assets\AppIcon.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>

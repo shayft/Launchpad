@@ -20,8 +20,10 @@ internal static class KeysHelper
     public static string InstalledFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Launchpad");
 
     /// <summary>
-    /// The copy in Program Files differs from the one beside Launchpad (a newer Launchpad, 5 Dec 2026: Ctrl), or is
-    /// missing: Settings offers Update. Read only when asked, as both are compared byte by byte (1 MB each).
+    /// The copy in Program Files is an older helper than the one beside Launchpad, or is missing: Settings offers
+    /// Update. Their file versions are compared (LaunchpadKeys.csproj's Version, raised whenever the helper changes),
+    /// not their bytes: every build is stamped with its commit, so the bytes differed after each update of Launchpad
+    /// even with the same helper (found releasing 0.2.0), and each would have asked for admin rights.
     /// </summary>
     public static bool NeedsUpdate()
     {
@@ -29,8 +31,9 @@ internal static class KeysHelper
         {
             string mine = Path.Combine(AppContext.BaseDirectory, "LaunchpadKeys.exe"), installed = Path.Combine(InstalledFolder, "LaunchpadKeys.exe");
             if (!File.Exists(mine)) return false;
-            if (!File.Exists(installed) || new FileInfo(mine).Length != new FileInfo(installed).Length) return true;
-            return !File.ReadAllBytes(mine).AsSpan().SequenceEqual(File.ReadAllBytes(installed));
+            if (!File.Exists(installed)) return true;
+            static Version Of(string file) => Version.TryParse(System.Diagnostics.FileVersionInfo.GetVersionInfo(file).FileVersion, out Version? v) ? v : new Version(0, 0);
+            return Of(mine) > Of(installed);
         }
         catch (Exception e)
         {
