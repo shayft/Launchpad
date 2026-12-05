@@ -44,6 +44,8 @@ internal sealed partial class SearchBar : Window
 {
     private const double BarWidth = 600, FieldHeight = 52, RowHeight = 44, IconSize = 28;
     private const int MaxRows = 6;
+    /// <summary>The edge's colours, as Windows takes them (0x00BBGGRR).</summary>
+    private const int EdgeDark = 0x00606060, EdgeLight = 0x00B4B4B4;
     /// <summary>Windows' Settings app: its icon on the rows of Settings pages.</summary>
     private const string SettingsApp = "app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
@@ -82,7 +84,7 @@ internal sealed partial class SearchBar : Window
     private sealed class Row
     {
         public required BarRow Item;
-        public required Border Highlight, Bar;
+        public required Border Highlight, Chosen, Bar;
         public bool Hovered;
         public required Grid Icon;
         public required Image FileIcon;
@@ -160,6 +162,9 @@ internal sealed partial class SearchBar : Window
             _list.Children.Add(row.Item);
         }
 
+        // Thicker glass (Gu, 5 Dec 2026): a tint of the bar's own over Windows' glass, so a white page, a dark
+        // window or a busy wallpaper behind changes its colour only a little and the text keeps its contrast.
+        _root.Children.Add(new Border { Style = Res<Style>("PaBarTint") });
         _root.Children.Add(_body);
         _root.PreviewKeyDown += OnKey;
     }
@@ -168,8 +173,10 @@ internal sealed partial class SearchBar : Window
     {
         BarRow item = new(this, index) { Height = RowHeight, Background = new SolidColorBrush(Colors.Transparent), Visibility = Visibility.Collapsed };
         Border highlight = new() { Style = Res<Style>("PaRowHighlight"), Opacity = 0 };
+        Border chosen = new() { Style = Res<Style>("PaRowChosen"), Opacity = 0 };
         Border bar = new() { Style = Res<Style>("PaRowBar"), Opacity = 0 };
         item.Children.Add(highlight);
+        item.Children.Add(chosen);
         item.Children.Add(bar);
         Grid row = new() { ColumnSpacing = 12, Margin = new Thickness(16, 0, 16, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(IconSize) });
@@ -193,7 +200,7 @@ internal sealed partial class SearchBar : Window
         Grid.SetColumn(kind, 2);
         row.Children.Add(kind);
         item.Children.Add(row);
-        Row made = new() { Item = item, Highlight = highlight, Bar = bar, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind };
+        Row made = new() { Item = item, Highlight = highlight, Chosen = chosen, Bar = bar, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind };
         item.PointerEntered += (_, _) =>
         {
             made.Hovered = true;
@@ -281,6 +288,11 @@ internal sealed partial class SearchBar : Window
         // Windows' acrylic in the bar's theme.
         int dark = _root.ActualTheme == ElementTheme.Dark ? 1 : 0;
         Native.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
+        // A clear edge (Gu, 5 Dec 2026): Windows' own 1 px border, which follows the corners and the size at once,
+        // lighter than the glass in dark and darker in light, so the bar stands out from a window of its own colour.
+        // High contrast keeps Windows' own.
+        int edge = PadColors.High ? unchecked((int)0xFFFFFFFF) : dark == 1 ? EdgeDark : EdgeLight;
+        Native.DwmSetWindowAttribute(Handle, 34, ref edge, sizeof(int));
         _query.PlaceholderText = Strings.Get("Search");
         // Moved to the screen under the pointer first, so it is sized at that screen's scale.
         PointInt32 pointer = Floating.Pointer();
@@ -599,14 +611,15 @@ internal sealed partial class SearchBar : Window
         });
     }
 
-    /// <summary>The chosen row: the highlight and the accent bar; a row under the pointer: the highlight. Instant, no motion.</summary>
+    /// <summary>The chosen row: its stronger highlight and the accent bar; another row under the pointer: hover's highlight. Instant, no motion.</summary>
     private void Mark()
     {
         for (int i = 0; i < _rows.Count; i++)
         {
             Row r = _rows[i];
             bool chosen = i == _selected && i < _targets.Count;
-            r.Highlight.Opacity = chosen || (r.Hovered && i < _targets.Count) ? 1 : 0;
+            r.Chosen.Opacity = chosen ? 1 : 0;
+            r.Highlight.Opacity = !chosen && r.Hovered && i < _targets.Count ? 1 : 0;
             r.Bar.Opacity = chosen ? 1 : 0;
         }
     }

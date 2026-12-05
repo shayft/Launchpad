@@ -20,6 +20,8 @@
             <SolidColorBrush x:Key="PaControlHover" Color="#FFF3F3F3" />
             <SolidColorBrush x:Key="PaControlPressed" Color="#FFF0F0F0" />
             <SolidColorBrush x:Key="PaFillHover" Color="#0F000000" />
+            <SolidColorBrush x:Key="PaFillChosen" Color="#1C000000" />
+            <SolidColorBrush x:Key="PaGlassTint" Color="#ADF9F9F9" />
             <SolidColorBrush x:Key="PaFillSubtle" Color="#08000000" />
             <SolidColorBrush x:Key="PaSegmentThumb" Color="#FFFFFFFF" />
             <SolidColorBrush x:Key="PaOnSegmentThumb" Color="#FF1A1A1A" />
@@ -60,6 +62,8 @@
             <SolidColorBrush x:Key="PaControlHover" Color="#FF3D3D3D" />
             <SolidColorBrush x:Key="PaControlPressed" Color="#FF333333" />
             <SolidColorBrush x:Key="PaFillHover" Color="#14FFFFFF" />
+            <SolidColorBrush x:Key="PaFillChosen" Color="#26FFFFFF" />
+            <SolidColorBrush x:Key="PaGlassTint" Color="#AD2C2C2C" />
             <SolidColorBrush x:Key="PaFillSubtle" Color="#0FFFFFFF" />
             <SolidColorBrush x:Key="PaSegmentThumb" Color="#FF4A4A4A" />
             <SolidColorBrush x:Key="PaOnSegmentThumb" Color="#FFFFFFFF" />
@@ -100,6 +104,8 @@
             <SolidColorBrush x:Key="PaControlHover" Color="{ThemeResource SystemColorButtonFaceColor}" />
             <SolidColorBrush x:Key="PaControlPressed" Color="{ThemeResource SystemColorButtonFaceColor}" />
             <SolidColorBrush x:Key="PaFillHover" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PaFillChosen" Color="{ThemeResource SystemColorButtonFaceColor}" />
+            <SolidColorBrush x:Key="PaGlassTint" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="PaFillSubtle" Color="{ThemeResource SystemColorWindowColor}" />
             <SolidColorBrush x:Key="PaSegmentThumb" Color="{ThemeResource SystemColorHighlightColor}" />
             <SolidColorBrush x:Key="PaOnSegmentThumb" Color="{ThemeResource SystemColorHighlightTextColor}" />
@@ -411,11 +417,21 @@
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- The search bar's chosen row (and the row under the pointer): the neutral highlight, 4 inside the row. -->
+    <!-- The search bar's row under the pointer: the neutral highlight, 4 inside the row. -->
     <Style x:Key="PaRowHighlight" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource PaFillHover}" />
         <Setter Property="CornerRadius" Value="4" />
         <Setter Property="Margin" Value="4,2" />
+    </Style>
+
+    <!-- The search bar's chosen row: a stronger highlight than hover's, so it is clear over any background. -->
+    <Style x:Key="PaRowChosen" TargetType="Border" BasedOn="{StaticResource PaRowHighlight}">
+        <Setter Property="Background" Value="{ThemeResource PaFillChosen}" />
+    </Style>
+
+    <!-- The search bar's own tint over Windows' frosted glass, so what is behind changes its colour only a little. -->
+    <Style x:Key="PaBarTint" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource PaGlassTint}" />
     </Style>
 
     <!-- The accent bar on the chosen row's left. -->
