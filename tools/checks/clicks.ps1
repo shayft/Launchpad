@@ -728,7 +728,7 @@ try {
     Check (-not $script:proc.HasExited) 'Settings closes; Launchpad keeps running'
   }
 
-  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Esc, over the Launchpad' {
+  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Ctrl+Enter, Esc, over the Launchpad' {
     # Left Alt tapped twice; sent only while this script's shield or the test copy is in front.
     function InFront { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); [pscustomobject]@{ Shield = $p -eq $PID; Ours = $p -eq $script:proc.Id } }
     function AltTwice {
@@ -753,6 +753,15 @@ try {
     function Type999 { foreach ($i in 1..3) { Key 0x39; Nap 80 }; Nap 900 }
     # Enter only on the test item, found by its name and chosen.
     function EnterOnTest { $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Name -eq $last -and $r[0].Chosen)) { throw "the chosen row isn't '$last': Enter not pressed" }; Key 0x0D }
+    # Ctrl+Enter, the same way: only on the test item.
+    function CtrlEnterOnTest {
+      $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Name -eq $last -and $r[0].Chosen)) { throw "the chosen row isn't '$last': Ctrl+Enter not pressed" }
+      Guard; if (-not (Ours)) { throw "the test copy isn't in front: no key sent" }
+      [CK.M]::keybd_event(0xA2, 0x1D, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+      try { Key 0x0D } finally { Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA2, 0x1D, 2, [IntPtr]::Zero) }
+    }
+    # File Explorer's windows showing the test items' folder.
+    function ExplorerAtRoot { @((New-Object -ComObject Shell.Application).Windows() | Where-Object { try { $_.Document.Folder.Self.Path -eq $Root } catch { $false } }) }
     $full = $shield.Bounds
     try {
       $shield.Activate(); Nap 400
@@ -787,6 +796,17 @@ try {
       AltTwice; [void](WaitBar $true); Type999
       $n = Launches; EnterOnTest; Nap 2600
       Check (((Launches) - $n) -eq 1 -and -not (BarIn)) "Enter opens the chosen row ($((Launches) - $n)) and closes it"
+      # Ctrl+Enter: File Explorer at the test item's folder with it selected; only a window it opened is closed.
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Type999
+      $before = @(ExplorerAtRoot | ForEach-Object HWND); $n = Launches; CtrlEnterOnTest
+      $t = [Diagnostics.Stopwatch]::StartNew(); $new = @()
+      while ($new.Count -eq 0 -and $t.ElapsedMilliseconds -lt 6000) { Start-Sleep -Milliseconds 200; $new = @(ExplorerAtRoot | Where-Object { $_.HWND -notin $before }) }
+      Nap 800; Shot 'bar-ctrl-enter'
+      $picked = @($new | ForEach-Object { @($_.Document.SelectedItems()) | ForEach-Object Path })
+      Check ($new.Count -eq 1 -and $picked -contains (Join-Path $Root "$last.lnk") -and ((Launches) - $n) -eq 0 -and -not (BarIn)) "Ctrl+Enter shows the chosen row in File Explorer, selected ($($picked -join ', ')), opens nothing and closes the bar"
+      foreach ($w in $new) { $w.Quit() }
+      Nap 600
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600
       Check (-not (Ours) -and (InFront).Shield) 'Left Alt twice again closes it'

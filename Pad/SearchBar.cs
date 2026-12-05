@@ -23,10 +23,10 @@ namespace Launchpad.Pad;
 /// The search bar (Gu, 4 Dec 2026): Left Alt tapped twice, or a shortcut of its own, opens a field in
 /// the upper middle of the screen over whatever is in front, and what is typed finds the Launchpad's
 /// items first, then This PC, matched and ranked as in the Launchpad's own search. It is the design
-/// system's Launcher: 600 wide, a 52 field, up to six 44 rows with the kind of thing at the right and
-/// Enter on the chosen one, frosted glass. Up and Down move, Enter opens, Ctrl+Enter opens the
-/// location, Esc clears and then closes; so do Left Alt twice again, a click elsewhere and opening
-/// something. The keyboard goes back to the window that had it.
+/// system's Launcher: 600 wide, a 52 field, up to six 44 rows with the kind of thing at the right,
+/// frosted glass. Its rows show no Enter key (Gu, 5 Dec 2026). Up and Down move, Enter opens,
+/// Ctrl+Enter opens the location in File Explorer, Esc clears and then closes; so do Left Alt twice
+/// again, a click elsewhere and opening something. The keyboard goes back to the window that had it.
 ///
 /// Made once and kept: closed, it is cloaked like the Launchpad (not drawn, no clicks), so it opens at
 /// once. Rows are made once too and filled in again for each keystroke, as WinUI keeps what it drew
@@ -87,7 +87,6 @@ internal sealed partial class SearchBar : Window
         public required Grid Icon;
         public required Image FileIcon;
         public required TextBlock Name, Folder, Kind;
-        public required Border EnterKey;
         /// <summary>The Settings app's icon for this row, made when first needed: an icon is in one row at a time.</summary>
         public FrameworkElement? SettingsIcon;
         public string? SettingsLook;
@@ -172,10 +171,9 @@ internal sealed partial class SearchBar : Window
         Border bar = new() { Style = Res<Style>("PaRowBar"), Opacity = 0 };
         item.Children.Add(highlight);
         item.Children.Add(bar);
-        Grid row = new() { ColumnSpacing = 12, Margin = new Thickness(16, 0, 14, 0) };
+        Grid row = new() { ColumnSpacing = 12, Margin = new Thickness(16, 0, 16, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(IconSize) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid icon = new() { Width = IconSize, Height = IconSize, VerticalAlignment = VerticalAlignment.Center };
         Image fileIcon = new() { Width = IconSize, Height = IconSize, Stretch = Stretch.Uniform };
@@ -194,13 +192,8 @@ internal sealed partial class SearchBar : Window
         TextBlock kind = new() { Style = Res<Style>("PaCaption"), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(kind, 2);
         row.Children.Add(kind);
-        // The Enter key shows on the chosen row only, so it's clear what Enter will open.
-        Border key = new() { Style = Res<Style>("PaKey"), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        key.Child = new TextBlock { Text = "Enter", Style = Res<Style>("PaKeyText") };
-        Grid.SetColumn(key, 3);
-        row.Children.Add(key);
         item.Children.Add(row);
-        Row made = new() { Item = item, Highlight = highlight, Bar = bar, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind, EnterKey = key };
+        Row made = new() { Item = item, Highlight = highlight, Bar = bar, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind };
         item.PointerEntered += (_, _) =>
         {
             made.Hovered = true;
@@ -606,7 +599,7 @@ internal sealed partial class SearchBar : Window
         });
     }
 
-    /// <summary>The chosen row: the highlight, the accent bar and the Enter key; a row under the pointer: the highlight. Instant, no motion.</summary>
+    /// <summary>The chosen row: the highlight and the accent bar; a row under the pointer: the highlight. Instant, no motion.</summary>
     private void Mark()
     {
         for (int i = 0; i < _rows.Count; i++)
@@ -615,8 +608,6 @@ internal sealed partial class SearchBar : Window
             bool chosen = i == _selected && i < _targets.Count;
             r.Highlight.Opacity = chosen || (r.Hovered && i < _targets.Count) ? 1 : 0;
             r.Bar.Opacity = chosen ? 1 : 0;
-            Visibility key = chosen ? Visibility.Visible : Visibility.Collapsed;
-            if (r.EnterKey.Visibility != key) r.EnterKey.Visibility = key;
         }
     }
 
