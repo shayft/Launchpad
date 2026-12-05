@@ -11,18 +11,17 @@ namespace Launchpad;
 /// "Launchpad keys" that Settings → General → Over admin windows makes (with Windows' admin prompt).
 ///
 /// It does one thing: it watches the keyboard through raw input and decides with Launchpad's own
-/// DoubleTap, for both keys, so choosing the other one in Settings needs no new helper. On a double tap
-/// it lets Launchpad come to the front (Windows allows that right after this program's own input, so a
-/// mouse move of nothing goes first) and sets that key's event; Launchpad acts on the one chosen.
+/// RawTaps and DoubleTap, for both keys, so choosing the other one in Settings needs no new helper; Alt or
+/// Ctrl held for a click doesn't count (since 1.1.0). On a double tap it lets Launchpad come to the front
+/// (Windows allows that right after this program's own input, so a mouse move of nothing goes first) and
+/// sets that key's event; Launchpad acts on the one chosen.
 /// No key is kept, logged or passed on. It ends when Launchpad sets its stop event: on Quit, or when the
 /// switch is turned off. <c>--data folder</c> pairs it with a trial copy, as LaunchpadOpen.exe does.
 /// </summary>
 internal static unsafe class KeysProgram
 {
-    private const uint WmInput = 0x00FF, RidevInputSink = 0x100, RidInput = 0x10000003;
-    private const ushort RiKeyBreak = 0x1, RiKeyE0 = 0x2;
+    private const uint WmInput = 0x00FF;
 
-    private static readonly DoubleTap Alt = DoubleTap.ForLeftAlt(), Ctrl = DoubleTap.ForCtrl();
     private static EventWaitHandle? _tapped, _ctrlTapped;
 
     [STAThread]
@@ -50,30 +49,20 @@ internal static unsafe class KeysProgram
         return 0;
     }
 
-    /// <summary>Raw input to a window that only gets messages: Windows tells this thread of each key, after the fact.</summary>
+    /// <summary>Raw input to a window that only gets messages: Windows tells this thread of each key, after the fact (RawTaps, as Launchpad reads it).</summary>
     private static void Watch()
     {
         nint window = CreateWindowEx(0, "Message", null, 0, 0, 0, 0, 0, -3, 0, 0, 0);
-        RawInputDevice[] device = [new() { UsagePage = 0x01, Usage = 0x06, Flags = RidevInputSink, Target = window }];
-        if (window == 0 || !RegisterRawInputDevices(device, 1, (uint)sizeof(RawInputDevice))) return;
-        byte* buffer = stackalloc byte[64];
+        if (window == 0) return;
+        RawTaps taps = new(window);
+        if (!taps.Listen(true)) return;
         while (GetMessage(out Msg msg, 0, 0, 0) > 0)
         {
             if (msg.Message == WmInput)
             {
-                uint size = 64;
-                if (GetRawInputData(msg.LParam, RidInput, buffer, ref size, (uint)sizeof(RawInputHeader)) != unchecked((uint)-1)
-                    && ((RawInputHeader*)buffer)->Type == 1)
-                {
-                    RawKeyboard* key = (RawKeyboard*)(buffer + sizeof(RawInputHeader));
-                    if (key->VKey != 0xFF)
-                    {
-                        int vk = DoubleTap.FromRaw(key->VKey, (key->Flags & RiKeyE0) != 0);
-                        bool down = (key->Flags & RiKeyBreak) == 0;
-                        if (Alt.Key(vk, down, msg.Time)) Tapped(_tapped);
-                        if (Ctrl.Key(vk, down, msg.Time)) Tapped(_ctrlTapped);
-                    }
-                }
+                string? key = taps.Read(msg.LParam, msg.Time);
+                if (key == "alt") Tapped(_tapped);
+                else if (key == "ctrl") Tapped(_ctrlTapped);
             }
             DispatchMessage(ref msg);
         }
@@ -87,28 +76,6 @@ internal static unsafe class KeysProgram
         SendInput(1, move, sizeof(Input));
         AllowSetForegroundWindow(-1);
         signal.Set();
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RawInputDevice
-    {
-        public ushort UsagePage, Usage;
-        public uint Flags;
-        public nint Target;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RawInputHeader
-    {
-        public uint Type, Size;
-        public nint Device, WParam;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RawKeyboard
-    {
-        public ushort MakeCode, Flags, Reserved, VKey;
-        public uint Message, ExtraInformation;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -138,12 +105,6 @@ internal static unsafe class KeysProgram
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint CreateWindowEx(uint exStyle, string className, string? name, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
-
-    [DllImport("user32.dll")]
-    private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint size);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetRawInputData(nint input, uint command, byte* data, ref uint size, uint headerSize);
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out Msg msg, nint window, uint min, uint max);

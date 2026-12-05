@@ -70,11 +70,19 @@ internal static class KeysHelper
         }
     }
 
-    /// <summary>Deletes the task and the helper's folder, after Windows' admin prompt (the helper was told to stop just before).</summary>
+    /// <summary>
+    /// Deletes the task and the helper, then its folder if nothing else is in it, after Windows' admin prompt (the
+    /// helper was told to stop just before). Done when neither the task nor the helper is left, also when they were
+    /// already gone (deleted by hand, as the README's undo says): the whole folder was once deleted unseen, and its
+    /// absence read as a failure, so the switch couldn't be turned off (found 5 Dec 2026).
+    /// </summary>
     public static async Task<bool> RemoveAsync()
     {
-        // A second for the stopped helper to end, so its file can go.
-        int code = await RunElevatedAsync($"schtasks /delete /tn \"{TaskName}\" /f >nul 2>nul & ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{InstalledFolder}\"");
+        string helper = Path.Combine(InstalledFolder, "LaunchpadKeys.exe");
+        // A second for the stopped helper to end, so its file can go. 2: the task is still there; 3: the helper is.
+        int code = await RunElevatedAsync(
+            $"schtasks /delete /tn \"{TaskName}\" /f >nul 2>nul & ping -n 2 127.0.0.1 >nul & del /f /q \"{helper}\" >nul 2>nul & "
+            + $"rmdir \"{InstalledFolder}\" >nul 2>nul & schtasks /query /tn \"{TaskName}\" >nul 2>nul && exit 2 & if exist \"{helper}\" exit 3");
         if (code != 0) PersonalApps.ThisApp.Log($"keys helper: taking away ended with {code}");
         return code == 0;
     }

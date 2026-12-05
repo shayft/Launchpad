@@ -142,9 +142,15 @@ $ids = foreach ($n in $alone, $inside, $last) {
 }
 foreach ($f in 'settings.json', 'history.json') { Copy-Item (Join-Path $env:LOCALAPPDATA "Launchpad\$f") $data -ErrorAction SilentlyContinue }
 # Gu's settings, but the wallpaper as background whatever Gu chose: the checks of the solid window behind
-# expect it, as Glass has none (Gu had Glass on during the run of 4 Dec 2026).
+# expect it, as Glass has none (Gu had Glass on during the run of 4 Dec 2026). And Left Alt twice, which the
+# search bar's checks send, whatever key Gu taps (Ctrl on 5 Dec 2026), without the admin-windows helper.
 $sf = Join-Path $data 'settings.json'
-if (Test-Path $sf) { $k = Get-Content $sf -Raw | ConvertFrom-Json; $k.background = 'wallpaper'; $k | ConvertTo-Json | Set-Content $sf -Encoding utf8 }
+if (Test-Path $sf) {
+  $k = Get-Content $sf -Raw | ConvertFrom-Json
+  $k.background = 'wallpaper'
+  foreach ($set in @{ altTwice = $true; tapKey = 'alt'; adminWindows = $false }.GetEnumerator()) { $k | Add-Member -NotePropertyName $set.Key -NotePropertyValue $set.Value -Force }
+  $k | ConvertTo-Json | Set-Content $sf -Encoding utf8
+}
 Copy-Item (Join-Path $env:LOCALAPPDATA 'Launchpad\icons') (Join-Path $data 'icons') -Recurse
 $made = python (Join-Path $PSScriptRoot 'clicklayout.py') (Join-Path $env:LOCALAPPDATA 'Launchpad\layout.json') (Join-Path $data 'layout.json') (Join-Path $env:APPDATA 'Launchpad\preferences.json') (Join-Path $data 'preferences.json') $ids[0] $ids[1] $ids[2]
 Say "  $made"
@@ -729,6 +735,12 @@ try {
       Guard; $f = InFront; if (-not ($f.Shield -or $f.Ours)) { throw 'neither the shield nor the test copy is in front: no key sent' }
       foreach ($i in 1, 2) { [CK.M]::keybd_event(0xA4, 0x38, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 50; [CK.M]::keybd_event(0xA4, 0x38, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
     }
+    # Left Alt held twice for something done with the mouse: a click, or the wheel. Only on the shield, at the margin.
+    function AltWith([scriptblock]$mouse) {
+      MouseTo ($sw * 0.03) ($sh * 0.5)
+      Guard; if (-not (InFront).Shield) { throw 'the shield is not in front: no key sent' }
+      foreach ($i in 1, 2) { [CK.M]::keybd_event(0xA4, 0x38, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; & $mouse; Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA4, 0x38, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+    }
     function BarIn { (Ours) -and $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.Name -eq 'Launchpad search' }
     function WaitBar([bool]$in, [int]$ms = 1500) { $t = [Diagnostics.Stopwatch]::StartNew(); while ((BarIn) -ne $in -and $t.ElapsedMilliseconds -lt $ms) { Start-Sleep -Milliseconds 10 }; $t.ElapsedMilliseconds }
     # The bar's rows, top first, with whether each is the chosen one.
@@ -748,6 +760,11 @@ try {
       Check (-not (BarIn)) 'not over a full-screen window (the shield)'
       # The shield a few pixels short of the screen: no longer full-screen.
       $shield.Bounds = New-Object System.Drawing.Rectangle 0, 0, $sw, ($sh - 6); $shield.Activate(); Nap 500
+      # The shield is the script's own window: a click on it does nothing.
+      AltWith { Click }; Nap 900
+      Check (-not (BarIn) -and (InFront).Shield) 'Left Alt held for a click, twice, does not open it (as Ctrl+click picks files)'
+      AltWith { Wheel -120 }; Nap 900
+      Check (-not (BarIn) -and (InFront).Shield) 'nor held for the wheel, twice'
       AltTwice; $ms = WaitBar $true; Nap 400; Shot 'bar-open'
       $box = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
       Check ((BarIn) -and (TypingIn)) "Left Alt twice opens it in front, typing into its field ($ms ms after the second Alt)"

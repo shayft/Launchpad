@@ -6,7 +6,8 @@ namespace Launchpad.Pad;
 /// Listary has it (5 Dec 2026); either Ctrl counts as Ctrl. A tap is the key down and up within 0.4 s
 /// with no other key between; the second must go down within 0.4 s of the first going up. Any other
 /// key, down or up in between, and it starts over: Alt+Tab, Ctrl+C, Alt+Shift (Windows' keyboard
-/// switch), Right Alt for Left Alt, and a key held for a menu never count.
+/// switch), Right Alt for Left Alt, and a key held for a menu never count; nor does a click or the
+/// wheel in between (Other).
 /// </summary>
 internal sealed class DoubleTap
 {
@@ -66,6 +67,22 @@ internal sealed class DoubleTap
         _firstUpAt = time;
         return false;
     }
+
+    /// <summary>
+    /// Not a key: a mouse button going down, or the wheel turned. Alt or Ctrl held for it is no tap: Ctrl+click
+    /// twice picks two files, Alt+click twice puts two cursors in an editor (found 5 Dec 2026).
+    /// </summary>
+    public void Other()
+    {
+        _clean = false;
+        _first = false;
+    }
+
+    /// <summary>
+    /// A double tap may be on its way at this time: the key is down with nothing else, or one tap is done and the
+    /// second may still come. The mouse is only watched then (see RawTaps).
+    /// </summary>
+    public bool Waiting(uint now) => (_down && _clean && now - _downAt <= MaxHold) || (_first && now - _firstUpAt <= MaxGap);
 
     /// <summary>Raw input's key as these decisions want it: Alt and Ctrl come as themselves, the right one with an E0 prefix.</summary>
     public static int FromRaw(int vk, bool e0) => vk switch

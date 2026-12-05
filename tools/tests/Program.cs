@@ -799,10 +799,20 @@ Test("over a white window, just dark enough for white names at 4.5:1", () =>
 
 Console.WriteLine("Left Alt or Ctrl twice");
 // Left Alt (or Ctrl) tapped twice opens the search bar: keys as (key, down, time in ms).
+const int Click = -1;
 static bool TapsOf(Launchpad.Pad.DoubleTap taps, params (int Vk, bool Down, uint At)[] keys)
 {
     bool fired = false;
-    foreach ((int vk, bool down, uint at) in keys) fired = taps.Key(vk, down, at);
+    foreach ((int vk, bool down, uint at) in keys)
+    {
+        // Click: a mouse button going down or the wheel, which RawTaps hands on as Other.
+        if (vk == Click)
+        {
+            taps.Other();
+            fired = false;
+        }
+        else fired = taps.Key(vk, down, at);
+    }
     return fired;
 }
 static bool Taps(params (int Vk, bool Down, uint At)[] keys) => TapsOf(Launchpad.Pad.DoubleTap.ForLeftAlt(), keys);
@@ -854,6 +864,34 @@ Test("Ctrl tapped twice, either Ctrl, opens it too; Ctrl+C, Ctrl+Shift and Alt d
     Is(LCtrl, Launchpad.Pad.DoubleTap.FromRaw(0x11, false), "raw input's Ctrl");
     Is(RCtrl, Launchpad.Pad.DoubleTap.FromRaw(0x11, true), "raw input's right Ctrl");
     Is(RAlt, Launchpad.Pad.DoubleTap.FromRaw(0x12, true), "raw input's right Alt");
+});
+
+Test("Ctrl or Alt held for a click or the wheel isn't a tap: Ctrl+click twice picks two files", () =>
+{
+    True(!CtrlTaps((LCtrl, true, 1000), (Click, true, 1040), (LCtrl, false, 1080), (LCtrl, true, 1200), (Click, true, 1240), (LCtrl, false, 1280)), "Ctrl+click, Ctrl+click");
+    True(!CtrlTaps((LCtrl, true, 1000), (Click, true, 1040), (LCtrl, false, 1080), (LCtrl, true, 1200), (LCtrl, false, 1280)), "Ctrl+click, then a tap");
+    True(!CtrlTaps((LCtrl, true, 1000), (LCtrl, false, 1080), (Click, true, 1120), (LCtrl, true, 1200), (LCtrl, false, 1280)), "a click between two taps");
+    True(!Taps((LAlt, true, 1000), (Click, true, 1040), (LAlt, false, 1080), (LAlt, true, 1200), (Click, true, 1240), (LAlt, false, 1280)), "Alt+click twice (two cursors in an editor)");
+    True(CtrlTaps((LCtrl, true, 1000), (LCtrl, false, 1080), (LCtrl, true, 1200), (LCtrl, false, 1280)), "Ctrl twice still opens it");
+    True(CtrlTaps((LCtrl, true, 1000), (Click, true, 1040), (LCtrl, false, 1080), (LCtrl, true, 1200), (LCtrl, false, 1280), (LCtrl, true, 1400), (LCtrl, false, 1480)), "and does after a Ctrl+click");
+});
+Test("the mouse is watched only while a double tap may be on its way", () =>
+{
+    Launchpad.Pad.DoubleTap taps = Launchpad.Pad.DoubleTap.ForCtrl();
+    True(!taps.Waiting(1000), "not before Ctrl");
+    taps.Key(LCtrl, true, 1000);
+    True(taps.Waiting(1100), "while Ctrl is down");
+    True(!taps.Waiting(1500), "not once it is held too long for a tap");
+    taps.Key(LCtrl, false, 1080);
+    True(taps.Waiting(1300), "between the taps");
+    True(!taps.Waiting(1500), "not once the second is too late");
+    taps.Key(KeyC, true, 1200);
+    True(!taps.Waiting(1210), "not after another key");
+    taps.Key(KeyC, false, 1250);
+    taps.Key(LCtrl, true, 1400);
+    taps.Key(LCtrl, false, 1450);
+    taps.Key(LCtrl, true, 1550);
+    True(taps.Key(LCtrl, false, 1600) && !taps.Waiting(1600), "not after a double tap");
 });
 
 Console.WriteLine("Windows Settings pages in the search bar");

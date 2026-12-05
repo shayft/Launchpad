@@ -11,8 +11,9 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <AssemblyName>LaunchpadKeys</AssemblyName>
     <!-- Raise it whenever KeysProgram.cs or what it uses changes: Settings offers Update (one admin prompt) only when
-         this is newer than the copy in Program Files. 1.0.0 hears Left Alt and Ctrl. -->
-    <Version>1.0.0</Version>
+         this is newer than the copy in Program Files. 1.0.0 heard Left Alt and Ctrl; 1.1.0 leaves out Alt or Ctrl
+         held for a click or the wheel. -->
+    <Version>1.1.0</Version>
     <RootNamespace>Launchpad</RootNamespace>
     <ApplicationIcon>..\Assets\AppIcon.ico</ApplicationIcon>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -30,5 +31,6 @@
     <Compile Include="KeysProgram.cs" />
     <Compile Include="..\Forwarding.cs" Link="Forwarding.cs" />
     <Compile Include="..\Pad\DoubleTap.cs" Link="DoubleTap.cs" />
+    <Compile Include="..\Pad\RawTaps.cs" Link="RawTaps.cs" />
   </ItemGroup>
 </Project>

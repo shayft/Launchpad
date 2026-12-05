@@ -40,6 +40,8 @@ public partial class App : Application
     private static long _altTappedAt;
     private static Mutex? _trialAlt;
     private static bool _ownFolder;
+    /// <summary>A shortcut is being recorded in Settings: taps heard by the helper are let go too.</summary>
+    private static bool _shortcutsPaused;
 
     /// <summary>Tried in turn on the first start when Ctrl+Alt+Space is taken: ones other programs rarely use (Gu, 2 Dec 2026).</summary>
     private static readonly string[] OtherOpenKeys = { "Ctrl+Shift+Alt+Space", "Ctrl+Alt+L" };
@@ -751,6 +753,7 @@ public partial class App : Application
     public static void PauseShortcuts(bool pause)
     {
         _tray?.PauseShortcuts(pause);
+        _shortcutsPaused = pause;
         if (_altTwice != null) _altTwice.On = !pause && Settings.AltTwice;
     }
 
@@ -836,10 +839,10 @@ public partial class App : Application
         return done;
     }
 
-    /// <summary>A key tapped twice, heard by Launchpad or the helper: acted on if it is the one chosen.</summary>
+    /// <summary>A key tapped twice, heard by Launchpad or the helper: acted on if it is the one chosen, and not while a shortcut is being recorded.</summary>
     private static void Tapped(string key)
     {
-        if (key == Settings.TapKey) AltTapped();
+        if (key == Settings.TapKey && !_shortcutsPaused) AltTapped();
     }
 
     /// <summary>The search bar, made the first time it is needed.</summary>
