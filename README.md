@@ -6,13 +6,13 @@ A full-screen app launcher for Windows 11, in the style of macOS's Launchpad: ev
 
 ## Get it
 
-1. Download `Launchpad-0.1.2-win-x64.zip` from Releases.
+1. Download `Launchpad-0.2.0-win-x64.zip` from Releases.
 2. Unzip it into a folder where it can stay, such as `Documents\Apps`. There is no installer, and it needs no administrator rights.
 3. Double-click `Launchpad.exe`. Windows may say it protected your PC, as Launchpad isn't signed: choose **More info**, then **Run anyway**.
 
 It needs Windows 11, 64-bit (x64).
 
-**To update**, quit Launchpad (right-click its tray icon → Quit), unzip the new version into the same folder, replacing the files, and start it again. Your layout and settings are kept.
+**To update**, quit Launchpad (right-click its tray icon → Quit), unzip the new version into the same folder, replacing the files, and start it again. Your layout and settings are kept. If you turned on **Over admin windows**, Settings → General may then show **Update** beside it: press it once (Windows asks for administrator rights) so the helper is the new one too.
 
 ## The first start
 
@@ -45,7 +45,7 @@ Your layout, settings and icon cache are in `%LocalAppData%\Launchpad`; preferen
 
 ## Removing it
 
-Settings → General → **Remove from this PC** takes away its Start menu entry, its Desktop shortcut (to the Recycle Bin), Explorer menu and Start with Windows, then quits. Its dialog can delete your layout and settings too. Then delete Launchpad's folder, and unpin it from the taskbar if it was pinned.
+Settings → General → **Remove from this PC** takes away its Start menu entry, its Desktop shortcut (to the Recycle Bin), Explorer menu, Start with Windows and the helper for admin windows if you set it up (Windows asks for administrator rights), then quits. Its dialog can delete your layout and settings too. Then delete Launchpad's folder, and unpin it from the taskbar if it was pinned.
 
 ## Building it yourself
 
