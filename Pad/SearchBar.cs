@@ -4,6 +4,8 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -29,8 +31,16 @@ namespace Launchpad.Pad;
 /// Made once and kept: closed, it is cloaked like the Launchpad (not drawn, no clicks), so it opens at
 /// once. Rows are made once too and filled in again for each keystroke, as WinUI keeps what it drew
 /// for every element it was given.
+///
+/// Nothing on it moves (Gu, 5 Dec 2026: it seemed to appear twice, and the list to refresh at each
+/// letter; a recording showed why). It appears whole, with no arrival motion, which had hidden the
+/// field again two frames after it showed. Its frosted glass is Windows' own (DWM's acrylic), drawn at
+/// once at any size, where WinUI's left the new part black for 3 to 6 frames each time the bar grew.
+/// Its rows are its own rather than Windows' list, whose rows slid and faded in and whose selection
+/// grew in again at each letter. And each letter changes it once: the rows wait up to 0.1 s for This
+/// PC's answer (usually 65 ms) instead of showing the Launchpad's items and changing again.
 /// </summary>
-internal sealed class SearchBar : Window
+internal sealed partial class SearchBar : Window
 {
     private const double BarWidth = 600, FieldHeight = 52, RowHeight = 44, IconSize = 28;
     private const int MaxRows = 6;
@@ -43,8 +53,17 @@ internal sealed class SearchBar : Window
     private readonly StackPanel _body = new();
     private readonly TextBox _query = new();
     private readonly Border _divider = new();
-    private readonly ListView _list = new();
+    private readonly StackPanel _list = new() { Padding = new Thickness(0, 2, 0, 2) };
     private readonly List<Row> _rows = new();
+    /// <summary>The chosen row, or -1.</summary>
+    private int _selected = -1;
+    /// <summary>The text changed and the rows don't show it yet (they wait a moment for This PC).</summary>
+    private bool _textChanged;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hold;
+    /// <summary>The rows the window is sized for, at what scale, and how much bigger the window is than its inside.</summary>
+    private int _sizedRows = -1;
+    private double _sizedScale;
+    private SizeInt32 _frame;
     private readonly PcQuery _pc;
     private List<Item> _local = new();
     private List<SettingsPages.Page> _settings = new();
@@ -61,7 +80,9 @@ internal sealed class SearchBar : Window
 
     private sealed class Row
     {
-        public required ListViewItem Item;
+        public required BarRow Item;
+        public required Border Highlight, Bar;
+        public bool Hovered;
         public required Grid Icon;
         public required Image FileIcon;
         public required TextBlock Name, Folder, Kind;
@@ -79,7 +100,13 @@ internal sealed class SearchBar : Window
         Title = "Launchpad search";
         Content = _root;
         Build();
-        Floating.Setup(this, _root, glass: true, closeOnClickAway: false);
+        Floating.Setup(this, _root, glass: false, closeOnClickAway: false);
+        // Windows' own acrylic behind a see-through WinUI window: drawn by Windows at once at any size.
+        SystemBackdrop = new ClearBackdrop();
+        Margins all = new() { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        DwmExtendFrameIntoClientArea(Handle, ref all);
+        int acrylic = 3;
+        Native.DwmSetWindowAttribute(Handle, 38, ref acrylic, sizeof(int));
         _pc = new PcQuery(DispatcherQueue, () => _board.Settings, Above, "Search bar, This PC");
         _pc.Answered += OnPcAnswered;
         Activated += (_, e) =>
@@ -123,31 +150,28 @@ internal sealed class SearchBar : Window
         _divider.Visibility = Visibility.Collapsed;
         _body.Children.Add(_divider);
 
-        // Windows' own list: its selection is the design's (a neutral highlight and an accent bar).
-        _list.Padding = new Thickness(0, 2, 0, 2);
-        _list.IsTabStop = false;
-        _list.SelectionMode = ListViewSelectionMode.Single;
-        _list.IsItemClickEnabled = true;
+        // Six rows, shown or not; the chosen one has the design's neutral highlight and accent bar.
         _list.Visibility = Visibility.Collapsed;
-        _list.Resources["ListViewItemMinHeight"] = RowHeight;
-        _list.ItemClick += (_, e) =>
-        {
-            int at = _rows.FindIndex(r => ReferenceEquals(r.Item, e.ClickedItem) || ReferenceEquals(r.Item.Content, e.ClickedItem));
-            if (at < 0) return;
-            _list.SelectedIndex = at;
-            Pick(ctrl: false);
-        };
-        _list.SelectionChanged += (_, _) => MarkSelected();
         _body.Children.Add(_list);
-        for (int i = 0; i < MaxRows; i++) _rows.Add(NewRow());
+        for (int i = 0; i < MaxRows; i++)
+        {
+            Row row = NewRow(i);
+            _rows.Add(row);
+            _list.Children.Add(row.Item);
+        }
 
         _root.Children.Add(_body);
         _root.PreviewKeyDown += OnKey;
     }
 
-    private Row NewRow()
+    private Row NewRow(int index)
     {
-        Grid row = new() { ColumnSpacing = 12, Height = RowHeight };
+        BarRow item = new(this, index) { Height = RowHeight, Background = new SolidColorBrush(Colors.Transparent), Visibility = Visibility.Collapsed };
+        Border highlight = new() { Style = Res<Style>("PaRowHighlight"), Opacity = 0 };
+        Border bar = new() { Style = Res<Style>("PaRowBar"), Opacity = 0 };
+        item.Children.Add(highlight);
+        item.Children.Add(bar);
+        Grid row = new() { ColumnSpacing = 12, Margin = new Thickness(16, 0, 14, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(IconSize) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -174,8 +198,65 @@ internal sealed class SearchBar : Window
         key.Child = new TextBlock { Text = "Enter", Style = Res<Style>("PaKeyText") };
         Grid.SetColumn(key, 3);
         row.Children.Add(key);
-        ListViewItem item = new() { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        return new Row { Item = item, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind, EnterKey = key };
+        item.Children.Add(row);
+        Row made = new() { Item = item, Highlight = highlight, Bar = bar, Icon = icon, FileIcon = fileIcon, Name = title, Folder = folder, Kind = kind, EnterKey = key };
+        item.PointerEntered += (_, _) =>
+        {
+            made.Hovered = true;
+            Mark();
+        };
+        item.PointerExited += (_, _) =>
+        {
+            made.Hovered = false;
+            Mark();
+        };
+        item.Tapped += (_, e) =>
+        {
+            e.Handled = true;
+            Choose(index);
+            Pick(ctrl: false);
+        };
+        return made;
+    }
+
+    /// <summary>A row, which screen readers and UI Automation see as a list item that is chosen or not.</summary>
+    private sealed partial class BarRow : Grid
+    {
+        public readonly SearchBar Owner;
+        public readonly int Index;
+
+        public BarRow(SearchBar owner, int index)
+        {
+            Owner = owner;
+            Index = index;
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+        private sealed partial class Peer : FrameworkElementAutomationPeer, ISelectionItemProvider
+        {
+            private readonly BarRow _row;
+
+            public Peer(BarRow row) : base(row) => _row = row;
+
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
+
+            protected override string GetClassNameCore() => "SearchBarRow";
+
+            protected override object GetPatternCore(PatternInterface pattern) => pattern == PatternInterface.SelectionItem ? this : base.GetPatternCore(pattern);
+
+            public bool IsSelected => _row.Owner._selected == _row.Index;
+
+            public IRawElementProviderSimple SelectionContainer => null!;
+
+            public void AddToSelection() => Select();
+
+            public void RemoveFromSelection()
+            {
+            }
+
+            public void Select() => _row.Owner.Choose(_row.Index);
+        }
     }
 
     /// <summary>Shown once while cloaked, so WinUI has it all ready for the first open.</summary>
@@ -183,7 +264,7 @@ internal sealed class SearchBar : Window
     {
         if (AppWindow.IsVisible) return;
         Look.ApplyTo(_root);
-        Floating.Resize(this, BarWidth, FieldHeight);
+        SizeTo(0);
         Cloak(true);
         AppWindow.Show(false);
     }
@@ -203,11 +284,14 @@ internal sealed class SearchBar : Window
         nint before = previous != 0 ? previous : GetForegroundWindow();
         _previous = before != Handle ? before : 0;
         Look.ApplyTo(_root);
+        // Windows' acrylic in the bar's theme.
+        int dark = _root.ActualTheme == ElementTheme.Dark ? 1 : 0;
+        Native.DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
         _query.PlaceholderText = Strings.Get("Search");
         // Moved to the screen under the pointer first, so it is sized at that screen's scale.
         PointInt32 pointer = Floating.Pointer();
         AppWindow.Move(pointer);
-        Floating.Resize(this, BarWidth, HeightFor(_targets.Count));
+        SizeTo(_targets.Count);
         Floating.PlaceUpperMiddle(this, pointer);
         if (!AppWindow.IsVisible)
         {
@@ -226,7 +310,6 @@ internal sealed class SearchBar : Window
             return;
         }
         _query.Focus(FocusState.Programmatic);
-        Motion.Arrive(new UIElement[] { _body });
     }
 
     /// <param name="returnFocus">False when what was opened comes forward itself, or something else was clicked.</param>
@@ -236,6 +319,7 @@ internal sealed class SearchBar : Window
         IsOpen = false;
         Steps.Note("search bar closes");
         _pc.Stop();
+        _hold?.Stop();
         _pickPending = false;
         Cloak(true);
         if (returnFocus) GiveBack();
@@ -289,8 +373,28 @@ internal sealed class SearchBar : Window
         Native.DwmSetWindowAttribute(Handle, 13, ref value, sizeof(int));
     }
 
-    /// <summary>The field, then a divider, 2 above and below the list and 44 a row (worked out, as a list that hasn't been shown measures its rows too short).</summary>
+    /// <summary>The field, then a divider, 2 above and below the rows and 44 a row.</summary>
     private static double HeightFor(int rows) => rows == 0 ? FieldHeight : FieldHeight + 1 + 4 + rows * RowHeight;
+
+    /// <summary>
+    /// The window's size for that many rows: changed only when it differs, and in one step (Floating.Resize
+    /// takes two, the first one a title bar too tall, which showed as the window growing and shrinking).
+    /// </summary>
+    private void SizeTo(int rows)
+    {
+        double scale = Floating.Scale(this);
+        if (rows == _sizedRows && scale == _sizedScale) return;
+        if (scale != _sizedScale)
+        {
+            // How much bigger than its inside the window is, at this scale: measured once.
+            Floating.Resize(this, BarWidth, HeightFor(rows));
+            GetClientRect(Handle, out RectInt32 inside);
+            _frame = new SizeInt32(AppWindow.Size.Width - inside.Width, AppWindow.Size.Height - inside.Height);
+        }
+        else AppWindow.Resize(new SizeInt32((int)Math.Round(BarWidth * scale) + _frame.Width, (int)Math.Round(HeightFor(rows) * scale) + _frame.Height));
+        _sizedRows = rows;
+        _sizedScale = scale;
+    }
 
     private IReadOnlySet<string> Above() => new HashSet<string>(_local.Where(i => i.Path != null).Select(i => i.Path!), StringComparer.OrdinalIgnoreCase);
 
@@ -304,6 +408,7 @@ internal sealed class SearchBar : Window
             _pcFound = new();
             _pcStale = false;
             _pc.Stop();
+            _hold?.Stop();
             Render(select: 0);
             return;
         }
@@ -311,23 +416,49 @@ internal sealed class SearchBar : Window
         _local = LocalSearch.Find(_board, text, MaxRows, folders: false).Where(i => !(i.Missing && i.Kind == ItemKind.App)).ToList();
         _settings = SettingsPages.Find(text, 3);
         _pcStale = _pcFound.Count > 0;
+        _textChanged = true;
         // Answers at once (with nothing) when This PC isn't asked: too short, or off.
         _pc.Ask(text);
-        Render(select: 0);
+        if (!_pc.Running)
+        {
+            Render(select: 0);
+            return;
+        }
+        // One change on screen for each letter: the rows wait up to 0.1 s for This PC's answer.
+        if (_hold == null)
+        {
+            _hold = DispatcherQueue.CreateTimer();
+            _hold.Interval = TimeSpan.FromMilliseconds(100);
+            _hold.IsRepeating = false;
+            _hold.OnTick(h =>
+            {
+                h.Stop();
+                if (!_textChanged) return;
+                Render(select: 0);
+                PickIfWaiting();
+            });
+        }
+        _hold.Stop();
+        _hold.Start();
+    }
+
+    /// <summary>Enter was pressed before the rows showed what it was meant for: it opens now.</summary>
+    private void PickIfWaiting()
+    {
+        if (!_pickPending) return;
+        _pickPending = false;
+        Pick(_pickCtrl);
     }
 
     private void OnPcAnswered(string? state, List<Ranked>? found)
     {
         // "Loading": the rows of the text before stay for now.
         if (state == "Loading") return;
+        _hold?.Stop();
         _pcFound = found ?? new();
         _pcStale = false;
-        Render(select: null);
-        if (_pickPending)
-        {
-            _pickPending = false;
-            Pick(_pickCtrl);
-        }
+        Render(select: _textChanged ? 0 : null);
+        PickIfWaiting();
     }
 
     /// <param name="select">The row to choose, or null to keep the choice.</param>
@@ -342,7 +473,6 @@ internal sealed class SearchBar : Window
         int localShown = Math.Min(l, MaxRows - Math.Min(s, 2) - pcRoom);
         int settingsShown = Math.Min(s, MaxRows - localShown - pcRoom);
         int pcShown = Math.Min(p, MaxRows - localShown - settingsShown);
-        int keep = _list.SelectedIndex;
         _targets.Clear();
         for (int i = 0; i < localShown; i++) _targets.Add(_local[i]);
         for (int i = 0; i < settingsShown; i++) _targets.Add(_settings[i]);
@@ -353,19 +483,17 @@ internal sealed class SearchBar : Window
             else if (_targets[i] is SettingsPages.Page page) FillSettings(_rows[i], page);
             else FillPc(_rows[i], (Ranked)_targets[i]);
         }
-        // The list holds exactly the rows in use, in order; the same rows each time.
-        while (_list.Items.Count > _targets.Count) _list.Items.RemoveAt(_list.Items.Count - 1);
-        for (int i = 0; i < _targets.Count; i++)
+        for (int i = 0; i < _rows.Count; i++)
         {
-            if (i < _list.Items.Count && ReferenceEquals(_list.Items[i], _rows[i].Item)) continue;
-            if (i < _list.Items.Count) _list.Items[i] = _rows[i].Item;
-            else _list.Items.Add(_rows[i].Item);
+            Visibility shown = i < _targets.Count ? Visibility.Visible : Visibility.Collapsed;
+            if (_rows[i].Item.Visibility != shown) _rows[i].Item.Visibility = shown;
         }
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        if (any) _list.SelectedIndex = Math.Clamp(select ?? Math.Max(0, keep), 0, _targets.Count - 1);
-        MarkSelected();
-        if (IsOpen) Floating.Resize(this, BarWidth, HeightFor(_targets.Count));
+        _selected = any ? Math.Clamp(select ?? Math.Max(0, _selected), 0, _targets.Count - 1) : -1;
+        _textChanged = false;
+        Mark();
+        if (IsOpen) SizeTo(_targets.Count);
     }
 
     private void FillLocal(Row row, Item item)
@@ -471,10 +599,25 @@ internal sealed class SearchBar : Window
         });
     }
 
-    private void MarkSelected()
+    /// <summary>The chosen row: the highlight, the accent bar and the Enter key; a row under the pointer: the highlight. Instant, no motion.</summary>
+    private void Mark()
     {
         for (int i = 0; i < _rows.Count; i++)
-            _rows[i].EnterKey.Visibility = i == _list.SelectedIndex && i < _targets.Count ? Visibility.Visible : Visibility.Collapsed;
+        {
+            Row r = _rows[i];
+            bool chosen = i == _selected && i < _targets.Count;
+            r.Highlight.Opacity = chosen || (r.Hovered && i < _targets.Count) ? 1 : 0;
+            r.Bar.Opacity = chosen ? 1 : 0;
+            Visibility key = chosen ? Visibility.Visible : Visibility.Collapsed;
+            if (r.EnterKey.Visibility != key) r.EnterKey.Visibility = key;
+        }
+    }
+
+    private void Choose(int index)
+    {
+        if (index < 0 || index >= _targets.Count) return;
+        _selected = index;
+        Mark();
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
@@ -484,7 +627,7 @@ internal sealed class SearchBar : Window
             case VirtualKey.Down or VirtualKey.Up:
                 e.Handled = true;
                 if (_targets.Count == 0) return;
-                _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + (e.Key == VirtualKey.Down ? 1 : -1), 0, _targets.Count - 1);
+                Choose(Math.Clamp(_selected + (e.Key == VirtualKey.Down ? 1 : -1), 0, _targets.Count - 1));
                 break;
             case VirtualKey.Enter:
                 e.Handled = true;
@@ -505,8 +648,16 @@ internal sealed class SearchBar : Window
     /// <summary>Opens the chosen row (its location with Ctrl), then closes.</summary>
     private void Pick(bool ctrl)
     {
-        int at = _list.SelectedIndex;
-        if (!IsOpen || at < 0 || at >= _targets.Count) return;
+        if (!IsOpen) return;
+        // The rows don't show the last letter yet: what they will show opens.
+        if (_textChanged)
+        {
+            _pickPending = true;
+            _pickCtrl = ctrl;
+            return;
+        }
+        int at = _selected;
+        if (at < 0 || at >= _targets.Count) return;
         string typed = _query.Text;
         if (_targets[at] is Item item)
         {
@@ -605,4 +756,17 @@ internal sealed class SearchBar : Window
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
+
+    // Fills X and Y with 0 and Width and Height with the far corner, which for this call is the size.
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(nint window, out RectInt32 rect);
 }
