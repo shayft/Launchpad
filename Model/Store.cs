@@ -102,8 +102,10 @@ public sealed class Settings
     public bool TrayIcon { get; set; } = true;
     /// <summary>This PC search, through Everything. On a first start it is on only when Everything is installed.</summary>
     public bool ThisPc { get; set; } = true;
-    /// <summary>Left Alt tapped twice opens the search bar (Settings → General).</summary>
+    /// <summary>Tapping a key twice opens the search bar (Settings → General): which key is TapKey.</summary>
     public bool AltTwice { get; set; } = true;
+    /// <summary>"alt" (Left Alt, Gu's first choice) or "ctrl" (either Ctrl, as Listary has it).</summary>
+    public string TapKey { get; set; } = "alt";
     /// <summary>LaunchpadKeys.exe is set up, so Left Alt twice works over programs running as administrator too.</summary>
     public bool AdminWindows { get; set; }
     public List<string> Boost { get; set; } = new();

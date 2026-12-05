@@ -797,16 +797,17 @@ Test("over a white window, just dark enough for white names at 4.5:1", () =>
     True(WhiteOn(shown, read) >= 4.5 && WhiteOn(shown, read) < 4.8, $"white over the glass at {WhiteOn(shown, read):0.00}:1");
 });
 
-Console.WriteLine("Left Alt twice");
-// Left Alt tapped twice opens the search bar: keys as (key, down, time in ms).
-static bool Taps(params (int Vk, bool Down, uint At)[] keys)
+Console.WriteLine("Left Alt or Ctrl twice");
+// Left Alt (or Ctrl) tapped twice opens the search bar: keys as (key, down, time in ms).
+static bool TapsOf(Launchpad.Pad.DoubleTap taps, params (int Vk, bool Down, uint At)[] keys)
 {
-    Launchpad.Pad.AltTaps taps = new();
     bool fired = false;
     foreach ((int vk, bool down, uint at) in keys) fired = taps.Key(vk, down, at);
     return fired;
 }
-const int LAlt = 0xA4, RAlt = 0xA5, Tab = 0x09, Shift = 0xA0, KeyA = 0x41;
+static bool Taps(params (int Vk, bool Down, uint At)[] keys) => TapsOf(Launchpad.Pad.DoubleTap.ForLeftAlt(), keys);
+static bool CtrlTaps(params (int Vk, bool Down, uint At)[] keys) => TapsOf(Launchpad.Pad.DoubleTap.ForCtrl(), keys);
+const int LAlt = 0xA4, RAlt = 0xA5, Tab = 0x09, Shift = 0xA0, KeyA = 0x41, LCtrl = 0xA2, RCtrl = 0xA3, KeyC = 0x43;
 Test("Left Alt tapped twice opens the search bar, and only on the second key-up", () =>
 {
     True(Taps((LAlt, true, 1000), (LAlt, false, 1080), (LAlt, true, 1250), (LAlt, false, 1330)), "a quick double tap");
@@ -829,7 +830,7 @@ Test("Alt+Tab, Alt+Shift, Right Alt, a held Alt and slow taps don't open it", ()
 });
 Test("three taps open it once; four open it twice (open, then close)", () =>
 {
-    Launchpad.Pad.AltTaps taps = new();
+    Launchpad.Pad.DoubleTap taps = Launchpad.Pad.DoubleTap.ForLeftAlt();
     int fired = 0;
     uint at = 1000;
     for (int i = 0; i < 4; i++)
@@ -840,6 +841,19 @@ Test("three taps open it once; four open it twice (open, then close)", () =>
         if (i == 2) Is(1, fired, "after three");
     }
     Is(2, fired, "after four");
+});
+
+Test("Ctrl tapped twice, either Ctrl, opens it too; Ctrl+C, Ctrl+Shift and Alt don't", () =>
+{
+    True(CtrlTaps((LCtrl, true, 1000), (LCtrl, false, 1070), (LCtrl, true, 1220), (LCtrl, false, 1290)), "Left Ctrl twice");
+    True(CtrlTaps((RCtrl, true, 1000), (RCtrl, false, 1070), (RCtrl, true, 1220), (RCtrl, false, 1290)), "Right Ctrl twice");
+    True(!CtrlTaps((LCtrl, true, 1000), (KeyC, true, 1030), (KeyC, false, 1060), (LCtrl, false, 1080), (LCtrl, true, 1200), (LCtrl, false, 1260)), "Ctrl+C, then a tap");
+    True(!CtrlTaps((LCtrl, true, 1000), (LCtrl, false, 1070), (LCtrl, true, 1200), (Shift, true, 1220), (Shift, false, 1250), (LCtrl, false, 1290)), "Ctrl+Shift");
+    True(!CtrlTaps((LAlt, true, 1000), (LAlt, false, 1070), (LAlt, true, 1200), (LAlt, false, 1260)), "Left Alt twice is not Ctrl twice");
+    True(!Taps((LCtrl, true, 1000), (LCtrl, false, 1070), (LCtrl, true, 1200), (LCtrl, false, 1260)), "and Ctrl twice is not Left Alt twice");
+    Is(LCtrl, Launchpad.Pad.DoubleTap.FromRaw(0x11, false), "raw input's Ctrl");
+    Is(RCtrl, Launchpad.Pad.DoubleTap.FromRaw(0x11, true), "raw input's right Ctrl");
+    Is(RAlt, Launchpad.Pad.DoubleTap.FromRaw(0x12, true), "raw input's right Alt");
 });
 
 Console.WriteLine("Windows Settings pages in the search bar");

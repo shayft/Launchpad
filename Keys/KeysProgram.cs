@@ -4,15 +4,16 @@ using Launchpad.Pad;
 namespace Launchpad;
 
 /// <summary>
-/// LaunchpadKeys.exe: hears Left Alt tapped twice even while a program running as administrator is in
-/// front, which Windows keeps from Launchpad itself (Gu, 5 Dec 2026, after seeing Listary do it with
+/// LaunchpadKeys.exe: hears Left Alt or Ctrl tapped twice even while a program running as administrator
+/// is in front, which Windows keeps from Launchpad itself (Gu, 5 Dec 2026, after seeing Listary do it with
 /// helpers of its own). It runs with administrator rights, from C:\Program Files\Launchpad where only
 /// an administrator can change it, started at sign-in and by Launchpad through the scheduled task
 /// "Launchpad keys" that Settings → General → Over admin windows makes (with Windows' admin prompt).
 ///
 /// It does one thing: it watches the keyboard through raw input and decides with Launchpad's own
-/// AltTaps. On a double tap it lets Launchpad come to the front (Windows allows that right after this
-/// program's own input, so a mouse move of nothing goes first) and sets the event Launchpad waits on.
+/// DoubleTap, for both keys, so choosing the other one in Settings needs no new helper. On a double tap
+/// it lets Launchpad come to the front (Windows allows that right after this program's own input, so a
+/// mouse move of nothing goes first) and sets that key's event; Launchpad acts on the one chosen.
 /// No key is kept, logged or passed on. It ends when Launchpad sets its stop event: on Quit, or when the
 /// switch is turned off. <c>--data folder</c> pairs it with a trial copy, as LaunchpadOpen.exe does.
 /// </summary>
@@ -21,8 +22,8 @@ internal static unsafe class KeysProgram
     private const uint WmInput = 0x00FF, RidevInputSink = 0x100, RidInput = 0x10000003;
     private const ushort RiKeyBreak = 0x1, RiKeyE0 = 0x2;
 
-    private static readonly AltTaps Taps = new();
-    private static EventWaitHandle? _tapped;
+    private static readonly DoubleTap Alt = DoubleTap.ForLeftAlt(), Ctrl = DoubleTap.ForCtrl();
+    private static EventWaitHandle? _tapped, _ctrlTapped;
 
     [STAThread]
     public static int Main(string[] args)
@@ -40,7 +41,9 @@ internal static unsafe class KeysProgram
             if (_tapped == null || stop == null) Thread.Sleep(1000);
         }
         if (_tapped == null || stop == null) return 1;
-        Thread watch = new(Watch) { IsBackground = true, Name = "Left Alt twice" };
+        // Ctrl's event, made by Launchpad since 5 Dec 2026.
+        EventWaitHandle.TryOpenExisting($"Local\\{id}-ctrltwice", out _ctrlTapped);
+        Thread watch = new(Watch) { IsBackground = true, Name = "Left Alt or Ctrl twice" };
         watch.Start();
         // Held open here, the two events last while Launchpad restarts, so a new Launchpad finds them as they were.
         stop.WaitOne();
@@ -65,8 +68,10 @@ internal static unsafe class KeysProgram
                     RawKeyboard* key = (RawKeyboard*)(buffer + sizeof(RawInputHeader));
                     if (key->VKey != 0xFF)
                     {
-                        int vk = key->VKey == 0x12 ? ((key->Flags & RiKeyE0) != 0 ? 0xA5 : 0xA4) : key->VKey;
-                        if (Taps.Key(vk, (key->Flags & RiKeyBreak) == 0, msg.Time)) Tapped();
+                        int vk = DoubleTap.FromRaw(key->VKey, (key->Flags & RiKeyE0) != 0);
+                        bool down = (key->Flags & RiKeyBreak) == 0;
+                        if (Alt.Key(vk, down, msg.Time)) Tapped(_tapped);
+                        if (Ctrl.Key(vk, down, msg.Time)) Tapped(_ctrlTapped);
                     }
                 }
             }
@@ -74,13 +79,14 @@ internal static unsafe class KeysProgram
         }
     }
 
-    private static void Tapped()
+    private static void Tapped(EventWaitHandle? signal)
     {
+        if (signal == null) return;
         // The front may be a program running as administrator, over which Launchpad can't come forward by itself.
         Input[] move = { new() { Type = 0, Mouse = new MouseInput { Flags = 0x0001 } } };
         SendInput(1, move, sizeof(Input));
         AllowSetForegroundWindow(-1);
-        _tapped?.Set();
+        signal.Set();
     }
 
     [StructLayout(LayoutKind.Sequential)]

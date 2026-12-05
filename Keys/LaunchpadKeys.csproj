@@ -26,6 +26,6 @@
   <ItemGroup>
     <Compile Include="KeysProgram.cs" />
     <Compile Include="..\Forwarding.cs" Link="Forwarding.cs" />
-    <Compile Include="..\Pad\AltTaps.cs" Link="AltTaps.cs" />
+    <Compile Include="..\Pad\DoubleTap.cs" Link="DoubleTap.cs" />
   </ItemGroup>
 </Project>

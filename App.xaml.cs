@@ -35,7 +35,7 @@ public partial class App : Application
     internal static SearchBar? Bar { get; private set; }
     private static AltTwice? _altTwice;
     /// <summary>Set by LaunchpadKeys.exe on Left Alt twice over programs running as administrator; and set by Launchpad to stop it (see KeysHelper).</summary>
-    private static EventWaitHandle? _keysTapped, _keysStop;
+    private static EventWaitHandle? _keysTapped, _keysCtrl, _keysStop;
     /// <summary>When Left Alt twice was last acted on: Launchpad's own watch and the helper both hear the same taps.</summary>
     private static long _altTappedAt;
     private static Mutex? _trialAlt;
@@ -215,16 +215,23 @@ public partial class App : Application
                 string barKeys = BarKeys;
                 BarShortcutWorks = barKeys.Length > 0 && _tray.SetShortcut(BarShortcut, barKeys, ToggleBar);
                 if (ownFolder) _trialAlt = new Mutex(false, TrialAltName);
-                _altTwice = new AltTwice(() => Pad?.DispatcherQueue.TryEnqueue(AltTapped));
+                _altTwice = new AltTwice(key => Pad?.DispatcherQueue.TryEnqueue(() => Tapped(key)));
                 _altTwice.On = Settings.AltTwice;
                 // The helper for programs running as administrator (Settings → General → Over admin windows).
                 string id = Forwarding.Id(ThisApp.DataDir);
                 _keysTapped = new EventWaitHandle(false, EventResetMode.AutoReset, $"Local\\{id}-alttwice");
+                _keysCtrl = new EventWaitHandle(false, EventResetMode.AutoReset, $"Local\\{id}-ctrltwice");
                 _keysStop = new EventWaitHandle(false, EventResetMode.ManualReset, $"Local\\{id}-keys-stop");
+                WaitHandle[] heard = { _keysTapped, _keysCtrl };
                 new Thread(() =>
                 {
-                    while (_keysTapped.WaitOne()) Pad?.DispatcherQueue.TryEnqueue(AltTapped);
+                    for (;;)
+                    {
+                        string key = WaitHandle.WaitAny(heard) == 0 ? "alt" : "ctrl";
+                        Pad?.DispatcherQueue.TryEnqueue(() => Tapped(key));
+                    }
                 }) { IsBackground = true, Name = "keys helper" }.Start();
+                if (Settings.AdminWindows && !ownFolder && KeysHelper.NeedsUpdate()) ThisApp.Log("keys helper: the one in Program Files is older; Settings → General offers Update");
                 // A trial copy leaves the task alone; a helper started by hand with its --data can pair with it.
                 if (ownFolder || (Settings.AdminWindows && Settings.AltTwice)) _keysStop.Reset();
                 else _keysStop.Set();
@@ -761,10 +768,12 @@ public partial class App : Application
         return true;
     }
 
-    /// <summary>Left Alt twice opens the search bar, or not (Settings → General).</summary>
-    public static void SetAltTwice(bool on)
+    /// <summary>Tapping a key twice opens the search bar: 0 off, 1 Left Alt, 2 Ctrl (Settings → General).</summary>
+    public static void SetTapTwice(int choice)
     {
+        bool on = choice != 0;
         Settings.AltTwice = on;
+        if (on) Settings.TapKey = choice == 2 ? "ctrl" : "alt";
         Store.SaveSettings(Settings);
         if (_altTwice != null) _altTwice.On = on;
         // The helper too, if it is set up; turned off, it simply isn't started.
@@ -814,6 +823,25 @@ public partial class App : Application
         return true;
     }
 
+    /// <summary>The helper's copy in Program Files made the same as the one beside Launchpad, with Windows' admin prompt (Settings → General → Update).</summary>
+    public static async Task<bool> UpdateAdminHelperAsync()
+    {
+        _keysStop?.Set();
+        bool done = await KeysHelper.InstallAsync(replacing: true);
+        if (Settings.AdminWindows && Settings.AltTwice && !_ownFolder)
+        {
+            _keysStop?.Reset();
+            KeysHelper.Start();
+        }
+        return done;
+    }
+
+    /// <summary>A key tapped twice, heard by Launchpad or the helper: acted on if it is the one chosen.</summary>
+    private static void Tapped(string key)
+    {
+        if (key == Settings.TapKey) AltTapped();
+    }
+
     /// <summary>The search bar, made the first time it is needed.</summary>
     private static SearchBar EnsureBar() => Bar ??= new SearchBar(Board, () => Pad?.GridIcon ?? 0);
 
@@ -831,7 +859,7 @@ public partial class App : Application
         bar.Toggle(previous);
     }
 
-    /// <summary>Left Alt tapped twice: as the bar's keys, but not over a full-screen game or video.</summary>
+    /// <summary>The chosen key tapped twice: as the bar's keys, but not over a full-screen game or video.</summary>
     private static void AltTapped()
     {
         if (Pad == null) return;
@@ -876,6 +904,24 @@ public partial class App : Application
             if (Bar != null) Bar.Quitting = true;
             // All is saved: an error while the windows close is no crash to start again from.
             Steps.Done();
+            // Should anything still hold the app 3 s from now, it ends anyway: everything is saved. WinUI's Exit once
+            // closed the Launchpad and left the search bar's cloaked window, and the app ran on with no window at all
+            // (Gu's copy, 5 Dec 2026, after Settings had been open).
+            new Thread(() =>
+            {
+                Thread.Sleep(3000);
+                ThisApp.Log("quit: still running 3 s after Exit, ended");
+                TerminateProcess(GetCurrentProcess(), 0);
+            }) { IsBackground = true, Name = "quit" }.Start();
+            try
+            {
+                // The search bar's window first, as Exit left it.
+                Bar?.Close();
+            }
+            catch (Exception e)
+            {
+                ThisApp.Log($"quit: the search bar: {e.Message}");
+            }
             try
             {
                 Current.Exit();
@@ -888,4 +934,10 @@ public partial class App : Application
             }
         });
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern nint GetCurrentProcess();
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool TerminateProcess(nint process, uint code);
 }

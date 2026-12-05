@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Launchpad.Pad;
 
 /// <summary>
-/// Watches the keyboard for Left Alt tapped twice, all the time it is on, through Windows' raw input
+/// Watches the keyboard for Left Alt or Ctrl tapped twice, all the time it is on, through Windows' raw input
 /// to a message-only window on a thread of its own. Raw input only tells Launchpad about each key
 /// after the fact: a low-level keyboard hook, tried first, makes every key in Windows wait for
 /// Launchpad's answer (a slow one, as after standby, would hold up typing everywhere) and is dropped
@@ -20,14 +20,14 @@ internal sealed unsafe class AltTwice
     /// <summary>HWND_MESSAGE: a window that only gets messages, never shown.</summary>
     private const nint MessageOnly = -3;
 
-    private readonly Action _tapped;
-    private readonly AltTaps _taps = new();
+    private readonly Action<string> _tapped;
+    private readonly DoubleTap _alt = DoubleTap.ForLeftAlt(), _ctrl = DoubleTap.ForCtrl();
     private uint _threadId;
     private nint _window;
     private bool _on;
 
-    /// <param name="tapped">Called on the watch's thread when Left Alt was tapped twice: post on, don't work there.</param>
-    public AltTwice(Action tapped)
+    /// <param name="tapped">Called on the watch's thread with "alt" or "ctrl" when that key was tapped twice: post on, don't work there.</param>
+    public AltTwice(Action<string> tapped)
     {
         _tapped = tapped;
         ManualResetEventSlim ready = new();
@@ -74,7 +74,11 @@ internal sealed unsafe class AltTwice
         if (!RegisterRawInputDevices(device, 1, (uint)sizeof(RawInputDevice)))
             PersonalApps.ThisApp.Log($"Alt twice: the keyboard watch couldn't be {(on ? "set" : "removed")} ({Marshal.GetLastWin32Error()})");
         // Whatever was half done is forgotten.
-        if (!on) _taps.Key(0, false, 0);
+        if (!on)
+        {
+            _alt.Key(0, false, 0);
+            _ctrl.Key(0, false, 0);
+        }
     }
 
     /// <param name="time">When the key came, in milliseconds since Windows started, as the message has it.</param>
@@ -91,9 +95,10 @@ internal sealed unsafe class AltTwice
             RawKeyboard* key = (RawKeyboard*)(buffer + sizeof(RawInputHeader));
             // 0xFF: a part of a longer key sequence Windows reports on its own (Pause), not a key.
             if (key->VKey == 0xFF) return;
-            // Raw input names Alt as Alt; the right one comes with an E0 prefix.
-            int vk = key->VKey == 0x12 ? ((key->Flags & RiKeyE0) != 0 ? 0xA5 : 0xA4) : key->VKey;
-            if (_taps.Key(vk, (key->Flags & RiKeyBreak) == 0, time)) _tapped();
+            int vk = DoubleTap.FromRaw(key->VKey, (key->Flags & RiKeyE0) != 0);
+            bool down = (key->Flags & RiKeyBreak) == 0;
+            if (_alt.Key(vk, down, time)) _tapped("alt");
+            if (_ctrl.Key(vk, down, time)) _tapped("ctrl");
         }
         catch (Exception e)
         {

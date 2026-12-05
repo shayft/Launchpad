@@ -202,9 +202,25 @@ public sealed partial class SettingsPage : UserControl
             admin.IsOn = !wanted;
             reverting = false;
         };
+        // The helper's copy in Program Files is older than the one beside Launchpad: one admin prompt makes it the same.
+        StackPanel adminControls = new() { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        if (App.Settings.AdminWindows && KeysHelper.NeedsUpdate())
+        {
+            Button? update = null;
+            update = ActionButton("Update", async () =>
+            {
+                update!.IsEnabled = false;
+                bool done = await App.UpdateAdminHelperAsync();
+                if (done) update.Visibility = Visibility.Collapsed;
+                else update.IsEnabled = true;
+            });
+            adminControls.Children.Add(update);
+        }
+        adminControls.Children.Add(admin);
+        int tap = App.Settings.AltTwice ? (App.Settings.TapKey == "ctrl" ? 2 : 1) : 0;
         Group(Strings.Get("Shortcuts"), row, barRow,
-            Row(Strings.Get("AltTwice"), Strings.Get("AltTwiceNote"), Switch(App.Settings.AltTwice, App.SetAltTwice)),
-            Row(Strings.Get("AdminWindows"), Strings.Get("AdminWindowsNote"), admin));
+            Row(Strings.Get("TapTwice"), Strings.Get("TapTwiceNote"), Choice(tap, App.SetTapTwice, "Off", "LeftAlt", "Ctrl")),
+            Row(Strings.Get("AdminWindows"), Strings.Get("AdminWindowsNote"), adminControls));
     }
 
     private void BuildAppearance()

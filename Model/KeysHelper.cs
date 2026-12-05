@@ -19,8 +19,31 @@ internal static class KeysHelper
 
     public static string InstalledFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Launchpad");
 
-    /// <summary>Copies the helper and makes the task, after Windows' admin prompt. False when the prompt was refused or a step failed.</summary>
-    public static async Task<bool> InstallAsync()
+    /// <summary>
+    /// The copy in Program Files differs from the one beside Launchpad (a newer Launchpad, 5 Dec 2026: Ctrl), or is
+    /// missing: Settings offers Update. Read only when asked, as both are compared byte by byte (1 MB each).
+    /// </summary>
+    public static bool NeedsUpdate()
+    {
+        try
+        {
+            string mine = Path.Combine(AppContext.BaseDirectory, "LaunchpadKeys.exe"), installed = Path.Combine(InstalledFolder, "LaunchpadKeys.exe");
+            if (!File.Exists(mine)) return false;
+            if (!File.Exists(installed) || new FileInfo(mine).Length != new FileInfo(installed).Length) return true;
+            return !File.ReadAllBytes(mine).AsSpan().SequenceEqual(File.ReadAllBytes(installed));
+        }
+        catch (Exception e)
+        {
+            PersonalApps.ThisApp.Log($"keys helper: couldn't compare: {e.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Copies the helper and makes the task, after Windows' admin prompt. False when the prompt was refused or a step failed.
+    /// <paramref name="replacing"/>: the helper was just told to stop, so a second is left for it to end before its file is replaced.
+    /// </summary>
+    public static async Task<bool> InstallAsync(bool replacing = false)
     {
         string source = Path.Combine(AppContext.BaseDirectory, "LaunchpadKeys.exe");
         if (!File.Exists(source))
@@ -33,7 +56,8 @@ internal static class KeysHelper
         File.WriteAllText(xml, TaskXml(target), Encoding.Unicode);
         try
         {
-            int code = await RunElevatedAsync($"mkdir \"{InstalledFolder}\" 2>nul & copy /y \"{source}\" \"{target}\" >nul && schtasks /create /tn \"{TaskName}\" /xml \"{xml}\" /f >nul");
+            string wait = replacing ? "ping -n 2 127.0.0.1 >nul & " : "";
+            int code = await RunElevatedAsync($"{wait}mkdir \"{InstalledFolder}\" 2>nul & copy /y \"{source}\" \"{target}\" >nul && schtasks /create /tn \"{TaskName}\" /xml \"{xml}\" /f >nul");
             if (code != 0) PersonalApps.ThisApp.Log($"keys helper: setting up ended with {code}");
             return code == 0;
         }
