@@ -187,7 +187,24 @@ public sealed partial class SettingsPage : UserControl
         Grid barRow = Row(Strings.Get("OpenSearchBar"), null, barKeys);
         ((StackPanel)barRow.Children[0]).Children.Add(barLone);
         ((StackPanel)barRow.Children[0]).Children.Add(barProblem);
-        Group(Strings.Get("Shortcuts"), row, barRow, Row(Strings.Get("AltTwice"), Strings.Get("AltTwiceNote"), Switch(App.Settings.AltTwice, App.SetAltTwice)));
+        // Over admin windows: Windows' admin prompt each way; refused, the switch goes back.
+        ToggleSwitch admin = Switch(App.Settings.AdminWindows, _ => { });
+        bool reverting = false;
+        admin.Toggled += async (_, _) =>
+        {
+            if (reverting) return;
+            bool wanted = admin.IsOn;
+            admin.IsEnabled = false;
+            bool done = await App.SetAdminWindowsAsync(wanted);
+            admin.IsEnabled = true;
+            if (done) return;
+            reverting = true;
+            admin.IsOn = !wanted;
+            reverting = false;
+        };
+        Group(Strings.Get("Shortcuts"), row, barRow,
+            Row(Strings.Get("AltTwice"), Strings.Get("AltTwiceNote"), Switch(App.Settings.AltTwice, App.SetAltTwice)),
+            Row(Strings.Get("AdminWindows"), Strings.Get("AdminWindowsNote"), admin));
     }
 
     private void BuildAppearance()

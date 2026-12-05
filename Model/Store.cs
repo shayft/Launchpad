@@ -104,6 +104,8 @@ public sealed class Settings
     public bool ThisPc { get; set; } = true;
     /// <summary>Left Alt tapped twice opens the search bar (Settings → General).</summary>
     public bool AltTwice { get; set; } = true;
+    /// <summary>LaunchpadKeys.exe is set up, so Left Alt twice works over programs running as administrator too.</summary>
+    public bool AdminWindows { get; set; }
     public List<string> Boost { get; set; } = new();
     public List<string> Skip { get; set; } = new();
     public bool FirstRunDone { get; set; }

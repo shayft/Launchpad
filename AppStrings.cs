@@ -20,6 +20,8 @@ internal static class AppStrings
         ["OpenSearchBar"] = ("Open search bar", "打开搜索栏"),
         ["AltTwice"] = ("Left Alt twice", "按两下左 Alt"),
         ["AltTwiceNote"] = ("Also opens the search bar", "也可打开搜索栏"),
+        ["AdminWindows"] = ("Over admin windows", "在管理员窗口上"),
+        ["AdminWindowsNote"] = ("Left Alt twice there too; asks for admin rights once", "在那里也可按两下左 Alt；需要一次管理员授权"),
         ["App"] = ("App", "应用"),
         ["Link"] = ("Link", "链接"),
         ["RunAsAdmin"] = ("Run as admin", "以管理员身份运行"),

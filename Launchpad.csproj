@@ -42,6 +42,8 @@
     <!-- LaunchpadOpen is a project of its own (see Open\LaunchpadOpen.csproj). -->
     <Compile Remove="Open\**" />
     <None Remove="Open\**" />
+    <Compile Remove="Keys\**" />
+    <None Remove="Keys\**" />
     <Manifest Include="$(ApplicationManifest)" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\TrayDark.ico" CopyToOutputDirectory="PreserveNewest" />
@@ -72,5 +74,7 @@
   <Target Name="PublishOpen" AfterTargets="Publish">
     <!-- Compiling ahead of time uses Visual Studio's C++ linker, which it finds with vswhere.exe from the Visual Studio Installer folder. -->
     <Exec Command="set &quot;PATH=%PATH%;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(MSBuildProjectDirectory)\Open\LaunchpadOpen.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir.TrimEnd('\'))&quot; --nologo" />
+    <!-- And LaunchpadKeys.exe, the helper for admin windows (Keys\KeysProgram.cs), the same way. -->
+    <Exec Command="set &quot;PATH=%PATH%;$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer&quot; &amp;&amp; dotnet publish &quot;$(MSBuildProjectDirectory)\Keys\LaunchpadKeys.csproj&quot; -c $(Configuration) -o &quot;$(PublishDir.TrimEnd('\'))&quot; --nologo" />
   </Target>
 </Project>

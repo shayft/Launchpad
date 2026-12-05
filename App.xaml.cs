@@ -34,6 +34,10 @@ public partial class App : Application
     /// <summary>The search bar (Left Alt twice, or its own shortcut); made with the tray and the shortcut.</summary>
     internal static SearchBar? Bar { get; private set; }
     private static AltTwice? _altTwice;
+    /// <summary>Set by LaunchpadKeys.exe on Left Alt twice over programs running as administrator; and set by Launchpad to stop it (see KeysHelper).</summary>
+    private static EventWaitHandle? _keysTapped, _keysStop;
+    /// <summary>When Left Alt twice was last acted on: Launchpad's own watch and the helper both hear the same taps.</summary>
+    private static long _altTappedAt;
     private static Mutex? _trialAlt;
     private static bool _ownFolder;
 
@@ -213,6 +217,18 @@ public partial class App : Application
                 if (ownFolder) _trialAlt = new Mutex(false, TrialAltName);
                 _altTwice = new AltTwice(() => Pad?.DispatcherQueue.TryEnqueue(AltTapped));
                 _altTwice.On = Settings.AltTwice;
+                // The helper for programs running as administrator (Settings → General → Over admin windows).
+                string id = Forwarding.Id(ThisApp.DataDir);
+                _keysTapped = new EventWaitHandle(false, EventResetMode.AutoReset, $"Local\\{id}-alttwice");
+                _keysStop = new EventWaitHandle(false, EventResetMode.ManualReset, $"Local\\{id}-keys-stop");
+                new Thread(() =>
+                {
+                    while (_keysTapped.WaitOne()) Pad?.DispatcherQueue.TryEnqueue(AltTapped);
+                }) { IsBackground = true, Name = "keys helper" }.Start();
+                // A trial copy leaves the task alone; a helper started by hand with its --data can pair with it.
+                if (ownFolder || (Settings.AdminWindows && Settings.AltTwice)) _keysStop.Reset();
+                else _keysStop.Set();
+                if (!ownFolder && Settings.AdminWindows && Settings.AltTwice) KeysHelper.Start();
                 // Made, and shown once while cloaked, so the first open is as quick as the rest; not
                 // while nothing can open it, as a window costs memory even unseen.
                 if (Settings.AltTwice || barKeys.Length > 0)
@@ -676,6 +692,16 @@ public partial class App : Application
                 Setup.Unregister();
                 return true;
             });
+            // The helper for admin windows, with its own admin prompt.
+            if (SetsUpWindows && Settings.AdminWindows)
+            {
+                _keysStop?.Set();
+                if (await KeysHelper.RemoveAsync())
+                {
+                    Settings.AdminWindows = false;
+                    Store.SaveSettings(Settings);
+                }
+            }
             if (deleteData)
             {
                 System.Diagnostics.ProcessStartInfo forget = new(Environment.ProcessPath!) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
@@ -741,6 +767,51 @@ public partial class App : Application
         Settings.AltTwice = on;
         Store.SaveSettings(Settings);
         if (_altTwice != null) _altTwice.On = on;
+        // The helper too, if it is set up; turned off, it simply isn't started.
+        if (Settings.AdminWindows && !_ownFolder)
+        {
+            if (on)
+            {
+                _keysStop?.Reset();
+                KeysHelper.Start();
+            }
+            else _keysStop?.Set();
+        }
+    }
+
+    /// <summary>
+    /// Left Alt twice over programs running as administrator, through LaunchpadKeys.exe (Gu, 5 Dec 2026):
+    /// set up or taken away with Windows' admin prompt. False when the prompt was refused or it failed,
+    /// and the switch goes back.
+    /// </summary>
+    public static async Task<bool> SetAdminWindowsAsync(bool on)
+    {
+        if (on)
+        {
+            if (!await KeysHelper.InstallAsync()) return false;
+            Settings.AdminWindows = true;
+            Store.SaveSettings(Settings);
+            if (Settings.AltTwice && !_ownFolder)
+            {
+                _keysStop?.Reset();
+                KeysHelper.Start();
+            }
+            return true;
+        }
+        _keysStop?.Set();
+        if (!await KeysHelper.RemoveAsync())
+        {
+            // Still set up: started again, as it was.
+            if (Settings.AltTwice && !_ownFolder)
+            {
+                _keysStop?.Reset();
+                KeysHelper.Start();
+            }
+            return false;
+        }
+        Settings.AdminWindows = false;
+        Store.SaveSettings(Settings);
+        return true;
     }
 
     /// <summary>The search bar, made the first time it is needed.</summary>
@@ -764,6 +835,10 @@ public partial class App : Application
     private static void AltTapped()
     {
         if (Pad == null) return;
+        // Heard twice, by Launchpad and by the helper: once is enough.
+        long now = Environment.TickCount64;
+        if (now - _altTappedAt < 400) return;
+        _altTappedAt = now;
         // The installed copy leaves it to a trial copy while one runs.
         if (!_ownFolder && Mutex.TryOpenExisting(TrialAltName, out Mutex? trial))
         {
@@ -788,6 +863,8 @@ public partial class App : Application
             // A shortcut pressed while the windows close would open a window that's gone.
             _tray?.PauseShortcuts(true);
             if (_altTwice != null) _altTwice.On = false;
+            // The helper ends with Launchpad.
+            _keysStop?.Set();
             Icons.Save();
             Preferences.Save();
             Store.FlushLayout();

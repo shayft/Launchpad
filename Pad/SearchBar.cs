@@ -60,6 +60,7 @@ internal sealed partial class SearchBar : Window
     /// <summary>The text changed and the rows don't show it yet (they wait a moment for This PC).</summary>
     private bool _textChanged;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hold;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _giveBack;
     /// <summary>The rows the window is sized for, at what scale, and how much bigger the window is than its inside.</summary>
     private int _sizedRows = -1;
     private double _sizedScale;
@@ -325,16 +326,22 @@ internal sealed partial class SearchBar : Window
         if (returnFocus) GiveBack();
         else
         {
-            // Something was opened but never came forward (or nothing was clicked instead): the keyboard goes back after 2 s, as from the Launchpad.
-            Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
-            timer.Interval = TimeSpan.FromSeconds(2);
-            timer.IsRepeating = false;
-            timer.OnTick(t =>
+            // Something was opened but never came forward (or nothing was clicked instead): the keyboard goes back
+            // after 2 s, as from the Launchpad. The timer is kept in a field: only in a local, .NET may let it go
+            // before it fires, and the keyboard would stay with the hidden bar.
+            if (_giveBack == null)
             {
-                t.Stop();
-                if (!IsOpen) GiveBack();
-            });
-            timer.Start();
+                _giveBack = DispatcherQueue.CreateTimer();
+                _giveBack.Interval = TimeSpan.FromSeconds(2);
+                _giveBack.IsRepeating = false;
+                _giveBack.OnTick(t =>
+                {
+                    t.Stop();
+                    if (!IsOpen) GiveBack();
+                });
+            }
+            _giveBack.Stop();
+            _giveBack.Start();
         }
         // Empty for the next time, out of sight.
         _query.Text = "";
