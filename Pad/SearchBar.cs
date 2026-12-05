@@ -73,6 +73,8 @@ internal sealed partial class SearchBar : Window
     private readonly PcQuery _pc;
     private List<Item> _local = new();
     private List<SettingsPages.Page> _settings = new();
+    /// <summary>How many of <see cref="_local"/> and <see cref="_settings"/>, from the first, match properly; the rest are loose (letters in order, a slip).</summary>
+    private int _localProper, _settingsProper;
     private List<Ranked> _pcFound = new();
     /// <summary>
     /// The text the top row searches the web for (Gu, 5 Dec 2026), or null with nothing typed. The row is
@@ -435,6 +437,7 @@ internal sealed partial class SearchBar : Window
         {
             _local = new();
             _settings = new();
+            _localProper = _settingsProper = 0;
             _pcFound = new();
             _pcStale = false;
             _pc.Stop();
@@ -443,8 +446,11 @@ internal sealed partial class SearchBar : Window
             return;
         }
         // Not the Launchpad's own folders (the bar opens things), nor apps no longer installed.
-        _local = LocalSearch.Find(_board, text, MaxRows, folders: false).Where(i => !(i.Missing && i.Kind == ItemKind.App)).ToList();
-        _settings = SettingsPages.Find(text, 3);
+        List<Item> found = LocalSearch.Find(_board, text, MaxRows, out int proper, folders: false);
+        static bool Keep(Item i) => !(i.Missing && i.Kind == ItemKind.App);
+        _localProper = found.Take(proper).Count(Keep);
+        _local = found.Where(Keep).ToList();
+        _settings = SettingsPages.Find(text, 3, out _settingsProper);
         _pcStale = _pcFound.Count > 0;
         _textChanged = true;
         // Answers at once (with nothing) when This PC isn't asked: too short, or off.
@@ -494,21 +500,28 @@ internal sealed partial class SearchBar : Window
     /// <param name="top">Choose the top result (the first row below the web search's), or else keep the choice.</param>
     private void Render(bool top)
     {
-        int l = _local.Count, s = _settings.Count, p = _pcFound.Count;
-        // The web search on top, then the Launchpad's items, Settings pages and This PC. Settings and This
-        // PC keep two rows each when they have rows (This PC also while its first answer is on its way, so
-        // rows are only added when it comes); the Launchpad's items take the rest.
+        int l = _localProper, s = _settingsProper, p = _pcFound.Count;
+        // The web search on top, then the Launchpad's items, Settings pages and This PC that match properly.
+        // Settings and This PC keep two rows each when they have rows (This PC also while its first answer
+        // is on its way, so rows are only added when it comes); the Launchpad's items take the rest.
         int rows = MaxRows - (_web != null ? 1 : 0);
         bool coming = _pc.Running && p == 0;
         int pcRoom = coming ? 2 : Math.Min(p, 2);
         int localShown = Math.Min(l, rows - Math.Min(s, 2) - pcRoom);
         int settingsShown = Math.Min(s, rows - localShown - pcRoom);
         int pcShown = Math.Min(p, rows - localShown - settingsShown);
+        // Then the loose matches (letters in order, a slip) in the rows left, items before pages: below
+        // everything that really matches, as Windows' search puts the better match first.
+        int left = Math.Max(0, rows - localShown - settingsShown - (coming ? pcRoom : pcShown));
+        int looseLocal = Math.Min(_local.Count - l, left);
+        int looseSettings = Math.Min(_settings.Count - s, left - looseLocal);
         _targets.Clear();
         if (_web != null) _targets.Add(new WebSearch(_web));
         for (int i = 0; i < localShown; i++) _targets.Add(_local[i]);
         for (int i = 0; i < settingsShown; i++) _targets.Add(_settings[i]);
         for (int i = 0; i < pcShown; i++) _targets.Add(_pcFound[i]);
+        for (int i = 0; i < looseLocal; i++) _targets.Add(_local[l + i]);
+        for (int i = 0; i < looseSettings; i++) _targets.Add(_settings[s + i]);
         for (int i = 0; i < _targets.Count; i++)
         {
             if (_targets[i] is WebSearch web) FillWeb(_rows[i], web);

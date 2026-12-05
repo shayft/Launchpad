@@ -77,6 +77,8 @@ internal static class Native
 
     /// <summary>Where a shortcut in the Apps folder points.</summary>
     public static PropertyKey LinkTargetParsingPath = new() { Fmtid = new Guid("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), Pid = 2 };
+    /// <summary>PKEY_Link_Arguments: what a shortcut passes its program.</summary>
+    public static PropertyKey LinkArguments = new() { Fmtid = new Guid("436F2667-14E2-4FEB-B30A-146C53B5B674"), Pid = 100 };
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
     public static extern int SHCreateItemFromParsingName(string path, nint pbc, [In] ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);

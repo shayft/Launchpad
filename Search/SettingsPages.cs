@@ -29,13 +29,19 @@ internal static partial class SettingsPages
     /// <summary>
     /// Pages for what was typed, best first: from two letters or one Chinese character. A name counts
     /// from its start, a word's start or its initials; a word only from its start, and a little less.
+    /// When none matches so, a loose match comes after (see <see cref="Match.Loose"/>): a name's letters
+    /// in order or one slip ("bluetoth"), a word's slip.
     /// </summary>
-    public static List<Page> Find(string typed, int most)
+    public static List<Page> Find(string typed, int most) => Find(typed, most, out _);
+
+    /// <param name="proper">How many of the pages returned, from the first, match properly; the rest are loose.</param>
+    public static List<Page> Find(string typed, int most, out int proper)
     {
+        proper = 0;
         string q = typed.Trim();
         if (q.Length < 2 && !q.Any(NameKey.IsChinese)) return new();
-        _keys ??= List.Select(p => (p, NameKey.Of(p.En, false, pinyin: false), WithPinyin(p.Zh), WithPinyin(p.Words))).ToList();
-        List<(Page Page, double Score)> hits = new();
+        _keys ??= List.Select(p => (p, NameKey.Of(p.En, false, pinyin: false), NameKey.WithPinyin(p.Zh, Pinyin), NameKey.WithPinyin(p.Words, Pinyin))).ToList();
+        List<(Page Page, bool Proper, double Score)> hits = new();
         foreach ((Page page, NameKey en, NameKey zh, NameKey words) in _keys)
         {
             double name = Math.Max(Match.Score(q, en), Match.Score(q, zh));
@@ -43,33 +49,12 @@ internal static partial class SettingsPages
             double word = Match.Score(q, words);
             word = word < 65 ? 0 : 0.8 * word;
             double best = Math.Max(name, word);
-            if (best > 0) hits.Add((page, best * (1 + Usage.You(page.Key, q))));
+            bool loose = best == 0;
+            if (loose) best = Math.Max(Math.Max(Match.Loose(q, en), Match.Loose(q, zh)), Match.Loose(q, words, inOrder: false));
+            if (best > 0) hits.Add((page, !loose, best * (1 + Usage.You(page.Key, q))));
         }
-        return hits.OrderByDescending(h => h.Score).Take(most).Select(h => h.Page).ToList();
-    }
-
-    /// <summary>A name or a run of words with its pinyin from the list, never from the dictionary.</summary>
-    private static NameKey WithPinyin(string text)
-    {
-        NameKey key = NameKey.Of(text, false, pinyin: false);
-        if (!text.Any(NameKey.IsChinese)) return key;
-        // A name is listed whole, spaces and all ("笔和 Windows Ink"); a run of words word by word, a Latin
-        // word standing for itself.
-        IEnumerable<string> pieces = Pinyin.TryGetValue(text, out string? whole)
-            ? whole.Split(' ')
-            : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).SelectMany(w => Pinyin.TryGetValue(w, out string? py) ? py.Split(' ') : new[] { w.ToLowerInvariant() });
-        System.Text.StringBuilder full = new(), first = new();
-        List<int> starts = new();
-        foreach (string piece in pieces)
-        {
-            if (piece.Length == 0) continue;
-            starts.Add(full.Length);
-            full.Append(piece);
-            first.Append(piece[0]);
-        }
-        key.Pinyin = full.ToString();
-        key.SyllableStarts = starts.ToArray();
-        key.PinyinInitials = first.ToString();
-        return key;
+        List<(Page Page, bool Proper, double Score)> found = hits.OrderByDescending(h => h.Proper).ThenByDescending(h => h.Score).Take(most).ToList();
+        proper = found.Count(h => h.Proper);
+        return found.Select(h => h.Page).ToList();
     }
 }

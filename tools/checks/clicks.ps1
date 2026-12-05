@@ -796,6 +796,13 @@ try {
       $rows = Rows
       Check (@($rows | Where-Object { $_.Name -in 'Devices', '设备' }).Count -eq 1) "typing lanya lists Settings' Bluetooth & devices page ($(($rows | ForEach-Object Name) -join ', '))"
       Key 0x1B; Nap 400
+      # A slip (5 Dec 2026): 999nopo, two letters swapped and the dash left out, still finds the test item, chosen.
+      foreach ($k in 0x39, 0x39, 0x39, 0x4E, 0x4F, 0x50, 0x4F) { Key ([byte]$k); Nap 80 }; Nap 900; Shot 'bar-slip'
+      $rows = Rows
+      Check ($rows.Count -ge 2 -and $rows[1].Name -eq $last -and $rows[1].Chosen) "typing 999nopo, a slip, still finds '$last', chosen ($(($rows | ForEach-Object Name) -join ', '))"
+      # With Microsoft Pinyin in Chinese mode, Esc first drops only the letters being composed and leaves 999.
+      Key 0x1B; Nap 400
+      if ((Rows).Count -gt 0) { Key 0x1B; Nap 400 }
       Key 0x1B; Nap 600
       Check (-not (Ours) -and (InFront).Shield) 'a second Esc closes it, and the keyboard goes back to the window before'
       AltTwice; [void](WaitBar $true); Type999

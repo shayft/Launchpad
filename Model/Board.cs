@@ -24,6 +24,8 @@ public sealed class Item
     /// <summary>The name <see cref="Key"/> was made from: an unchanged name keeps its key.</summary>
     internal string? KeyFor { get; set; }
     internal AppEntry? App { get; set; }
+    /// <summary>The names it is found by besides its own (see <see cref="OtherNames"/>).</summary>
+    internal OtherNames.Extra? Extra { get; set; }
     /// <summary>The file or folder itself: for an app, its .exe when it is a classic app.</summary>
     public string? Path { get; set; }
     /// <summary>An app that has been uninstalled, or a file that has gone: it keeps its place at 40% until removed.</summary>
@@ -902,5 +904,10 @@ internal sealed class Board
     public void RaiseChanged() => Changed?.Invoke();
 
     /// <summary>Names are read: the pinyin dictionary can go until the next one.</summary>
-    private static void DoneNaming() => NameKey.ReleaseDictionary();
+    /// <summary>Names were given: the pinyin dictionary goes, and apps get their other names again (a rename can add Windows' own as one).</summary>
+    private void DoneNaming()
+    {
+        NameKey.ReleaseDictionary();
+        OtherNames.Give(Items.Values);
+    }
 }

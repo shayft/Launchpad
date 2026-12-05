@@ -1,0 +1,37 @@
+# Names read-names.ps1 can't read from Windows, by hand: key, English name, Chinese name, more words (space-separated).
+# Windows' own Store apps (their Chinese names as Windows shows them in Chinese; read-names.ps1 checks each is in
+# the app's Chinese language pack); well-known Chinese apps' English names; a few plain words people search by.
+# app:<id> is the app's id in Windows' Apps folder; file:<program> its program, when no other app runs it or its
+# shortcut passes no arguments.
+app:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App	Calculator	计算器
+app:Microsoft.WindowsNotepad_8wekyb3d8bbwe!App	Notepad	记事本	text editor 文本
+app:Microsoft.WindowsCamera_8wekyb3d8bbwe!App	Camera	相机	webcam 摄像头
+app:Microsoft.Paint_8wekyb3d8bbwe!App	Paint	画图	draw drawing 绘图
+app:Microsoft.ScreenSketch_8wekyb3d8bbwe!App	Snipping Tool	截图工具	screenshot screen capture recording 截屏 屏幕截图 录屏
+app:Microsoft.Windows.Photos_8wekyb3d8bbwe!App	Photos	照片	pictures images 图片
+app:Microsoft.WindowsAlarms_8wekyb3d8bbwe!App	Clock	时钟	alarm timer stopwatch 闹钟 计时器 秒表
+app:Microsoft.BingWeather_8wekyb3d8bbwe!App	Weather	天气
+app:Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic	Media Player	媒体播放器	music video 音乐 视频
+app:Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe!App	Sound Recorder	录音机	voice recorder 录音
+app:windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel	Settings	设置
+app:Microsoft.WindowsTerminal_8wekyb3d8bbwe!App	Terminal	终端	console 命令行
+app:Microsoft.YourPhone_8wekyb3d8bbwe!App	Phone Link	手机连接
+app:Microsoft.GetHelp_8wekyb3d8bbwe!App	Get Help	获取帮助
+app:Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI	Windows Security	Windows 安全中心	antivirus defender 杀毒
+app:MicrosoftCorporationII.QuickAssist_8wekyb3d8bbwe!App	Quick Assist	快速助手
+app:MicrosoftWindows.Client.CBS_cw5n1h2txyewy!WindowsBackup	Windows Backup	Windows 备份
+app:Chrome	Google Chrome		browser 浏览器 谷歌浏览器
+app:MSEdge	Microsoft Edge		browser 浏览器
+file:firefox.exe	Firefox		browser 浏览器 火狐浏览器
+file:weixin.exe	WeChat	微信
+file:wechat.exe	WeChat	微信
+file:wemeetapp.exe	Tencent Meeting	腾讯会议	VooV
+file:youdaodict.exe	Youdao Translate	网易有道翻译	dictionary translate 词典 翻译
+file:lenovopcmanager.exe	Lenovo PC Manager	联想电脑管家
+file:dingtalk.exe	DingTalk	钉钉
+file:feishu.exe	Lark	飞书
+file:cloudmusic.exe	NetEase Cloud Music	网易云音乐	music 音乐
+file:qqmusic.exe	QQ Music	QQ音乐	music 音乐
+file:baidunetdisk.exe	Baidu Netdisk	百度网盘
+file:gameviewer.exe	UU Remote	UU远程	remote desktop 远程
+file:acrobat.exe			pdf

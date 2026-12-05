@@ -74,6 +74,16 @@ internal sealed record AppEntry(string Parsing, string Name, string? Target)
 
     /// <summary>A classic app's own file, found while the Apps folder is read (on the shell thread, not the window's).</summary>
     public string? File { get; init; }
+
+    /// <summary>
+    /// Whether its shortcut passes its program arguments (cmd.exe /k for a VS prompt), so the program's name
+    /// isn't one it is found by (see <see cref="Search.OtherNames"/>); null in an apps.json from before 5 Dec
+    /// 2026, until the Apps folder is read again.
+    /// </summary>
+    public bool? Args { get; init; }
+
+    /// <summary>A Store app's command names ("mspaint", "wt"), from its folder in %LocalAppData%\Microsoft\WindowsApps.</summary>
+    public string[]? Commands { get; init; }
 }
 
 internal static class Apps
@@ -96,6 +106,7 @@ internal static class Apps
         Marshal.Release(enumPointer);
         IShellItem[] one = new IShellItem[1];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string[]> commands = StoreCommands();
         string self = Environment.ProcessPath ?? "";
         while (items.Next(1, one, out uint fetched) == 0 && fetched == 1)
         {
@@ -107,17 +118,20 @@ internal static class Apps
                 string? parsing = Display(item, SigdnParentRelativeParsing);
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(parsing)) continue;
                 string? target = null;
+                bool args = false;
                 if (item is IShellItem2 item2)
                 {
                     PropertyKey key = LinkTargetParsingPath;
                     if (item2.GetString(ref key, out nint p) == 0) target = TakeString(p);
+                    PropertyKey passed = LinkArguments;
+                    if (item2.GetString(ref passed, out nint a) == 0) args = !string.IsNullOrWhiteSpace(TakeString(a));
                 }
                 if (!Wanted(name, parsing, target)) continue;
                 if (target != null && string.Equals(target, self, StringComparison.OrdinalIgnoreCase)) continue;
                 if (seen.Add(parsing))
                 {
-                    AppEntry entry = new(parsing, name, target);
-                    found.Add(entry.IsStore ? entry : entry with { File = FileOf(entry) });
+                    AppEntry entry = new(parsing, name, target) { Args = args };
+                    found.Add(entry.IsStore ? entry with { Commands = commands.GetValueOrDefault(parsing.Split('!')[0]) } : entry with { File = FileOf(entry) });
                 }
             }
             finally
@@ -128,6 +142,28 @@ internal static class Apps
         Marshal.ReleaseComObject(items);
         Marshal.ReleaseComObject(folder);
         return LeaveOutUninstallers(found);
+    }
+
+    /// <summary>
+    /// Store apps' command names by package family: Windows keeps one small file for each, named as typed
+    /// (mspaint.exe for Paint, wt.exe for Terminal), in %LocalAppData%\Microsoft\WindowsApps\&lt;family&gt;.
+    /// </summary>
+    private static Dictionary<string, string[]> StoreCommands()
+    {
+        Dictionary<string, string[]> found = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps");
+            foreach (string family in Directory.EnumerateDirectories(folder))
+            {
+                string[] names = Directory.EnumerateFiles(family, "*.exe").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToArray();
+                if (names.Length > 0) found[Path.GetFileName(family)] = names;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+        return found;
     }
 
     /// <summary>
