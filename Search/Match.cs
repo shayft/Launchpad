@@ -235,7 +235,8 @@ public sealed class NameKey
 
 /// <summary>
 /// How well a name matches what was typed. Proper matches: exact 100, starts with 80 (spaces not counted
-/// too), a word in it starts with 65, initials 50, anywhere inside 35, each with up to 10 more for a short name. Loose matches, from
+/// too), a word in it starts with 65, initials or the starts of its words 50 ("vsc", "vscode"), anywhere
+/// inside 35, each with up to 10 more for a short name. Loose matches, from
 /// <see cref="Loose"/>: the letters in order 15 to 30, one slip 12 to 14. Only in the folder path: 10
 /// (This PC). A loose match always comes after the proper ones, whatever the use (see
 /// <see cref="LocalSearch"/>): the steps of PowerToys' Command Palette, with the slips Windows' own search
@@ -404,6 +405,9 @@ public static class Match
             // The name typed without its spaces ("visualstudio", "gitbash") is the name, not a guess.
             string letters = LettersOf(q);
             if (letters.Length >= 3 && key.Letters.StartsWith(letters, StringComparison.Ordinal)) score = letters.Length == key.Letters.Length ? 100 : 80;
+            // The starts of its words, each as long as wanted ("vscode" for Visual Studio Code, "vstudio"): as
+            // sure as the initials (6 Dec 2026). Not pinyin's: "bizhi" would find 鼠标指针 by bi(ao) zhi.
+            else if (letters.Length >= 3 && InOrder(letters, key.Letters, key.LetterStarts, strict: true) > 0) score = 50;
         }
         if (score == 0 && folderPath != null && folderPath.Contains(q, StringComparison.OrdinalIgnoreCase)) return 10;
         // Up to 10 more for short names, so "Notes" beats "Notes from last year's meeting".

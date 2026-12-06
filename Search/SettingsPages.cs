@@ -51,7 +51,7 @@ internal static partial class SettingsPages
             double best = Math.Max(name, word);
             bool loose = best == 0;
             if (loose) best = Math.Max(Math.Max(Match.Loose(q, en), Match.Loose(q, zh)), Match.Loose(q, words, inOrder: false));
-            if (best > 0) hits.Add((page, !loose, best * (1 + Usage.You(page.Key, q))));
+            if (best > 0) hits.Add((page, !loose || Usage.Searched(page.Key, q), best * (1 + Usage.You(page.Key, q))));
         }
         List<(Page Page, bool Proper, double Score)> found = hits.OrderByDescending(h => h.Proper).ThenByDescending(h => h.Score).Take(most).ToList();
         proper = found.Count(h => h.Proper);

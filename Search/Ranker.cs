@@ -3,10 +3,19 @@ using Launchpad.Model;
 namespace Launchpad.Search;
 
 /// <summary>A This PC result with its score, part by part, for the Alt breakdown.</summary>
-public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind)
+/// <param name="Rare">In a folder rarely opened (Program Files, AppData, a build folder) or of a junk kind (.dll, .log).</param>
+public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind, bool Rare = false)
 {
     public double Bracket => Math.Max(0.1, 1 + You + Recent + Place + Kind);
     public double Score => Match * Bracket;
+
+    /// <summary>
+    /// Rare, or matched only inside a word or by its folder ("exel" in texels.js), and never opened: not
+    /// through Launchpad, not with a run count in Everything, not in Windows' Recent files. The search bar
+    /// shows it after the Launchpad's guesses (6 Dec 2026: Claude's two "pwsh" folders in AppData came before
+    /// PowerShell 7).
+    /// </summary>
+    public bool Weak => (Rare || Match < 50) && You <= 0 && Recent < 0.6;
 }
 
 /// <summary>
@@ -90,6 +99,16 @@ internal static class Usage
             if (q.Length > 0 && entry.Q.StartsWith(q, StringComparison.Ordinal)) searched = true;
         }
         return Math.Min(1.2, opens) + (searched ? 0.8 : 0);
+    }
+
+    /// <summary>
+    /// Whether this was opened after typing something that begins with what is typed now ("pws" after
+    /// "pwsh"): a guess picked so is a proper match from then on (6 Dec 2026).
+    /// </summary>
+    public static bool Searched(string key, string typed)
+    {
+        string q = typed.Trim().ToLowerInvariant();
+        return q.Length > 0 && _byKey.TryGetValue(key, out List<HistoryEntry>? entries) && entries.Any(e => e.Q.StartsWith(q, StringComparison.Ordinal));
     }
 
     /// <summary>Files opened through Launchpad whose names match, so anything opened lately is always a candidate.</summary>
@@ -304,7 +323,8 @@ internal static class Ranker
         double place = 0;
         if (HomeFolders.Concat(boost).Any(f => Under(full, f))) place += 0.4;
         string[] parts = full.Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        if (ProgramFolders.Any(f => Under(full, f)) || parts.Any(p => BuildFolders.Contains(p, StringComparer.OrdinalIgnoreCase))) place -= 0.5;
+        bool rare = ProgramFolders.Any(f => Under(full, f)) || parts.Any(p => BuildFolders.Contains(p, StringComparer.OrdinalIgnoreCase));
+        if (rare) place -= 0.5;
         int depth = parts.Length - 1;
         if (depth > 5) place -= Math.Min(0.3, 0.05 * (depth - 5));
 
@@ -312,7 +332,7 @@ internal static class Ranker
         string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
         if (hit.IsFolder || GoodKinds.Contains(ext)) kind = 0.2;
         else if (JunkKinds.Contains(ext)) kind = -0.4;
-        return new Ranked(hit, match, you, recent, place, kind);
+        return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0);
     }
 
     private static bool Under(string path, string folder) =>

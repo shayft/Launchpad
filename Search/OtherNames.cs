@@ -10,8 +10,9 @@ namespace Launchpad.Search;
 /// "browser"); the list is in OtherNames.Data.cs, made by tools/names. Counted as the name itself is, at
 /// 0.9, the words as a Settings page's are (0.8, from a word's start);</item>
 /// <item>Windows' own name for an app that was renamed;</item>
-/// <item>technical names: a classic app's program when its shortcut passes it no arguments ("cmd" for
-/// Command Prompt, not for the VS prompts that run cmd.exe too), a Store app's command names ("mspaint",
+/// <item>technical names: a classic app's program when it is the app's own (see <see cref="OwnProgram"/>:
+/// "cmd" for Command Prompt, "pwsh" for PowerShell 7, not "cmd" for the VS prompts that run cmd.exe with a
+/// script), a Store app's command names ("mspaint",
 /// "wt") and its package's name ("WindowsCalculator"). Typed whole, they count as the name's start;
 /// from their start, as a loose match.</item>
 /// </list>
@@ -67,7 +68,7 @@ internal static partial class OtherNames
                 if (last.Length >= 3 && !last.StartsWith('{')) technical.Add(last);
                 if (app.Commands != null) technical.AddRange(app.Commands);
             }
-            else if (program != null && app.Args == false) technical.Add(Path.GetFileNameWithoutExtension(program));
+            else if (program != null && OwnProgram(app, program, runs)) technical.Add(Path.GetFileNameWithoutExtension(program));
         }
         technical = technical.Where(t => t.Length > 0 && !string.Equals(t, item.Name, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (names.Count == 0 && words == null && technical.Count == 0) return null;
@@ -79,6 +80,21 @@ internal static partial class OtherNames
             TechnicalKeys = technical.Select(t => NameKey.Of(t, false, pinyin: false)).ToArray(),
         };
     }
+
+    /// <summary>Programs that open what they are given: their names belong to no app that runs them with arguments.</summary>
+    private static readonly HashSet<string> Openers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer.exe", "control.exe", "msiexec.exe", "wslg.exe", "rundll32.exe", "mmc.exe", "wscript.exe", "cscript.exe", "conhost.exe", "pythonw.exe", "pyw.exe",
+    };
+
+    /// <summary>
+    /// Whether the program is the app's own, so its name finds the app: the shortcut passes it nothing; or no
+    /// other app runs it, the arguments are only settings (pwsh.exe -WorkingDirectory ~, taskmgr.exe /7) and it
+    /// isn't a program that opens other things. cmd finds Command Prompt, not the VS prompts (cmd.exe /k
+    /// vcvars64.bat); explorer doesn't find the Windows SDK's shortcut (explorer.exe and a folder).
+    /// </summary>
+    private static bool OwnProgram(AppEntry app, string program, Dictionary<string, int> runs) =>
+        app.Args == false || (app.Args == true && app.ArgsFile == false && runs.GetValueOrDefault(program) == 1 && !Openers.Contains(program));
 
     /// <summary>A classic app's program file name (cmd.exe, eventvwr.msc), lower case; null for a Store app or a shell item.</summary>
     private static string? Program(AppEntry? app)

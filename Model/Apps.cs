@@ -82,6 +82,12 @@ internal sealed record AppEntry(string Parsing, string Name, string? Target)
     /// </summary>
     public bool? Args { get; init; }
 
+    /// <summary>
+    /// Whether those arguments name another file it then opens (a script, a folder: <c>cmd.exe /k vcvars64.bat</c>),
+    /// rather than only settings (<c>pwsh.exe -WorkingDirectory ~</c>, <c>taskmgr.exe /7</c>); null until read.
+    /// </summary>
+    public bool? ArgsFile { get; init; }
+
     /// <summary>A Store app's command names ("mspaint", "wt"), from its folder in %LocalAppData%\Microsoft\WindowsApps.</summary>
     public string[]? Commands { get; init; }
 }
@@ -118,19 +124,23 @@ internal static class Apps
                 string? parsing = Display(item, SigdnParentRelativeParsing);
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(parsing)) continue;
                 string? target = null;
-                bool args = false;
+                bool args = false, argsFile = false;
                 if (item is IShellItem2 item2)
                 {
                     PropertyKey key = LinkTargetParsingPath;
                     if (item2.GetString(ref key, out nint p) == 0) target = TakeString(p);
                     PropertyKey passed = LinkArguments;
-                    if (item2.GetString(ref passed, out nint a) == 0) args = !string.IsNullOrWhiteSpace(TakeString(a));
+                    if (item2.GetString(ref passed, out nint a) == 0 && TakeString(a) is { } text && text.Trim().Length > 0)
+                    {
+                        args = true;
+                        argsFile = NamesFile(text);
+                    }
                 }
                 if (!Wanted(name, parsing, target)) continue;
                 if (target != null && string.Equals(target, self, StringComparison.OrdinalIgnoreCase)) continue;
                 if (seen.Add(parsing))
                 {
-                    AppEntry entry = new(parsing, name, target) { Args = args };
+                    AppEntry entry = new(parsing, name, target) { Args = args, ArgsFile = argsFile };
                     found.Add(entry.IsStore ? entry with { Commands = commands.GetValueOrDefault(parsing.Split('!')[0]) } : entry with { File = FileOf(entry) });
                 }
             }
@@ -143,6 +153,13 @@ internal static class Apps
         Marshal.ReleaseComObject(folder);
         return LeaveOutUninstallers(found);
     }
+
+    /// <summary>
+    /// Whether a shortcut's arguments name a file or folder: a drive or network path, an environment
+    /// variable, or a name with a script's or document's extension.
+    /// </summary>
+    internal static bool NamesFile(string arguments) =>
+        System.Text.RegularExpressions.Regex.IsMatch(arguments, @"[A-Za-z]:\\|\\\\|%\w+%|\.(bat|cmd|ps1|psm1|dll|py|pyw|js|vbs|msc|cpl|exe|lnk|ahk|jar|txt|html?|xml|json)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Store apps' command names by package family: Windows keeps one small file for each, named as typed

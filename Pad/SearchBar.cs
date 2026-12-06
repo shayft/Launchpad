@@ -500,28 +500,21 @@ internal sealed partial class SearchBar : Window
     /// <param name="top">Choose the top result (the first row below the web search's), or else keep the choice.</param>
     private void Render(bool top)
     {
-        int l = _localProper, s = _settingsProper, p = _pcFound.Count;
-        // The web search on top, then the Launchpad's items, Settings pages and This PC that match properly.
-        // Settings and This PC keep two rows each when they have rows (This PC also while its first answer
-        // is on its way, so rows are only added when it comes); the Launchpad's items take the rest.
-        int rows = MaxRows - (_web != null ? 1 : 0);
-        bool coming = _pc.Running && p == 0;
-        int pcRoom = coming ? 2 : Math.Min(p, 2);
-        int localShown = Math.Min(l, rows - Math.Min(s, 2) - pcRoom);
-        int settingsShown = Math.Min(s, rows - localShown - pcRoom);
-        int pcShown = Math.Min(p, rows - localShown - settingsShown);
-        // Then the loose matches (letters in order, a slip) in the rows left, items before pages: below
-        // everything that really matches, as Windows' search puts the better match first.
-        int left = Math.Max(0, rows - localShown - settingsShown - (coming ? pcRoom : pcShown));
-        int looseLocal = Math.Min(_local.Count - l, left);
-        int looseSettings = Math.Min(_settings.Count - s, left - looseLocal);
+        // What matches properly first, then the guesses, then This PC rows from places rarely opened; the
+        // Launchpad's best guess keeps a row when nothing of it matches properly (see BarRows).
+        List<BarRows.Row> order = BarRows.Arrange(MaxRows, _web != null, _localProper, _local.Count, _settingsProper, _settings.Count,
+            _pcFound.Select(r => r.Weak).ToList(), _pc.Running);
         _targets.Clear();
-        if (_web != null) _targets.Add(new WebSearch(_web));
-        for (int i = 0; i < localShown; i++) _targets.Add(_local[i]);
-        for (int i = 0; i < settingsShown; i++) _targets.Add(_settings[i]);
-        for (int i = 0; i < pcShown; i++) _targets.Add(_pcFound[i]);
-        for (int i = 0; i < looseLocal; i++) _targets.Add(_local[l + i]);
-        for (int i = 0; i < looseSettings; i++) _targets.Add(_settings[s + i]);
+        foreach (BarRows.Row row in order)
+        {
+            _targets.Add(row.Source switch
+            {
+                BarRows.From.Web => new WebSearch(_web!),
+                BarRows.From.Local => _local[row.Index],
+                BarRows.From.Settings => _settings[row.Index],
+                _ => _pcFound[row.Index],
+            });
+        }
         for (int i = 0; i < _targets.Count; i++)
         {
             if (_targets[i] is WebSearch web) FillWeb(_rows[i], web);
