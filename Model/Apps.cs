@@ -165,20 +165,30 @@ internal static class Apps
     /// Store apps' command names by package family: Windows keeps one small file for each, named as typed
     /// (mspaint.exe for Paint, wt.exe for Terminal), in %LocalAppData%\Microsoft\WindowsApps\&lt;family&gt;.
     /// </summary>
-    private static Dictionary<string, string[]> StoreCommands()
+    /// <param name="folder">That folder, or another for a test.</param>
+    internal static Dictionary<string, string[]> StoreCommands(string? folder = null)
     {
         Dictionary<string, string[]> found = new(StringComparer.OrdinalIgnoreCase);
+        string[] families;
         try
         {
-            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps");
-            foreach (string family in Directory.EnumerateDirectories(folder))
+            families = Directory.GetDirectories(folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return found;
+        }
+        // One folder that can't be read loses only its own app's names.
+        foreach (string family in families)
+        {
+            try
             {
                 string[] names = Directory.EnumerateFiles(family, "*.exe").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToArray();
                 if (names.Length > 0) found[Path.GetFileName(family)] = names;
             }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
         }
         return found;
     }

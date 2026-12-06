@@ -231,6 +231,8 @@ internal sealed partial class SearchBar : Window
         item.Tapped += (_, e) =>
         {
             e.Handled = true;
+            // Chosen by hand, like Up and Down: the web search's row searches at once.
+            _moved = true;
             Choose(index);
             Pick(ctrl: false);
         };
@@ -532,10 +534,7 @@ internal sealed partial class SearchBar : Window
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         // The web search is chosen only when nothing else is listed, or when Up put the choice there.
-        int first = _web != null && _targets.Count > 1 ? 1 : 0;
-        if (!any) _selected = -1;
-        else if (top || _selected < 0 || (_selected == 0 && first == 1 && !_moved)) _selected = first;
-        else _selected = Math.Min(_selected, _targets.Count - 1);
+        _selected = BarRows.Chosen(_targets.Count, _web != null, top, _selected, _moved);
         _textChanged = false;
         Mark();
         if (IsOpen) SizeTo(_targets.Count);
@@ -750,6 +749,13 @@ internal sealed partial class SearchBar : Window
         {
             // A search has no location to show.
             if (ctrl) return;
+            // The one row only because This PC hasn't answered yet: what it brings may be what was meant.
+            if (BarRows.EnterWaits(true, _moved, _pc.Running))
+            {
+                _pickPending = true;
+                _pickCtrl = false;
+                return;
+            }
             SearchWeb();
             return;
         }

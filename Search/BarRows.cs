@@ -46,4 +46,25 @@ internal static class BarRows
         for (int i = 0; i < weakShown; i++) order.Add(new Row(From.Pc, weak[i]));
         return order;
     }
+
+    /// <summary>
+    /// The row chosen after the rows change, or -1 when there are none. The web search (on top) is chosen only
+    /// when it is the one row, or when Up or a click put the choice there (<paramref name="moved"/>).
+    /// </summary>
+    /// <param name="top">The text changed: the top result is chosen.</param>
+    /// <param name="selected">The row chosen before.</param>
+    public static int Chosen(int count, bool web, bool top, int selected, bool moved)
+    {
+        if (count == 0) return -1;
+        int first = web && count > 1 ? 1 : 0;
+        if (top || selected < 0 || (selected == 0 && first == 1 && !moved)) return first;
+        return Math.Min(selected, count - 1);
+    }
+
+    /// <summary>
+    /// Enter on the web search waits for This PC's answer when the row is chosen only because nothing else is
+    /// listed yet: the file meant may be on its way (6 Dec 2026; This PC usually answers within the 0.1 s the
+    /// rows wait for it, not always). Chosen with Up or a click, it searches at once.
+    /// </summary>
+    public static bool EnterWaits(bool webChosen, bool moved, bool pcComing) => webChosen && !moved && pcComing;
 }

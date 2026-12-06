@@ -1257,6 +1257,54 @@ Test("the search bar's web search: Google, with what was typed kept whole (space
     Is("https://www.google.com/search?q=%E8%93%9D%E7%89%99%20%E8%AE%BE%E7%BD%AE", Launchpad.Model.Apps.SearchUrl("蓝牙 设置"), "Chinese and a space");
     Is("https://www.google.com/search?q=a%26b%3Dc%23d%3Fe%2Bf", Launchpad.Model.Apps.SearchUrl("a&b=c#d?e+f"), "signs that would end the search early");
 });
+Test("Enter on the web search waits for This PC when nothing else is listed yet, so a file on its way opens instead of Google", () =>
+{
+    // Typed, nothing of the Launchpad's: only the web search while This PC is on its way, chosen.
+    var rows = BarRows.Arrange(6, true, 0, 0, 0, 0, Array.Empty<bool>(), pcComing: true);
+    Is(1, rows.Count, "rows while This PC is on its way");
+    int chosen = BarRows.Chosen(rows.Count, true, top: true, -1, moved: false);
+    Is(0, chosen, "the web search, the one row, is chosen");
+    True(BarRows.EnterWaits(rows[chosen].Source == BarRows.From.Web, moved: false, pcComing: true), "Enter waits for This PC");
+    // This PC answers with a file: the file is chosen, and the waiting Enter opens it.
+    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, new[] { false }, pcComing: false);
+    chosen = BarRows.Chosen(rows.Count, true, top: false, chosen, moved: false);
+    Is(BarRows.From.Pc, rows[chosen].Source, "the file that came is chosen");
+    // This PC answers with nothing: the web search stays chosen, and Enter searches.
+    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, Array.Empty<bool>(), pcComing: false);
+    Is(0, BarRows.Chosen(rows.Count, true, top: false, 0, moved: false), "still the web search");
+    True(!BarRows.EnterWaits(true, moved: false, pcComing: false), "This PC answered: Enter searches");
+    // Up or a click chose it: Enter searches at once, and This PC's rows coming don't take the choice away.
+    True(!BarRows.EnterWaits(true, moved: true, pcComing: true), "chosen by hand: no wait");
+    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, new[] { false }, pcComing: false);
+    Is(0, BarRows.Chosen(rows.Count, true, top: false, 0, moved: true), "chosen by hand stays");
+    // Something of the Launchpad's is listed: it is chosen, not the web search.
+    rows = BarRows.Arrange(6, true, 1, 1, 0, 0, Array.Empty<bool>(), pcComing: true);
+    Is(BarRows.From.Local, rows[BarRows.Chosen(rows.Count, true, top: true, -1, moved: false)].Source, "the app is chosen");
+});
+Test("Store apps' command names: a folder that can't be read loses only its own app's names", () =>
+{
+    string apps = Path.Combine(dir, "windowsapps");
+    foreach (string family in new[] { "A.First_x", "C.Third_x" })
+    {
+        Directory.CreateDirectory(Path.Combine(apps, family));
+        File.WriteAllText(Path.Combine(apps, family, family[0] + "cmd.exe"), "");
+    }
+    // B, between them: a link to a folder that isn't there, which can't be listed.
+    using (System.Diagnostics.Process link = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{Path.Combine(apps, "B.Second_x")}\" \"{Path.Combine(dir, "gone")}\"") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!)
+        link.WaitForExit();
+    try
+    {
+        True(Directory.Exists(Path.Combine(apps, "B.Second_x")), "the broken link was made");
+        var found = Launchpad.Model.Apps.StoreCommands(apps);
+        Is("A.First_x C.Third_x", string.Join(" ", found.Keys.Order()), "families read");
+        Is("Ccmd", string.Join(" ", found["C.Third_x"]), "the one after the broken link");
+    }
+    finally
+    {
+        // The link alone, not followed: the folder's removal at the end can't go through it.
+        if (Directory.Exists(Path.Combine(apps, "B.Second_x"))) Directory.Delete(Path.Combine(apps, "B.Second_x"));
+    }
+});
 Test("no Settings pages for one letter or for nonsense", () =>
 {
     Is("(none)", FirstPage("s"), "one letter");
