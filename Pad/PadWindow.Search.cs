@@ -487,7 +487,8 @@ internal sealed partial class PadWindow
             return;
         }
         _pcStatus.Visibility = Visibility.Collapsed;
-        _pcShown = _showMore ? _pcResults.Count : Math.Min(_pcResults.Count, Ranker.FirstRows);
+        // Before Show more: the rows before any clutter (files Gu would never open, listed after the rest; see Places).
+        _pcShown = _showMore ? _pcResults.Count : Ranker.FirstShown(_pcResults, _localCount > 0);
         _pcRows.Height = _pcShown * PcRowHeight + PcLastHeight;
         if (!_showMore) _pcScroll.ChangeView(null, 0, null, true);
         FillPcRows();
@@ -599,6 +600,7 @@ internal sealed partial class PadWindow
         // The rows are of the text before: the new ones are on their way, with a Show more of their own.
         if (_showMore || _pcShownFor != Pc.Version) return;
         int version = Pc.Version;
+        int before = _pcShown;
         _showMore = true;
         RenderPc("");
         try
@@ -606,8 +608,9 @@ internal sealed partial class PadWindow
             string text = _search.Text.Trim();
             List<Ranked>? all = await Ranker.SearchAsync(text, _board.Settings, () => version != Pc.Version, PathsAbove(), all: true);
             if (all == null || version != Pc.Version) return;
-            HashSet<string> listed = new(_pcResults.Select(r => r.Hit.FullPath), StringComparer.OrdinalIgnoreCase);
-            List<Ranked> rows = new(_pcResults);
+            // The rows shown before, then everything else in order: the clutter row kept for Show more goes back to its place.
+            List<Ranked> rows = _pcResults.Take(before).ToList();
+            HashSet<string> listed = new(rows.Select(r => r.Hit.FullPath), StringComparer.OrdinalIgnoreCase);
             rows.AddRange(all.Where(r => !listed.Contains(r.Hit.FullPath)));
             _pcResults = rows;
             RenderPc("");

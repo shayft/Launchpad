@@ -261,6 +261,8 @@ internal sealed class Board
         // soon (see ShortRead). Before 4 Dec 2026 they faded and said "Not installed" until the next read.
         int knownApps = AllPlacedIds().Concat(Layout.Hidden).Count(id => id.StartsWith("app:", StringComparison.Ordinal));
         ShortRead = present.Count * 2 < knownApps;
+        // Where the apps are installed, for This PC's search (see Places); a short read keeps the folders known before.
+        if (!ShortRead && apps.Count > 0) Places.SetApps(apps);
         foreach (AppEntry app in apps)
         {
             if (!Items.TryGetValue(app.Id, out Item? item))

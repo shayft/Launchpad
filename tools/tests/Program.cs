@@ -59,6 +59,44 @@ static Board Saved(string grid, string[][] pages, IEnumerable<string>? installed
 
 // --search words.txt: this PC's apps, read from Windows now, searched for each line of the file ("typed|wanted"),
 // the first three found and how long a search takes. Prints to the console only; nothing is kept.
+if (args.Length == 2 && args[0] == "--files")
+{
+    // --files words.txt: This PC's first rows for each line, as the Launchpad shows them before Show more, and
+    // how many of the first 15 candidates were left out as clutter (see Places). Prints to the console only.
+    List<AppEntry> appsNow = new();
+    Thread scan = new(() => appsNow = Launchpad.Model.Apps.Scan());
+    scan.SetApartmentState(ApartmentState.STA);
+    scan.Start();
+    scan.Join();
+    Places.SetApps(appsNow);
+    Settings mine = new();
+    try
+    {
+        mine = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad", "settings.json")), StoreJson.Default.Settings) ?? new();
+    }
+    catch (Exception)
+    {
+    }
+    int searches = 0, shownRows = 0, before = 0, leftOut = 0, empty = 0;
+    foreach (string q in File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length > 0))
+    {
+        List<Ranked> all = Ranker.SearchAsync(q, mine, () => false, all: true).GetAwaiter().GetResult() ?? new();
+        List<Ranked> first = Ranker.SearchAsync(q, mine, () => false).GetAwaiter().GetResult() ?? new();
+        int shown = Ranker.FirstShown(first);
+        // What the first 15 were before: the best 15 by score, clutter or not.
+        List<Ranked> old = all.OrderByDescending(r => r.Score).ThenBy(r => r.Hit.FullPath.Length).Take(Ranker.FirstRows).ToList();
+        searches++;
+        shownRows += shown;
+        before += old.Count;
+        leftOut += old.Count(r => r.Clutter);
+        if (shown == 0 || first.Take(shown).All(r => r.Clutter)) empty++;
+        Console.WriteLine($"{q}: {shown} shown, {old.Count(r => r.Clutter)} of the old first {old.Count} left out");
+        foreach (Ranked r in first.Take(shown)) Console.WriteLine($"    {r.Hit.FullPath}{(r.Clutter ? "   (clutter: nothing else found)" : "")}");
+    }
+    Console.WriteLine($"{searches} searches: {leftOut} of {before} old first rows ({100.0 * leftOut / Math.Max(1, before):0}%) left out; {shownRows} rows shown; {empty} found nothing but clutter");
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--search")
 {
     List<AppEntry> listed = new();
@@ -90,7 +128,7 @@ if (args.Length == 2 && args[0] == "--search")
         List<Item> local = LocalSearch.Find(pc, f[0], 6, out int localProper, folders: false);
         List<Launchpad.Search.SettingsPages.Page> pages = Launchpad.Search.SettingsPages.Find(f[0], 3, out int pagesProper);
         HashSet<string> above = new(local.Where(i => i.Path != null).Select(i => i.Path!), StringComparer.OrdinalIgnoreCase);
-        List<Ranked> files = Ranker.SearchAsync(f[0], asked, () => false, above).GetAwaiter().GetResult() ?? new();
+        List<Ranked> files = Ranker.ForBar(Ranker.SearchAsync(f[0], asked, () => false, above).GetAwaiter().GetResult() ?? new(), local.Count > 0 || pages.Count > 0);
         List<string> bar = BarRows.Arrange(6, true, localProper, local.Count, pagesProper, pages.Count, files.Select(r => r.Weak).ToList(), false)
             .Where(r => r.Source != BarRows.From.Web)
             .Select(r => r.Source switch
@@ -783,6 +821,62 @@ Test("a guess opened after typing it is a proper match from then on", () =>
     Is("Excel", after[0].Name, "Excel");
     Is(1, proper, "proper now, File Explorer still a guess");
     Usage.Clear();
+});
+
+Console.WriteLine("Files Gu would never open (6 Dec 2026)");
+string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+Test("clutter: programs' folders anywhere, tools' dot folders, Store apps, machine files and names, other accounts, caches", () =>
+{
+    Places.SetApps(new[]
+    {
+        new AppEntry("Steam", "Steam", @"D:\Steam\Steam.exe"),
+        new AppEntry("Tool", "Tool", Path.Combine(home, "Desktop", "tool.exe")),
+        new AppEntry("Handoff", "Handoff", @"D:\Projects\Handoff\app\Handoff.exe"),
+    });
+    True(Places.Clutter(@"D:\Steam\steamapps\common\game\icon.png", false), "an app's folder on D:");
+    True(!Places.Clutter(@"D:\Steamy\notes.txt", false), "not a folder that only starts the same");
+    True(!Places.Clutter(Path.Combine(home, "Desktop", "essay.docx"), false), "a program kept on the Desktop doesn't make the Desktop a program's folder");
+    True(!Places.Clutter(@"D:\Projects\Handoff\README.md", false), "only the program's own folder, not the project around it");
+    True(Places.Clutter(@"C:\Program Files\App\readme.txt", false), "Program Files");
+    True(Places.Clutter(Path.Combine(home, ".claude", "skills", "notes.md"), false), "a tool's dot folder in the user folder");
+    True(Places.Clutter(@"D:\WindowsApps\Some.App_1.0_x64__abc\logo.png", false), "Store apps on D:");
+    True(Places.Clutter(@"D:\Docs\strings.mui", false), "a machine file");
+    True(Places.Clutter(@"D:\WeChat_Files\msg\attach\080c706650fe30edb6f7ec4ea510666c", true), "a name a machine made");
+    True(Places.Clutter(@"D:\x\{8E3EF5A2-585E-453B-B16C-B46E05A62DAC}.txt", false), "a GUID");
+    True(!Places.Clutter(@"D:\Pictures\Screenshot 2026-12-05 125618.png", false), "a screenshot's date isn't a machine's name");
+    True(Places.Clutter(Path.Combine(Path.GetDirectoryName(home)!, "SomeoneElse", "Desktop", "x.txt"), false), "another account's folder");
+    True(!Places.Clutter(Path.Combine(Path.GetDirectoryName(home)!, "Public", "Documents", "x.txt"), false), "but not Public");
+    True(Places.Clutter(@"D:\App\Cache\notes.txt", false), "a cache folder");
+    True(!Places.Clutter(@"D:\Notes\cachet.txt", false), "not a name that only contains cache");
+    True(!Places.Clutter(@"D:\School\HW 25.10.20 syn.pdf", false), "homework");
+});
+Test("always kept: in Gu's own or put-first folders, or opened", () =>
+{
+    Places.SetApps(new[] { new AppEntry("Steam", "Steam", @"D:\Steam\Steam.exe") });
+    Settings settings = new() { Boost = new() { @"D:\Steam\screenshots" } };
+    Hit inDownloads = new("notes.txt", Path.Combine(Launchpad.Search.Ranker.DownloadsFolder, "Cache"), false, DateTime.Now.AddYears(-1), 0);
+    True(!Ranker.Score(inDownloads, "notes", settings).Clutter, "in Downloads, even in a folder named Cache");
+    True(!Ranker.Score(new Hit("shot.png", @"D:\Steam\screenshots", false, DateTime.Now.AddYears(-1), 0), "shot", settings).Clutter, "in a put-first folder");
+    True(Ranker.Score(new Hit("shot.png", @"D:\Steam\logs", false, DateTime.Now.AddYears(-1), 0), "shot", settings).Clutter, "in Steam's own folder");
+    True(!Ranker.Score(new Hit("shot.png", @"D:\Steam\logs", false, DateTime.Now.AddYears(-1), 3), "shot", settings).Clutter, "unless Everything counted it opened");
+});
+Test("the first rows leave clutter out and keep Show more; nothing but clutter is shown only when nothing else is found", () =>
+{
+    static Ranked Row(int n, bool clutter) => new(new Hit($"f{n}", @"D:\x", false, DateTime.Now, 0), 100 - n, 0, 0, 0, 0, false, clutter);
+    List<Ranked> mixed = Enumerable.Range(0, 30).Select(n => Row(n, n % 3 == 0)).ToList();
+    List<Ranked> first = Ranker.FirstOf(mixed, _ => true, () => false);
+    Is(Ranker.FirstRows + 1, first.Count, "fifteen rows and one more");
+    True(first.All(r => !r.Clutter), "no clutter among them");
+    List<Ranked> few = Ranker.FirstOf(Enumerable.Range(0, 6).Select(n => Row(n, n % 2 == 0)).ToList(), _ => true, () => false);
+    Is("False False False True", string.Join(" ", few.Select(r => r.Clutter)), "three rows, then one clutter row for Show more");
+    Is(3, Ranker.FirstShown(few), "only the three are shown first");
+    Is(3, Ranker.ForBar(few).Count, "nor does the bar show it");
+    List<Ranked> only = Ranker.FirstOf(Enumerable.Range(0, 4).Select(n => Row(n, true)).ToList(), _ => true, () => false);
+    Is(4, only.Count, "nothing but clutter");
+    Is(4, Ranker.FirstShown(only), "is shown");
+    Is(4, Ranker.ForBar(only).Count, "in the bar too");
+    Is(0, Ranker.FirstShown(only, othersFound: true), "but not when the Launchpad found something: pwsh finds PowerShell 7, not its files");
+    Is(0, Ranker.ForBar(only, othersFound: true).Count, "nor in the bar");
 });
 
 Console.WriteLine("Edge cases (4 Dec 2026)");

@@ -4,7 +4,11 @@ namespace Launchpad.Search;
 
 /// <summary>A This PC result with its score, part by part, for the Alt breakdown.</summary>
 /// <param name="Rare">In a folder rarely opened (Program Files, AppData, a build folder) or of a junk kind (.dll, .log).</param>
-public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind, bool Rare = false)
+/// <param name="Clutter">
+/// In a place or of a kind Gu would never open from a search (see <see cref="Places"/>), and neither opened nor in
+/// Gu's own folders: left out of the first rows, listed after the rest under Show more (Gu, 6 Dec 2026).
+/// </param>
+public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind, bool Rare = false, bool Clutter = false)
 {
     public double Bracket => Math.Max(0.1, 1 + You + Recent + Place + Kind);
     public double Score => Match * Bracket;
@@ -133,11 +137,13 @@ internal static class Ranker
     private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     /// <summary>Where Windows is, asked rather than taken to be C:\Windows.</summary>
     private static readonly string WindowsFolder = Environment.GetFolderPath(Environment.SpecialFolder.Windows) is { Length: > 0 } w ? w : @"C:\Windows";
+    /// <summary>The Downloads folder, wherever it was moved to.</summary>
+    internal static readonly string DownloadsFolder = Downloads();
     private static readonly string[] HomeFolders =
     {
         Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-        Downloads(),
+        DownloadsFolder,
         Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
     };
 
@@ -262,20 +268,57 @@ internal static class Ranker
             {
                 for (int i = Interlocked.Increment(ref next); i < keep.Length && !stale(); i = Interlocked.Increment(ref next)) keep[i] = Keep(ranked[i]);
             }))).ConfigureAwait(false);
-            return ranked.Where((_, i) => keep[i]).ToList();
+            // Clutter after the rest, each in its order (OrderBy keeps it).
+            return ranked.Where((_, i) => keep[i]).OrderBy(r => r.Clutter).ToList();
         }
-        // From the top until the rows are full: a few disk lookups (about 2 ms), not one for each of up
-        // to 800 candidates.
-        List<Ranked> kept = new(FirstRows + 1);
+        return FirstOf(ranked, Keep, stale);
+    }
+
+    /// <summary>
+    /// The first rows, best first: up to <see cref="FirstRows"/> and one more, so Show more knows there are
+    /// more, leaving out clutter (see <see cref="Ranked.Clutter"/>). When some was left out and the rows aren't
+    /// full, one clutter row follows them, which the Launchpad and the bar never show among the first rows
+    /// (see <see cref="FirstShown"/>, <see cref="ForBar"/>), so Show more stays. When nothing but clutter is
+    /// found, it is the first rows, as before 6 Dec 2026. From the top until the rows are full: a few disk
+    /// lookups (<paramref name="keep"/>, about 2 ms), not one for each of up to 800 candidates.
+    /// </summary>
+    internal static List<Ranked> FirstOf(IEnumerable<Ranked> ranked, Func<Ranked, bool> keep, Func<bool> stale)
+    {
+        List<Ranked> rows = new(FirstRows + 1), clutter = new(FirstRows + 1);
         foreach (Ranked r in ranked)
         {
             if (stale()) return new();
-            if (!Keep(r)) continue;
-            kept.Add(r);
-            if (kept.Count > FirstRows) break;
+            if (r.Clutter)
+            {
+                // All the first rows while nothing else is found; one, to keep Show more, once something is.
+                if (clutter.Count < (rows.Count == 0 ? FirstRows + 1 : 1) && keep(r)) clutter.Add(r);
+                continue;
+            }
+            if (!keep(r)) continue;
+            rows.Add(r);
+            if (rows.Count > FirstRows) break;
         }
-        return kept;
+        if (rows.Count == 0) return clutter;
+        if (rows.Count <= FirstRows && clutter.Count > 0) rows.Add(clutter[0]);
+        return rows;
     }
+
+    /// <summary>
+    /// How many of the first rows the Launchpad shows before Show more: those before the clutter; none when
+    /// there are only clutter rows and <paramref name="othersFound"/> (the Launchpad's items matched: "pwsh"
+    /// finds PowerShell 7, not its files); the clutter itself only when nothing at all was found.
+    /// </summary>
+    public static int FirstShown(IReadOnlyList<Ranked> rows, bool othersFound = false)
+    {
+        int before = 0;
+        while (before < rows.Count && !rows[before].Clutter) before++;
+        if (before > 0) return Math.Min(before, FirstRows);
+        return othersFound ? 0 : Math.Min(rows.Count, FirstRows);
+    }
+
+    /// <summary>The rows the search bar may show: all but the clutter; the clutter only when nothing at all was found (no item, no Settings page).</summary>
+    public static List<Ranked> ForBar(List<Ranked> rows, bool othersFound = false) =>
+        rows.Any(r => !r.Clutter) ? rows.Where(r => !r.Clutter).ToList() : othersFound ? new() : rows;
 
     /// <summary>
     /// False for a hidden or system file or folder, and for one that is gone; true when its attributes
@@ -332,7 +375,9 @@ internal static class Ranker
         string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
         if (hit.IsFolder || GoodKinds.Contains(ext)) kind = 0.2;
         else if (JunkKinds.Contains(ext)) kind = -0.4;
-        return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0);
+        // Opened, or in Gu's own or put-first folders: always kept, wherever it is.
+        bool kept = you > 0 || recent >= 0.6 || Places.Own.Concat(boost).Any(f => Under(full, f));
+        return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0, !kept && Places.Clutter(full, hit.IsFolder));
     }
 
     private static bool Under(string path, string folder) =>

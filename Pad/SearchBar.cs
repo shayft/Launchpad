@@ -502,8 +502,10 @@ internal sealed partial class SearchBar : Window
     {
         // What matches properly first, then the guesses, then This PC rows from places rarely opened; the
         // Launchpad's best guess keeps a row when nothing of it matches properly (see BarRows).
+        // Files Gu would never open stay out unless nothing at all was found (see Places).
+        List<Ranked> files = Ranker.ForBar(_pcFound, _local.Count > 0 || _settings.Count > 0);
         List<BarRows.Row> order = BarRows.Arrange(MaxRows, _web != null, _localProper, _local.Count, _settingsProper, _settings.Count,
-            _pcFound.Select(r => r.Weak).ToList(), _pc.Running);
+            files.Select(r => r.Weak).ToList(), _pc.Running && _pcFound.Count == 0);
         _targets.Clear();
         foreach (BarRows.Row row in order)
         {
@@ -512,7 +514,7 @@ internal sealed partial class SearchBar : Window
                 BarRows.From.Web => new WebSearch(_web!),
                 BarRows.From.Local => _local[row.Index],
                 BarRows.From.Settings => _settings[row.Index],
-                _ => _pcFound[row.Index],
+                _ => files[row.Index],
             });
         }
         for (int i = 0; i < _targets.Count; i++)
