@@ -157,6 +157,50 @@ internal static class Places
         return MachineMade(isFolder ? name : Path.GetFileNameWithoutExtension(name));
     }
 
+    /// <summary>Kinds of file only programs read: no one opens one by hand (8 Dec 2026).</summary>
+    private static readonly HashSet<string> NeverKinds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".sys", ".mui", ".mun", ".pri", ".lib", ".a", ".pdb", ".pyc", ".pyd", ".pyo", ".winmd", ".cat", ".etl", ".pf", ".ldb",
+        ".tlog", ".ilk", ".exp", ".ipch", ".pch", ".tmp", ".node", ".manifest", ".admx", ".adml", ".mo", ".qm",
+    };
+
+    /// <summary>Folders, anywhere, whose insides only programs read: browsers' and apps' storage, code's packages, Windows' own.</summary>
+    private static readonly HashSet<string> NeverSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "$Recycle.Bin", "System Volume Information", "$WinREAgent", "$SysReset", "$Windows.~BT", "$Windows.~WS", "WinSxS", "DriverStore",
+        "IndexedDB", "Local Storage", "Session Storage", "Service Worker", "CacheStorage", "Cache", "Code Cache", "Cache_Data", "GPUCache",
+        "GrShaderCache", "ShaderCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "blob_storage", "INetCache", "WebCache",
+        "Crashpad", "CrashDumps", ".tmp", "node_modules", "site-packages", "dist-packages", "__pycache__", ".git", ".svn", ".hg",
+    };
+
+    /// <summary>Windows' own folders no one opens anything in (System32 itself isn't one: cmd, notepad and the hosts file are there).</summary>
+    private static readonly string[] WindowsInsides = new[]
+    {
+        "WinSxS", "Installer", "assembly", "servicing", "SoftwareDistribution", "Prefetch", "SysWOW64", "SystemApps", "INF", "Temp",
+        "Microsoft.NET", "LiveKernelReports", @"System32\DriverStore", @"System32\catroot", @"System32\catroot2", @"System32\config",
+    }.Select(f => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows) is { Length: > 0 } w ? w : @"C:\Windows", f)).ToArray();
+
+    /// <summary>
+    /// Whether a file or folder is one Gu will never open (Gu, 8 Dec 2026: "100% sure"), so the search bar never
+    /// lists it, even if it was opened once or nothing else is found; This PC in the Launchpad still does. Only
+    /// what is certain: the machine's own kinds of file (.dll, .mui, .pdb…), anything inside browsers' and apps'
+    /// storage (IndexedDB, Cache…), code's packages (node_modules, site-packages, .git) and Windows' insides
+    /// (WinSxS, Installer, SysWOW64…), and names a machine made (a GUID, a long run of hex digits) outside Gu's
+    /// own folders. Not Program Files, AppData or logs, which <see cref="Clutter"/> keeps back without hiding.
+    /// </summary>
+    public static bool Never(string fullPath, bool isFolder)
+    {
+        string path = fullPath.TrimEnd('\\');
+        string name = Path.GetFileName(path);
+        if (!isFolder && NeverKinds.Contains(Path.GetExtension(name))) return true;
+        string[] parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        // The folders it is in, not its own name: a folder called Cache can still be found.
+        for (int i = 1; i < parts.Length - 1; i++)
+            if (NeverSegments.Contains(parts[i])) return true;
+        if (WindowsInsides.Any(f => Under(path, f))) return true;
+        return !Own.Any(f => Under(path, f)) && MachineMade(isFolder ? name : Path.GetFileNameWithoutExtension(name));
+    }
+
     /// <summary>What <see cref="LooksLikeProgram"/> found for each folder, until the apps are read again.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Looked = new(StringComparer.OrdinalIgnoreCase);
 

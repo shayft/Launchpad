@@ -17,6 +17,7 @@ internal sealed class PcQuery
     private readonly Func<Settings> _settings;
     private readonly Func<IReadOnlySet<string>?> _above;
     private readonly string _name;
+    private readonly bool _bar;
     private DispatcherQueueTimer? _timer;
     private string _text = "";
     /// <summary>When the text changed (milliseconds since Windows started), and how long Everything had loaded by then: for the log.</summary>
@@ -24,8 +25,10 @@ internal sealed class PcQuery
 
     /// <param name="above">What the caller already shows above, left out of the rows.</param>
     /// <param name="name">Who asks, for the log.</param>
-    public PcQuery(DispatcherQueue ui, Func<Settings> settings, Func<IReadOnlySet<string>?> above, string name)
+    /// <param name="bar">The search bar asks: files no one opens by hand are left out (see <see cref="Places.Never"/>).</param>
+    public PcQuery(DispatcherQueue ui, Func<Settings> settings, Func<IReadOnlySet<string>?> above, string name, bool bar = false)
     {
+        _bar = bar;
         _ui = ui;
         _settings = settings;
         _above = above;
@@ -120,7 +123,7 @@ internal sealed class PcQuery
                 Answered?.Invoke(Everything.ExePath() == null ? "NotInstalled" : "NotRunning", null);
                 return;
             }
-            Task<List<Ranked>?> search = Ranker.SearchAsync(text, _settings(), () => version != Version, _above());
+            Task<List<Ranked>?> search = Ranker.SearchAsync(text, _settings(), () => version != Version, _above(), bar: _bar);
             // Rows of the text before stay until the new ones come, but not for long: a line says it works.
             if (await Task.WhenAny(search, Task.Delay(400)) != search && version == Version) Answered?.Invoke("Loading", null);
             List<Ranked>? found = await search;

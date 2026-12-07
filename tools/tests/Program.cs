@@ -198,7 +198,7 @@ if (args.Length == 2 && args[0] == "--search")
     catch (Exception)
     {
     }
-    int first = 0, total = 0, barFirst = 0;
+    int first = 0, total = 0, barFirst = 0, barInView = 0;
     foreach (string line in File.ReadAllLines(args[1]).Where(l => l.Contains('|')))
     {
         string[] f = line.Split('|');
@@ -208,23 +208,28 @@ if (args.Length == 2 && args[0] == "--search")
         total++;
         Console.WriteLine($"{(ok ? "ok  " : "MISS")} {f[0],-14} {string.Join(", ", found.Take(3).Select((i, n) => i.Name + (n < proper ? "" : " (guess)")))}");
         // The bar's rows, as SearchBar.Render lays them out.
-        List<Item> local = LocalSearch.Find(pc, f[0], 6, out int localProper, folders: false);
-        List<Launchpad.Search.SettingsPages.Page> pages = Launchpad.Search.SettingsPages.Find(f[0], 3, out int pagesProper);
-        HashSet<string> above = new(local.Where(i => i.Path != null).Select(i => i.Path!), StringComparer.OrdinalIgnoreCase);
-        List<Ranked> files = Ranker.ForBar(Ranker.SearchAsync(f[0], asked, () => false, above).GetAwaiter().GetResult() ?? new(), local.Count > 0 || pages.Count > 0);
-        List<string> bar = BarRows.Arrange(6, true, localProper, local.Count, pagesProper, pages.Count, files.Select(r => r.Weak).ToList(), false)
-            .Where(r => r.Source != BarRows.From.Web)
+        List<LocalSearch.Found> local = LocalSearch.Weighed(pc, f[0], 12, folders: false);
+        List<Launchpad.Search.SettingsPages.Found> pages = Launchpad.Search.SettingsPages.Weighed(f[0], 5);
+        HashSet<string> above = new(local.Where(l => l.Item.Path != null).Select(l => l.Item.Path!), StringComparer.OrdinalIgnoreCase);
+        List<Ranked> files = Ranker.ForBar(Ranker.SearchAsync(f[0], asked, () => false, above, bar: true).GetAwaiter().GetResult() ?? new(), local.Count > 0 || pages.Count > 0);
+        List<BarRows.Candidate> candidates = new();
+        for (int i = 0; i < local.Count; i++) candidates.Add(new(BarRows.From.Local, i, local[i].Match, local[i].Use));
+        for (int i = 0; i < pages.Count; i++) candidates.Add(new(BarRows.From.Settings, i, pages[i].Match, pages[i].Use));
+        for (int i = 0; i < files.Count; i++) candidates.Add(new(BarRows.From.Pc, i, files[i].Match, files[i].You + files[i].Recent, files[i].Weak, files[i].Clutter));
+        List<(string Name, string Shown)> bar = BarRows.Order(false, candidates)
             .Select(r => r.Source switch
             {
-                BarRows.From.Local => local[r.Index].Name + (r.Index < localProper ? "" : " (guess)"),
-                BarRows.From.Settings => "Settings: " + pages[r.Index].En + (r.Index < pagesProper ? "" : " (guess)"),
-                _ => "file: " + files[r.Index].Hit.Name + (files[r.Index].Weak ? " (rare place)" : ""),
+                BarRows.From.Local => (local[r.Index].Item.Name, local[r.Index].Item.Name + (local[r.Index].Match >= Match.Proper ? "" : " (guess)")),
+                BarRows.From.Settings => (pages[r.Index].Page.Name, "Settings: " + pages[r.Index].Page.En + (pages[r.Index].Match >= Match.Proper ? "" : " (guess)")),
+                _ => (files[r.Index].Hit.Name, "file: " + files[r.Index].Hit.Name + (files[r.Index].Clutter ? " (left out)" : files[r.Index].Weak ? " (rare place)" : "")),
             }).ToList();
-        bool barOk = bar.Count > 0 && bar[0].Replace(" (guess)", "") == f[1];
+        int at = bar.FindIndex(b => b.Name == f[1] || b.Shown == "Settings: " + f[1]);
+        bool barOk = at == 0;
         barFirst += barOk ? 1 : 0;
-        Console.WriteLine($"     bar {(barOk ? "ok  " : "MISS")} {string.Join(" | ", bar)}");
+        barInView += at >= 0 && at < BarRows.InView ? 1 : 0;
+        Console.WriteLine($"     bar {(barOk ? "ok  " : "MISS")} {(at < 0 ? "not listed" : $"row {at + 1}")} of {bar.Count}: {string.Join(" | ", bar.Take(BarRows.InView).Select(b => b.Shown))}{(bar.Count > BarRows.InView ? $" | ... {bar.Count - BarRows.InView} more" : "")}");
     }
-    Console.WriteLine($"in the search bar: {barFirst} of {total} first, after the web search{(Everything.IsRunning ? "" : " (Everything isn't running: no files)")}");
+    Console.WriteLine($"in the search bar: {barFirst} of {total} first, {barInView} in view, after the web search{(Everything.IsRunning ? "" : " (Everything isn't running: no files)")}");
     // Everyday short searches: the first result as the name alone ranked it before other names and loose matches.
     string[] everyday = { "se", "po", "wi", "mi", "no", "ca", "te", "gi", "vi", "of", "st", "ph", "ch", "ws", "py",
         "set", "pow", "win", "mic", "not", "cal", "ter", "git", "vis", "off", "sto", "pho", "cha", "wsl", "pyt" };
@@ -877,13 +882,41 @@ Test("the starts of a name's words count as its initials do: vscode, vstudio; no
     Is(0.0, Score("bizhi", "鼠标指针"), "not bi(ao) zhi in pinyin");
     Is(0.0, Score("taskmgr", "Task Manager"), "letters from inside a word stay a guess");
 });
-Test("the bar keeps a row for the Launchpad's best guess, and rare files go below it", () =>
+Test("the bar's rows go from the surest down: how the name matched, the Launchpad's items two steps surer and Settings one; rare places, left-out ones last", () =>
 {
     static string Rows(List<BarRows.Row> rows) => string.Join(" ", rows.Select(r => r.Source.ToString()[0] + r.Index.ToString()));
-    Is("W0 P0 P1 P2 P3 L0", Rows(BarRows.Arrange(6, true, 0, 1, 0, 0, new[] { false, false, false, false, false }, false)), "five files and one guess");
-    Is("W0 P2 L0 L1 P0 P1", Rows(BarRows.Arrange(6, true, 0, 2, 0, 0, new[] { true, true, false }, false)), "rare files after the guesses");
-    Is("W0 L0 L1 S0 P0 P1", Rows(BarRows.Arrange(6, true, 3, 3, 1, 1, new[] { false, false, false }, false)), "as before with neither");
-    Is("W0 L0", Rows(BarRows.Arrange(6, true, 0, 1, 0, 0, Array.Empty<bool>(), true)), "while This PC's answer comes");
+    BarRows.Candidate[] found =
+    {
+        new(BarRows.From.Local, 0, 70, 0), new(BarRows.From.Settings, 0, 70, 0), new(BarRows.From.Pc, 0, 85, 0), new(BarRows.From.Pc, 1, 110, 0),
+        new(BarRows.From.Local, 1, 25, 0), new(BarRows.From.Pc, 2, 85, 0, Weak: true), new(BarRows.From.Pc, 3, 110, 0, Clutter: true),
+    };
+    Is("W0 L0 P1 S0 P0 L1 P2 P3", Rows(BarRows.Order(true, found)), "an app by a word's start with a file named exactly; a guess at an app above rare places");
+    // Equally sure: the Launchpad's items, then Settings pages, then This PC; then use, which only orders equals.
+    Is("L1 L0 S0 P0", Rows(BarRows.Order(false, new BarRows.Candidate[] { new(BarRows.From.Pc, 0, 82, 5), new(BarRows.From.Settings, 0, 82, 0), new(BarRows.From.Local, 0, 82, 0), new(BarRows.From.Local, 1, 81, 0.3) })), "equals");
+    Is(1 + BarRows.Most, BarRows.Order(true, Enumerable.Range(0, 40).Select(i => new BarRows.Candidate(BarRows.From.Pc, i, 80, 0))).Count, "at most 30 results and the web search");
+    // Enter: the web search when nothing listed is sure (only rare places), the top result otherwise.
+    Is(0, BarRows.Chosen(2, true, top: true, -1, moved: false, sure: false), "nothing sure: the web search");
+    Is(1, BarRows.Chosen(2, true, top: true, -1, moved: false, sure: true), "something sure: the top result");
+    True(BarRows.Sure(new(BarRows.From.Local, 0, 14, 0)), "a guess at an app's name is sure enough (chorme)");
+    True(!BarRows.Sure(new(BarRows.From.Pc, 0, 85, 0, Weak: true)), "a file from a place rarely opened isn't");
+});
+Test("files no one opens by hand are never in the search bar; programs, the hosts file and Gu's own files are", () =>
+{
+    string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+    True(Places.Never(Path.Combine(windows, @"System32\ntdll.dll"), false) && Places.Never(@"D:\MinGW64\lib\libntdll.a", false), "a .dll, a .a");
+    True(Places.Never(@"C:\Users\x\.codex\.tmp\plugins\unity", true), "a tool's temp folder");
+    True(Places.Never(@"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\IndexedDB\https_www.luogu.com.cn_0.indexeddb.leveldb", true), "a browser's storage");
+    True(Places.Never(@"D:\Projects\app\node_modules\left-pad\README.md", false), "code's packages");
+    True(Places.Never(Path.Combine(windows, @"WinSxS\amd64_notepad\notepad.exe"), false), "Windows' insides");
+    True(Places.Never(@"D:\Games\Cache\a.png", false) && !Places.Never(@"D:\Games\Cache", true), "inside a Cache folder, not the folder itself");
+    True(Places.Never(@"D:\x\3f2504e0-4f89-11d3-9a0c-0305e82c3301.txt", false), "a name a machine made");
+    True(!Places.Never(Path.Combine(Places.Own[0], "3f2504e0-4f89-11d3-9a0c-0305e82c3301.txt"), false), "not in Gu's own folders");
+    True(!Places.Never(Path.Combine(windows, @"System32\drivers\etc\hosts"), false), "the hosts file");
+    True(!Places.Never(Path.Combine(windows, @"System32\cmd.exe"), false), "System32's programs");
+    True(!Places.Never(@"C:\Program Files\App\app.exe", false), "Program Files is held back, not hidden");
+    True(!Places.Never(Path.Combine(Places.Own[0], "report.docx"), false), "a document");
+    Hit hit = new("ntdll.dll", Path.Combine(windows, "System32"), false, DateTime.Now, 0);
+    Is(0, Ranker.ForBar(new List<Ranked> { new(hit, 110, 0.5, 0, 0, 0, Never: true) }).Count, "not even opened once, with nothing else found");
 });
 Test("a This PC row is weak when rare or matched only inside a word, and never opened", () =>
 {
@@ -1343,25 +1376,26 @@ Test("the search bar's web search: Google, with what was typed kept whole (space
 Test("Enter on the web search waits for This PC when nothing else is listed yet, so a file on its way opens instead of Google", () =>
 {
     // Typed, nothing of the Launchpad's: only the web search while This PC is on its way, chosen.
-    var rows = BarRows.Arrange(6, true, 0, 0, 0, 0, Array.Empty<bool>(), pcComing: true);
+    BarRows.Candidate file = new(BarRows.From.Pc, 0, 85, 0), app = new(BarRows.From.Local, 0, 85, 0);
+    var rows = BarRows.Order(true, Array.Empty<BarRows.Candidate>());
     Is(1, rows.Count, "rows while This PC is on its way");
     int chosen = BarRows.Chosen(rows.Count, true, top: true, -1, moved: false);
     Is(0, chosen, "the web search, the one row, is chosen");
     True(BarRows.EnterWaits(rows[chosen].Source == BarRows.From.Web, moved: false, pcComing: true), "Enter waits for This PC");
     // This PC answers with a file: the file is chosen, and the waiting Enter opens it.
-    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, new[] { false }, pcComing: false);
+    rows = BarRows.Order(true, new[] { file });
     chosen = BarRows.Chosen(rows.Count, true, top: false, chosen, moved: false);
     Is(BarRows.From.Pc, rows[chosen].Source, "the file that came is chosen");
     // This PC answers with nothing: the web search stays chosen, and Enter searches.
-    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, Array.Empty<bool>(), pcComing: false);
+    rows = BarRows.Order(true, Array.Empty<BarRows.Candidate>());
     Is(0, BarRows.Chosen(rows.Count, true, top: false, 0, moved: false), "still the web search");
     True(!BarRows.EnterWaits(true, moved: false, pcComing: false), "This PC answered: Enter searches");
     // Up or a click chose it: Enter searches at once, and This PC's rows coming don't take the choice away.
     True(!BarRows.EnterWaits(true, moved: true, pcComing: true), "chosen by hand: no wait");
-    rows = BarRows.Arrange(6, true, 0, 0, 0, 0, new[] { false }, pcComing: false);
+    rows = BarRows.Order(true, new[] { file });
     Is(0, BarRows.Chosen(rows.Count, true, top: false, 0, moved: true), "chosen by hand stays");
     // Something of the Launchpad's is listed: it is chosen, not the web search.
-    rows = BarRows.Arrange(6, true, 1, 1, 0, 0, Array.Empty<bool>(), pcComing: true);
+    rows = BarRows.Order(true, new[] { app });
     Is(BarRows.From.Local, rows[BarRows.Chosen(rows.Count, true, top: true, -1, moved: false)].Source, "the app is chosen");
 });
 Test("Store apps' command names: a folder that can't be read loses only its own app's names", () =>

@@ -37,24 +37,41 @@ internal static partial class SettingsPages
     /// <param name="proper">How many of the pages returned, from the first, match properly; the rest are loose.</param>
     public static List<Page> Find(string typed, int most, out int proper)
     {
-        proper = 0;
+        List<Found> found = Weighed(typed, most);
+        proper = found.Count(h => h.Proper);
+        return found.Select(h => h.Page).ToList();
+    }
+
+    /// <summary>Whether the text is one or more of the words, whole and in a row, whatever the case.</summary>
+    private static bool WholeWord(string q, string words) =>
+        (" " + words + " ").Contains(" " + string.Join(' ', q.Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A page found, with how well it matched (<see cref="Match"/>'s scale, a word's at 0.8) and how much it was used for this.</summary>
+    public readonly record struct Found(Page Page, double Match, double Use, bool Proper);
+
+    /// <summary>As <see cref="Find(string, int, out int)"/>, each with its match and use, for the search bar's one order (see BarRows).</summary>
+    public static List<Found> Weighed(string typed, int most)
+    {
         string q = typed.Trim();
         if (q.Length < 2 && !q.Any(NameKey.IsChinese)) return new();
         _keys ??= List.Select(p => (p, NameKey.Of(p.En, false, pinyin: false), NameKey.WithPinyin(p.Zh, Pinyin), NameKey.WithPinyin(p.Words, Pinyin))).ToList();
-        List<(Page Page, bool Proper, double Score)> hits = new();
+        List<(Found Hit, double Score)> hits = new();
         foreach ((Page page, NameKey en, NameKey zh, NameKey words) in _keys)
         {
             double name = Math.Max(Match.Score(q, en), Match.Score(q, zh));
             if (name < 50) name = 0;
             double word = Match.Score(q, words);
             word = word < 65 ? 0 : 0.8 * word;
+            // One of its words typed whole ("bluetooth", "wallpaper", "dark mode") is as sure as its name's start:
+            // the words are chosen by hand (8 Dec 2026; counted from a word's start, they came after files so named).
+            if (WholeWord(q, page.Words)) word = Math.Max(word, 85);
             double best = Math.Max(name, word);
             bool loose = best == 0;
             if (loose) best = Math.Max(Math.Max(Match.Loose(q, en), Match.Loose(q, zh)), Match.Loose(q, words, inOrder: false));
-            if (best > 0) hits.Add((page, !loose || Usage.Searched(page.Key, q), best * (1 + Usage.You(page.Key, q))));
+            if (best <= 0) continue;
+            double use = Usage.You(page.Key, q);
+            hits.Add((new Found(page, best, use, !loose || Usage.Searched(page.Key, q)), best * (1 + use)));
         }
-        List<(Page Page, bool Proper, double Score)> found = hits.OrderByDescending(h => h.Proper).ThenByDescending(h => h.Score).Take(most).ToList();
-        proper = found.Count(h => h.Proper);
-        return found.Select(h => h.Page).ToList();
+        return hits.OrderByDescending(h => h.Hit.Proper).ThenByDescending(h => h.Score).Take(most).Select(h => h.Hit).ToList();
     }
 }

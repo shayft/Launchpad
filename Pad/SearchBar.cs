@@ -22,10 +22,12 @@ namespace Launchpad.Pad;
 /// <summary>
 /// The search bar (Gu, 4 Dec 2026): Left Alt tapped twice, or a shortcut of its own, opens a field in
 /// the upper middle of the screen over whatever is in front, and what is typed finds the Launchpad's
-/// items first, then This PC, matched and ranked as in the Launchpad's own search. It is the design
-/// system's Launcher: 600 wide, a 52 field, up to six 44 rows with the kind of thing at the right,
-/// frosted glass. Its rows show no Enter key (Gu, 5 Dec 2026). On top, a row searches the web in Chrome
-/// for what was typed, not chosen unless nothing else is listed (Gu, 5 Dec 2026); Shift+Enter searches with it at once. Up and Down move, Enter opens,
+/// items, Windows Settings pages and This PC, in one order from the surest match down (see BarRows). It is
+/// the design system's Launcher: 600 wide, a 52 field, 44 rows with the kind of thing at the right, frosted
+/// glass. Its rows show no Enter key (Gu, 5 Dec 2026). On top, a row searches the web in Chrome for what was
+/// typed, chosen only when nothing else is listed or nothing listed is sure (Gu, 5 and 8 Dec 2026);
+/// Shift+Enter searches with it at once. Under it, six results in view and up to 30 by scrolling (Gu, 8 Dec
+/// 2026); files no one opens by hand are never listed (see Places.Never). Up and Down move, Enter opens,
 /// Ctrl+Enter opens the location in File Explorer, Esc clears and then closes; so do Left Alt twice
 /// again, a click elsewhere and opening something. The keyboard goes back to the window that had it.
 ///
@@ -44,7 +46,10 @@ namespace Launchpad.Pad;
 internal sealed partial class SearchBar : Window
 {
     private const double BarWidth = 600, FieldHeight = 52, RowHeight = 44, IconSize = 28;
-    private const int MaxRows = 6;
+    /// <summary>Rows made: the web search's and every result's (see BarRows).</summary>
+    private const int MaxRows = 1 + BarRows.Most;
+    /// <summary>Asked of the Launchpad's items and of Settings pages for each letter.</summary>
+    private const int LocalMost = 12, SettingsMost = 5;
     /// <summary>The edge's colours, as Windows takes them (0x00BBGGRR).</summary>
     private const int EdgeDark = 0x00606060, EdgeLight = 0x00B4B4B4;
     /// <summary>Windows' Settings app: its icon on the rows of Settings pages.</summary>
@@ -59,6 +64,16 @@ internal sealed partial class SearchBar : Window
     private readonly TextBox _query = new();
     private readonly Border _divider = new();
     private readonly StackPanel _list = new() { Padding = new Thickness(0, 2, 0, 2) };
+    /// <summary>The results under the web search's row: six in view, the rest by scrolling.</summary>
+    private readonly ScrollViewer _scroller = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        HorizontalScrollMode = ScrollMode.Disabled,
+        ZoomMode = ZoomMode.Disabled,
+        IsTabStop = false,
+    };
+    private readonly StackPanel _results = new();
     private readonly List<Row> _rows = new();
     /// <summary>The chosen row, or -1.</summary>
     private int _selected = -1;
@@ -71,10 +86,8 @@ internal sealed partial class SearchBar : Window
     private double _sizedScale;
     private SizeInt32 _frame;
     private readonly PcQuery _pc;
-    private List<Item> _local = new();
-    private List<SettingsPages.Page> _settings = new();
-    /// <summary>How many of <see cref="_local"/> and <see cref="_settings"/>, from the first, match properly; the rest are loose (letters in order, a slip).</summary>
-    private int _localProper, _settingsProper;
+    private List<LocalSearch.Found> _local = new();
+    private List<SettingsPages.Found> _settings = new();
     private List<Ranked> _pcFound = new();
     /// <summary>
     /// The text the top row searches the web for (Gu, 5 Dec 2026), or null with nothing typed. The row is
@@ -183,15 +196,18 @@ internal sealed partial class SearchBar : Window
         _divider.Visibility = Visibility.Collapsed;
         _body.Children.Add(_divider);
 
-        // Six rows, shown or not; the chosen one has the design's neutral highlight and accent bar.
+        // The web search's row, then the results in their scroller; shown or not, the chosen one with the design's
+        // neutral highlight and accent bar.
         _list.Visibility = Visibility.Collapsed;
         _body.Children.Add(_list);
         for (int i = 0; i < MaxRows; i++)
         {
             Row row = NewRow(i);
             _rows.Add(row);
-            _list.Children.Add(row.Item);
+            (i == 0 ? _list : _results).Children.Add(row.Item);
         }
+        _scroller.Content = _results;
+        _list.Children.Add(_scroller);
 
         // Thicker glass (Gu, 5 Dec 2026): a tint of the bar's own over Windows' glass, so a white page, a dark
         // window or a busy wallpaper behind changes its colour only a little and the text keeps its contrast.
@@ -442,7 +458,7 @@ internal sealed partial class SearchBar : Window
         _sizedScale = scale;
     }
 
-    private IReadOnlySet<string> Above() => new HashSet<string>(_local.Where(i => i.Path != null).Select(i => i.Path!), StringComparer.OrdinalIgnoreCase);
+    private IReadOnlySet<string> Above() => new HashSet<string>(_local.Where(f => f.Item.Path != null).Select(f => f.Item.Path!), StringComparer.OrdinalIgnoreCase);
 
     private void Search()
     {
@@ -453,7 +469,6 @@ internal sealed partial class SearchBar : Window
         {
             _local = new();
             _settings = new();
-            _localProper = _settingsProper = 0;
             _pcFound = new();
             _pcStale = false;
             _pc.Stop();
@@ -462,11 +477,8 @@ internal sealed partial class SearchBar : Window
             return;
         }
         // Not the Launchpad's own folders (the bar opens things), nor apps no longer installed.
-        List<Item> found = LocalSearch.Find(_board, text, MaxRows, out int proper, folders: false);
-        static bool Keep(Item i) => !(i.Missing && i.Kind == ItemKind.App);
-        _localProper = found.Take(proper).Count(Keep);
-        _local = found.Where(Keep).ToList();
-        _settings = SettingsPages.Find(text, 3, out _settingsProper);
+        _local = LocalSearch.Weighed(_board, text, LocalMost, folders: false).Where(f => !(f.Item.Missing && f.Item.Kind == ItemKind.App)).ToList();
+        _settings = SettingsPages.Weighed(text, SettingsMost);
         _pcStale = _pcFound.Count > 0;
         _textChanged = true;
         // Answers at once (with nothing) when This PC isn't asked: too short, or off.
@@ -516,20 +528,22 @@ internal sealed partial class SearchBar : Window
     /// <param name="top">Choose the top result (the first row below the web search's), or else keep the choice.</param>
     private void Render(bool top)
     {
-        // What matches properly first, then the guesses, then This PC rows from places rarely opened; the
-        // Launchpad's best guess keeps a row when nothing of it matches properly (see BarRows).
-        // Files Gu would never open stay out unless nothing at all was found (see Places).
+        // One order, surest first (see BarRows). Files no one opens by hand are never here; files Gu would never
+        // open only when nothing at all was found (see Places).
         List<Ranked> files = Ranker.ForBar(_pcFound, _local.Count > 0 || _settings.Count > 0);
-        List<BarRows.Row> order = BarRows.Arrange(MaxRows, _web != null, _localProper, _local.Count, _settingsProper, _settings.Count,
-            files.Select(r => r.Weak).ToList(), _pc.Running && _pcFound.Count == 0);
+        List<BarRows.Candidate> found = new(_local.Count + _settings.Count + files.Count);
+        for (int i = 0; i < _local.Count; i++) found.Add(new(BarRows.From.Local, i, _local[i].Match, _local[i].Use));
+        for (int i = 0; i < _settings.Count; i++) found.Add(new(BarRows.From.Settings, i, _settings[i].Match, _settings[i].Use));
+        for (int i = 0; i < files.Count; i++) found.Add(new(BarRows.From.Pc, i, files[i].Match, files[i].You + files[i].Recent, files[i].Weak, files[i].Clutter));
+        List<BarRows.Row> order = BarRows.Order(_web != null, found);
         _targets.Clear();
         foreach (BarRows.Row row in order)
         {
             _targets.Add(row.Source switch
             {
                 BarRows.From.Web => new WebSearch(_web!),
-                BarRows.From.Local => _local[row.Index],
-                BarRows.From.Settings => _settings[row.Index],
+                BarRows.From.Local => _local[row.Index].Item,
+                BarRows.From.Settings => _settings[row.Index].Page,
                 _ => files[row.Index],
             });
         }
@@ -547,11 +561,23 @@ internal sealed partial class SearchBar : Window
         }
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        // The web search is chosen only when nothing else is listed, or when Up put the choice there.
-        _selected = BarRows.Chosen(_targets.Count, _web != null, top, _selected, _moved);
+        // The web search is chosen when nothing else is listed or nothing listed is sure, or when Up put the choice there.
+        _selected = BarRows.Chosen(_targets.Count, _web != null, top, _selected, _moved, found.Any(BarRows.Sure));
         _textChanged = false;
         Mark();
-        if (IsOpen) SizeTo(_targets.Count);
+        _scroller.Height = Math.Clamp(_targets.Count - 1, 0, BarRows.InView) * RowHeight;
+        if (top) _scroller.ChangeView(null, 0, null, true);
+        else Reveal(_selected);
+        if (IsOpen) SizeTo(Math.Min(_targets.Count, 1 + BarRows.InView));
+    }
+
+    /// <summary>Scrolls the results, at once, so the chosen row is in view (the web search's row always is).</summary>
+    private void Reveal(int index)
+    {
+        if (index < 1) return;
+        double top = (index - 1) * RowHeight, bottom = top + RowHeight, view = BarRows.InView * RowHeight, at = _scroller.VerticalOffset;
+        if (top < at) _scroller.ChangeView(null, top, null, true);
+        else if (bottom > at + view) _scroller.ChangeView(null, bottom - view, null, true);
     }
 
     private void FillLocal(Row row, Item item)
@@ -713,6 +739,7 @@ internal sealed partial class SearchBar : Window
         if (index < 0 || index >= _targets.Count) return;
         _selected = index;
         Mark();
+        Reveal(index);
     }
 
     private void OnKey(object sender, KeyRoutedEventArgs e)
@@ -724,6 +751,13 @@ internal sealed partial class SearchBar : Window
                 if (_targets.Count == 0) return;
                 _moved = true;
                 Choose(Math.Clamp(_selected + (e.Key == VirtualKey.Down ? 1 : -1), 0, _targets.Count - 1));
+                break;
+            // A page of results at a time.
+            case VirtualKey.PageDown or VirtualKey.PageUp:
+                e.Handled = true;
+                if (_targets.Count == 0) return;
+                _moved = true;
+                Choose(Math.Clamp(_selected + (e.Key == VirtualKey.PageDown ? BarRows.InView : -BarRows.InView), 0, _targets.Count - 1));
                 break;
             case VirtualKey.Enter:
                 e.Handled = true;

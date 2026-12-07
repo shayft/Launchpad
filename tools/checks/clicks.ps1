@@ -829,7 +829,9 @@ try {
       $rows = Rows
       Check ($rows.Count -ge 2 -and $rows[0].Name -like '*: 999' -and -not $rows[0].Chosen -and $rows[1].Name -eq $last -and $rows[1].Chosen) "typing 999 lists a web search on top, not chosen, then '$last', chosen ($(($rows | ForEach-Object Name) -join ', '))"
       $grown = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
-      Check ([Math]::Abs($grown.Height - $box.Height - (1 + 4 + 44 * $rows.Count) * $scale) -le 3 -and $grown.Y -eq $box.Y) ("grown down by its rows: {0:N0} more for {1}" -f ($grown.Height - $box.Height), $rows.Count)
+      # The web search's row and up to six results in view (8 Dec 2026); more scroll.
+      $inView = [Math]::Min($rows.Count, 7)
+      Check ([Math]::Abs($grown.Height - $box.Height - (1 + 4 + 44 * $inView) * $scale) -le 3 -and $grown.Y -eq $box.Y) ("grown down by its rows: {0:N0} more for {1} in view" -f ($grown.Height - $box.Height), $inView)
       Key 0x1B; Nap 400
       Check ((BarIn) -and (Rows).Count -eq 0) 'Esc clears the field first'
       # A Windows Settings page by its pinyin: looked for by name, never opened.
@@ -896,6 +898,20 @@ try {
       $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('zqxjkwvqz'); Nap 1200
       $r = @(Rows)
       Check ($r.Count -eq 1 -and $r[0].Chosen) "with nothing else found, the web search is the one row and chosen ($(($r | ForEach-Object Name) -join ', '))"
+      # More than six results (8 Dec 2026): seven rows in view, the rest reached by Down and PageUp, the chosen one always in view.
+      $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('se'); Nap 1200
+      $bar = $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.BoundingRectangle
+      $r = @(Rows)
+      Check ($r.Count -ge 10 -and [Math]::Abs($bar.Height - $box.Height - (1 + 4 + 44 * 7) * $scale) -le 3) ("se: {0} rows, the bar {1:N0} taller for seven in view" -f $r.Count, ($bar.Height - $box.Height))
+      foreach ($i in 1..8) { Key 0x28; Nap 60 }
+      Nap 300; Shot 'bar-scrolled'
+      $chosen = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ListItem))) | Where-Object { $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected })
+      $c = if ($chosen.Count -eq 1) { $chosen[0].Current.BoundingRectangle } else { $null }
+      Check ($c -and $c.Y -ge $bar.Y -and $c.Y + $c.Height -le $bar.Y + $bar.Height + 2) ("Down eight times scrolls the ninth result into view: {0:N0} to {1:N0} inside {2:N0} to {3:N0}" -f $c.Y, ($c.Y + $c.Height), $bar.Y, ($bar.Y + $bar.Height))
+      Key 0x21; Nap 300
+      # In the bar's own order (rows scrolled out of view sit above it on screen, so not by height).
+      $r = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ListItem))) | ForEach-Object { [pscustomobject]@{ Name = $_.Current.Name; Chosen = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } })
+      Check ($r.Count -gt 4 -and $r[3].Chosen) "PageUp goes back six, to the third result ($(($r | Where-Object Chosen).Name), row $([array]::IndexOf(@($r | ForEach-Object Chosen), $true)))"
       Key 0x1B; Nap 300; Key 0x1B; Nap 500
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600

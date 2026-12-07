@@ -8,7 +8,8 @@ namespace Launchpad.Search;
 /// In a place or of a kind Gu would never open from a search (see <see cref="Places"/>), and neither opened nor in
 /// Gu's own folders: left out of the first rows, listed after the rest under Show more (Gu, 6 Dec 2026).
 /// </param>
-public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind, bool Rare = false, bool Clutter = false)
+/// <param name="Never">One no one opens by hand (see <see cref="Places.Never"/>): never in the search bar, opened or not; the Launchpad still lists it.</param>
+public sealed record Ranked(Hit Hit, double Match, double You, double Recent, double Place, double Kind, bool Rare = false, bool Clutter = false, bool Never = false)
 {
     public double Bracket => Math.Max(0.1, 1 + You + Recent + Place + Kind);
     public double Score => Match * Bracket;
@@ -203,7 +204,8 @@ internal static class Ranker
     /// </summary>
     /// <param name="skip">For the tests' --queries only: Everything's queries left out, one bit each, in the order below.</param>
     /// <param name="most">For the tests' --queries only: results asked of each query, instead of 200.</param>
-    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0, int most = 0)
+    /// <param name="bar">For the search bar: files no one opens by hand are left out (see <see cref="Places.Never"/>), so they take none of the rows.</param>
+    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0, int most = 0, bool bar = false)
     {
         int max = all ? 2000 : most > 0 ? most : 200;
         string words = Clean(typed);
@@ -255,7 +257,7 @@ internal static class Ranker
         foreach (Hit hit in pool.Values)
         {
             Ranked r = Score(hit, typed, boost);
-            if (r.Match > 0) ranked.Add(r);
+            if (r.Match > 0 && !(bar && r.Never)) ranked.Add(r);
         }
         // Ties go to the shorter path.
         ranked = ranked.OrderByDescending(r => r.Score).ThenBy(r => r.Hit.FullPath.Length).ToList();
@@ -321,9 +323,15 @@ internal static class Ranker
         return othersFound ? 0 : Math.Min(rows.Count, FirstRows);
     }
 
-    /// <summary>The rows the search bar may show: all but the clutter; the clutter only when nothing at all was found (no item, no Settings page).</summary>
-    public static List<Ranked> ForBar(List<Ranked> rows, bool othersFound = false) =>
-        rows.Any(r => !r.Clutter) ? rows.Where(r => !r.Clutter).ToList() : othersFound ? new() : rows;
+    /// <summary>
+    /// The rows the search bar may show: all but the clutter; the clutter only when nothing at all was found (no item, no Settings page).
+    /// Never those no one opens by hand (see <see cref="Places.Never"/>), whatever else is found.
+    /// </summary>
+    public static List<Ranked> ForBar(List<Ranked> rows, bool othersFound = false)
+    {
+        rows = rows.Where(r => !r.Never).ToList();
+        return rows.Any(r => !r.Clutter) ? rows.Where(r => !r.Clutter).ToList() : othersFound ? new() : rows;
+    }
 
     /// <summary>
     /// False for a hidden or system file or folder, and for one that is gone; true when its attributes
@@ -382,7 +390,7 @@ internal static class Ranker
         else if (JunkKinds.Contains(ext)) kind = -0.4;
         // Opened, or in Gu's own or put-first folders: always kept, wherever it is.
         bool kept = you > 0 || recent >= 0.6 || Places.Own.Concat(boost).Any(f => Under(full, f));
-        return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0, !kept && Places.Clutter(full, hit.IsFolder));
+        return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0, !kept && Places.Clutter(full, hit.IsFolder), Places.Never(full, hit.IsFolder));
     }
 
     private static bool Under(string path, string folder) =>
