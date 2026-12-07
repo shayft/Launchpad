@@ -1,9 +1,10 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Launchpad.Model;
 
 /// <summary>The parts of Windows' shell Launchpad talks to directly: shell items, their icons, launching and window messages.</summary>
-internal static class Native
+internal static partial class Native
 {
     public static readonly Guid BhidEnumItems = new("94f60519-2850-4924-aa5a-d15e84868039");
     public static readonly Guid IidShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
@@ -14,50 +15,50 @@ internal static class Native
     public const uint SigdnParentRelativeParsing = 0x80018001;
     public const uint SigdnFileSysPath = 0x80058000;
 
-    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IShellItem
+    // Generated COM (see Com): methods are listed in their order in Windows' own headers, up to the last one used.
+    // Interface pointers handed back come as nint and are wrapped with Com.Wrap, each its own wrapper, so one let go
+    // is never handed out again for another object at the same address.
+
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+    public partial interface IShellItem
     {
-        [PreserveSig] int BindToHandler(nint pbc, [In] ref Guid bhid, [In] ref Guid riid, out nint ppv);
-        [PreserveSig] int GetParent(out IShellItem ppsi);
+        [PreserveSig] int BindToHandler(nint pbc, ref Guid bhid, ref Guid riid, out nint ppv);
+        [PreserveSig] int GetParent(out nint ppsi);
         [PreserveSig] int GetDisplayName(uint sigdnName, out nint ppszName);
         [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
-        [PreserveSig] int Compare(IShellItem psi, uint hint, out int piOrder);
+        [PreserveSig] int Compare(nint psi, uint hint, out int piOrder);
     }
 
-    [ComImport, Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IShellItem2
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("7e9fb0d3-919f-4307-ab2e-9b1860310c93")]
+    public partial interface IShellItem2 : IShellItem
     {
-        [PreserveSig] int BindToHandler(nint pbc, [In] ref Guid bhid, [In] ref Guid riid, out nint ppv);
-        [PreserveSig] int GetParent(out IShellItem ppsi);
-        [PreserveSig] int GetDisplayName(uint sigdnName, out nint ppszName);
-        [PreserveSig] int GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
-        [PreserveSig] int Compare(IShellItem psi, uint hint, out int piOrder);
-        [PreserveSig] int GetPropertyStore(int flags, [In] ref Guid riid, out nint ppv);
-        [PreserveSig] int GetPropertyStoreWithCreateObject(int flags, nint punkCreateObject, [In] ref Guid riid, out nint ppv);
-        [PreserveSig] int GetPropertyStoreForKeys(nint rgKeys, uint cKeys, int flags, [In] ref Guid riid, out nint ppv);
-        [PreserveSig] int GetPropertyDescriptionList([In] ref PropertyKey keyType, [In] ref Guid riid, out nint ppv);
+        [PreserveSig] int GetPropertyStore(int flags, ref Guid riid, out nint ppv);
+        [PreserveSig] int GetPropertyStoreWithCreateObject(int flags, nint punkCreateObject, ref Guid riid, out nint ppv);
+        [PreserveSig] int GetPropertyStoreForKeys(nint rgKeys, uint cKeys, int flags, ref Guid riid, out nint ppv);
+        [PreserveSig] int GetPropertyDescriptionList(ref PropertyKey keyType, ref Guid riid, out nint ppv);
         [PreserveSig] int Update(nint pbc);
-        [PreserveSig] int GetProperty([In] ref PropertyKey key, nint ppropvar);
-        [PreserveSig] int GetCLSID([In] ref PropertyKey key, out Guid pclsid);
-        [PreserveSig] int GetFileTime([In] ref PropertyKey key, out long pft);
-        [PreserveSig] int GetInt32([In] ref PropertyKey key, out int pi);
-        [PreserveSig] int GetString([In] ref PropertyKey key, out nint ppsz);
-        [PreserveSig] int GetUInt32([In] ref PropertyKey key, out uint pui);
-        [PreserveSig] int GetUInt64([In] ref PropertyKey key, out ulong pull);
-        [PreserveSig] int GetBool([In] ref PropertyKey key, out int pf);
+        [PreserveSig] int GetProperty(ref PropertyKey key, nint ppropvar);
+        [PreserveSig] int GetCLSID(ref PropertyKey key, out Guid pclsid);
+        [PreserveSig] int GetFileTime(ref PropertyKey key, out long pft);
+        [PreserveSig] int GetInt32(ref PropertyKey key, out int pi);
+        [PreserveSig] int GetString(ref PropertyKey key, out nint ppsz);
+        [PreserveSig] int GetUInt32(ref PropertyKey key, out uint pui);
+        [PreserveSig] int GetUInt64(ref PropertyKey key, out ulong pull);
+        [PreserveSig] int GetBool(ref PropertyKey key, out int pf);
     }
 
-    [ComImport, Guid("70629033-e363-4a28-a567-0db78006e6d7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IEnumShellItems
+    [GeneratedComInterface, Guid("70629033-e363-4a28-a567-0db78006e6d7")]
+    public partial interface IEnumShellItems
     {
-        [PreserveSig] int Next(uint celt, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] IShellItem[] rgelt, out uint pceltFetched);
+        /// <summary>One item at a time: <paramref name="rgelt"/> is where the one item's pointer goes.</summary>
+        [PreserveSig] int Next(uint celt, out nint rgelt, out uint pceltFetched);
         [PreserveSig] int Skip(uint celt);
         [PreserveSig] int Reset();
-        [PreserveSig] int Clone(out IEnumShellItems ppenum);
+        [PreserveSig] int Clone(out nint ppenum);
     }
 
-    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IShellItemImageFactory
+    [GeneratedComInterface, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+    public partial interface IShellItemImageFactory
     {
         [PreserveSig] int GetImage(Size size, int flags, out nint phbm);
     }
@@ -81,7 +82,7 @@ internal static class Native
     public static PropertyKey LinkArguments = new() { Fmtid = new Guid("436F2667-14E2-4FEB-B30A-146C53B5B674"), Pid = 100 };
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
-    public static extern int SHCreateItemFromParsingName(string path, nint pbc, [In] ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppv);
+    public static extern int SHCreateItemFromParsingName(string path, nint pbc, [In] ref Guid riid, out nint ppv);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHParseDisplayName(string name, nint pbc, out nint pidl, uint sfgaoIn, out uint psfgaoOut);

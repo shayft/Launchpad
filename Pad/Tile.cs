@@ -18,6 +18,9 @@ internal static class Plates
 {
     private static readonly Dictionary<string, BitmapImage> Pictures = new();
 
+    /// <summary>The pictures asked for while an icon is being made, folders' small icons included (see <see cref="Make"/>).</summary>
+    private static List<string>? _making;
+
     public static Color Rgb(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
     public static Color White(double alpha) => Color.FromArgb((byte)(alpha * 255), 255, 255, 255);
@@ -28,6 +31,7 @@ internal static class Plates
         // Rounded up to steps of 16 px, so a small change in size doesn't decode the file again.
         int step = Math.Max(16, (pixels + 15) / 16 * 16);
         string key = file + "|" + step;
+        _making?.Add(key);
         if (!Pictures.TryGetValue(key, out BitmapImage? image))
         {
             image = new BitmapImage { DecodePixelWidth = step, DecodePixelType = DecodePixelType.Physical, UriSource = new Uri(file) };
@@ -39,11 +43,45 @@ internal static class Plates
     public static void Forget() => Pictures.Clear();
 
     /// <summary>
+    /// Lets go of every decoded picture that no icon in <paramref name="used"/> shows (see <see cref="Make"/>): those
+    /// of items hidden, removed or drawn anew, and each size the icon editor's Size slider passed through, were kept
+    /// until Launchpad ended (7 Dec 2026). A picture still on screen stays with its icon even if let go here; only a
+    /// new icon would then decode it again, and every icon kept anywhere is in <paramref name="used"/>.
+    /// </summary>
+    public static int Keep(IEnumerable<string> used)
+    {
+        HashSet<string> keep = new(used);
+        List<string> gone = Pictures.Keys.Where(k => !keep.Contains(k)).ToList();
+        foreach (string key in gone) Pictures.Remove(key);
+        return gone.Count;
+    }
+
+    /// <summary>The pictures the icon made last by <see cref="Make"/> on this thread shows, for whoever keeps it (see <see cref="Keep"/>).</summary>
+    public static string[] LastKeys { get; private set; } = Array.Empty<string>();
+
+    /// <summary>
     /// An icon <paramref name="size"/> units square. <paramref name="scale"/> is screen pixels per unit.
     /// <paramref name="decodeAs"/> decodes the picture as if it were that size, so a smaller copy
     /// (a search result) shares the grid's decoded picture instead of keeping one of its own.
+    /// The pictures it shows are in <see cref="LastKeys"/> afterwards.
     /// </summary>
     public static FrameworkElement Make(Board board, Item item, double size, bool plain, double scale, double? decodeAs = null)
+    {
+        List<string>? outer = _making;
+        List<string> keys = _making = new();
+        try
+        {
+            return MakeOne(board, item, size, plain, scale, decodeAs);
+        }
+        finally
+        {
+            _making = outer;
+            outer?.AddRange(keys);
+            LastKeys = keys.ToArray();
+        }
+    }
+
+    private static FrameworkElement MakeOne(Board board, Item item, double size, bool plain, double scale, double? decodeAs)
     {
         if (item.Kind == ItemKind.Folder) return Folder(board, item, size, plain, scale, decodeAs);
         double d = decodeAs ?? size;
@@ -308,6 +346,7 @@ internal sealed class Tile : Grid
             PlateHost.Children.Add(_target);
         }
         PlateHost.Children.Add(Plates.Make(board, item, icon, plain, scale, decodeAs));
+        PictureKeys = Plates.LastKeys;
         SizeDark();
         ShowName(item.Name, board.IsNew(item.Id));
         Label.Width = labelWidth;
@@ -358,7 +397,11 @@ internal sealed class Tile : Grid
     {
         if (PlateHost.Children.Count == 0) return;
         PlateHost.Children[^1] = Plates.Make(board, item, _icon, plain, scale);
+        PictureKeys = Plates.LastKeys;
     }
+
+    /// <summary>The decoded pictures this tile's icon shows (see <see cref="Plates.Keep"/>).</summary>
+    public string[] PictureKeys { get; private set; } = Array.Empty<string>();
 
     public bool Selected
     {

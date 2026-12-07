@@ -392,7 +392,11 @@ internal sealed partial class PadWindow
     {
         if (_editId == null || _board.Get(_editId) is not { } item) return;
         _editPreview.Child = Plates.Make(_board, item, EditPreviewSize, Plain, _m.Scale);
+        _editPreviewKeys = Plates.LastKeys;
     }
+
+    /// <summary>The decoded pictures the editor's preview shows (see Plates.Keep).</summary>
+    private string[] _editPreviewKeys = Array.Empty<string>();
 
     /// <summary>The name box's text becomes the item's name, if it changed; empty brings back Windows' own.</summary>
     private void CommitEditName()

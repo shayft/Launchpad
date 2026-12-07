@@ -104,20 +104,22 @@ internal static class Apps
     {
         List<AppEntry> found = new();
         Guid iid = IidShellItem;
-        if (SHCreateItemFromParsingName("shell:AppsFolder", 0, ref iid, out object folderObject) != 0) return found;
-        IShellItem folder = (IShellItem)folderObject;
+        if (SHCreateItemFromParsingName("shell:AppsFolder", 0, ref iid, out nint folderPointer) != 0) return found;
+        IShellItem folder = (IShellItem)Com.Wrap(folderPointer);
         Guid bhid = BhidEnumItems, enumIid = IidEnumShellItems;
-        if (folder.BindToHandler(0, ref bhid, ref enumIid, out nint enumPointer) != 0) return found;
-        IEnumShellItems items = (IEnumShellItems)Marshal.GetObjectForIUnknown(enumPointer);
-        Marshal.Release(enumPointer);
-        IShellItem[] one = new IShellItem[1];
+        if (folder.BindToHandler(0, ref bhid, ref enumIid, out nint enumPointer) != 0)
+        {
+            Com.Release(folder);
+            return found;
+        }
+        IEnumShellItems items = (IEnumShellItems)Com.Wrap(enumPointer);
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string[]> commands = StoreCommands();
         string self = Environment.ProcessPath ?? "";
-        while (items.Next(1, one, out uint fetched) == 0 && fetched == 1)
+        while (items.Next(1, out nint itemPointer, out uint fetched) == 0 && fetched == 1)
         {
-            IShellItem item = one[0];
-            if (item == null) break;
+            if (itemPointer == 0) break;
+            IShellItem item = (IShellItem)Com.Wrap(itemPointer);
             try
             {
                 string? name = Display(item, SigdnNormalDisplay);
@@ -146,11 +148,11 @@ internal static class Apps
             }
             finally
             {
-                Marshal.ReleaseComObject(item);
+                Com.Release(item);
             }
         }
-        Marshal.ReleaseComObject(items);
-        Marshal.ReleaseComObject(folder);
+        Com.Release(items);
+        Com.Release(folder);
         return LeaveOutUninstallers(found);
     }
 

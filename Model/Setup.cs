@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 using Microsoft.Win32;
 
@@ -12,7 +13,7 @@ namespace Launchpad.Model;
 /// one the user deleted stays deleted. Explorer's entry follows its switch in Settings. Settings →
 /// Remove from this PC, and Launchpad.exe --unregister, take all of it away again.
 /// </summary>
-internal static class Setup
+internal static partial class Setup
 {
     /// <summary>Launchpad's ID in the taskbar and Start. The Settings window has one of its own, so a click on the pinned icon never switches to Settings instead.</summary>
     public const string AppId = "PersonalApps.Launchpad";
@@ -80,8 +81,15 @@ internal static class Setup
         Try("explorer menu", RemoveVerbs);
         Try("jump list", () =>
         {
-            ICustomDestinationList list = (ICustomDestinationList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("77f10cf0-3db5-4966-b520-b7c54fd35ed6"))!)!;
-            list.DeleteList(AppId);
+            ICustomDestinationList list = NewDestinationList();
+            try
+            {
+                list.DeleteList(AppId);
+            }
+            finally
+            {
+                Com.Release(list);
+            }
         });
         Try("startup", () =>
         {
@@ -94,7 +102,8 @@ internal static class Setup
     public static void SetWindowId(nint window, string id)
     {
         Guid iid = IidPropertyStore;
-        if (SHGetPropertyStoreForWindow(window, ref iid, out IPropertyStore store) != 0) return;
+        if (SHGetPropertyStoreForWindow(window, ref iid, out nint pointer) != 0) return;
+        IPropertyStore store = (IPropertyStore)Com.Wrap(pointer);
         try
         {
             SetString(store, KeyAppId, id);
@@ -103,7 +112,7 @@ internal static class Setup
         }
         finally
         {
-            Marshal.ReleaseComObject(store);
+            Com.Release(store);
         }
     }
 
@@ -129,14 +138,12 @@ internal static class Setup
         try
         {
             ((IPersistFile)link).Load(file, 0);
-            StringBuilder found = new(1024);
-            link.GetPath(found, found.Capacity, 0, 0);
-            string target = found.ToString();
+            string target = PathOf(link);
             return target.Equals(Exe, StringComparison.OrdinalIgnoreCase) || target.Equals(Target, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
-            Marshal.ReleaseComObject(link);
+            Com.Release(link);
         }
     }
 
@@ -152,9 +159,7 @@ internal static class Setup
             {
                 // Opened for writing (STGM_READWRITE): opened read-only, its properties can't take the ID.
                 ((IPersistFile)link).Load(file, 2);
-                StringBuilder found = new(1024);
-                link.GetPath(found, found.Capacity, 0, 0);
-                string target = found.ToString();
+                string target = PathOf(link);
                 bool ours = target.Equals(Exe, StringComparison.OrdinalIgnoreCase) || target.Equals(Target, StringComparison.OrdinalIgnoreCase);
                 // A Desktop shortcut to something else that happens to be called Launchpad is left alone.
                 if (!createIfMissing && !ours) return;
@@ -171,7 +176,7 @@ internal static class Setup
         }
         finally
         {
-            Marshal.ReleaseComObject(link);
+            Com.Release(link);
         }
     }
 
@@ -197,23 +202,33 @@ internal static class Setup
 
     private static void WriteJumpList(string settings, string quit)
     {
-        ICustomDestinationList list = (ICustomDestinationList)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("77f10cf0-3db5-4966-b520-b7c54fd35ed6"))!)!;
+        ICustomDestinationList list = NewDestinationList();
         try
         {
             list.SetAppID(AppId);
             Guid arrayId = IidObjectArray;
-            if (list.BeginList(out _, ref arrayId, out object removed) != 0) return;
-            Marshal.ReleaseComObject(removed);
-            IObjectCollection tasks = (IObjectCollection)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("2d3468c1-36a7-43b6-ac24-d3f02fd9607a"))!)!;
-            tasks.AddObject(JumpTask(settings, "--settings General"));
-            tasks.AddObject(JumpTask(quit, "--quit"));
-            list.AddUserTasks((IObjectArray)tasks);
-            list.CommitList();
-            Marshal.ReleaseComObject(tasks);
+            if (list.BeginList(out _, ref arrayId, out nint removed) != 0) return;
+            Marshal.Release(removed);
+            IObjectCollection tasks = (IObjectCollection)Com.Create(new Guid("2d3468c1-36a7-43b6-ac24-d3f02fd9607a"), new Guid("5632B1A4-E38A-400A-928A-D4CD63230295"));
+            try
+            {
+                foreach ((string title, string arguments) in new[] { (settings, "--settings General"), (quit, "--quit") })
+                {
+                    IShellLinkW task = JumpTask(title, arguments);
+                    tasks.AddObject(task);
+                    Com.Release(task);
+                }
+                list.AddUserTasks((IObjectArray)tasks);
+                list.CommitList();
+            }
+            finally
+            {
+                Com.Release(tasks);
+            }
         }
         finally
         {
-            Marshal.ReleaseComObject(list);
+            Com.Release(list);
         }
     }
 
@@ -229,7 +244,19 @@ internal static class Setup
         return link;
     }
 
-    private static IShellLinkW NewLink() => (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"))!)!;
+    private static IShellLinkW NewLink() => (IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
+
+    private static ICustomDestinationList NewDestinationList() =>
+        (ICustomDestinationList)Com.Create(new Guid("77f10cf0-3db5-4966-b520-b7c54fd35ed6"), new Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"));
+
+    /// <summary>Where a shortcut points.</summary>
+    private static unsafe string PathOf(IShellLinkW link)
+    {
+        char[] buffer = new char[1024];
+        fixed (char* file = buffer) link.GetPath((nint)file, buffer.Length, 0, 0);
+        int end = Array.IndexOf(buffer, '\0');
+        return new string(buffer, 0, end < 0 ? buffer.Length : end);
+    }
 
     private static void SetString(IPropertyStore store, PropertyKey key, string value)
     {
@@ -258,7 +285,7 @@ internal static class Setup
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct PropertyKey
+    internal struct PropertyKey
     {
         public Guid Fmtid;
         public uint Pid;
@@ -266,7 +293,7 @@ internal static class Setup
 
     /// <summary>A PROPVARIANT holding a string or a bool: the type, then the value 8 bytes in. 24 bytes on 64-bit Windows.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 24)]
-    private struct PropVariant
+    internal struct PropVariant
     {
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public nint Value;
@@ -275,27 +302,30 @@ internal static class Setup
     private static readonly Guid IidPropertyStore = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
     private static readonly Guid IidObjectArray = new("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9");
 
-    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLinkW
+    // Generated COM (see Com), each method in its place in Windows' own headers, up to the last one used.
+
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("000214F9-0000-0000-C000-000000000046")]
+    internal partial interface IShellLinkW
     {
-        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int size, nint data, uint flags);
+        /// <summary><paramref name="file"/>: a buffer of <paramref name="size"/> characters (see <see cref="PathOf"/>).</summary>
+        void GetPath(nint file, int size, nint data, uint flags);
         void GetIDList(out nint pidl);
         void SetIDList(nint pidl);
-        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int size);
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
-        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int size);
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
-        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int size);
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetDescription(nint name, int size);
+        void SetDescription(string name);
+        void GetWorkingDirectory(nint dir, int size);
+        void SetWorkingDirectory(string dir);
+        void GetArguments(nint args, int size);
+        void SetArguments(string args);
         void GetHotkey(out short hotkey);
         void SetHotkey(short hotkey);
         void GetShowCmd(out int show);
         void SetShowCmd(int show);
-        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, out int index);
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
-        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void GetIconLocation(nint path, int size, out int index);
+        void SetIconLocation(string path, int index);
+        void SetRelativePath(string path, uint reserved);
         void Resolve(nint window, uint flags);
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+        void SetPath(string file);
     }
 
     /// <summary>
@@ -303,19 +333,19 @@ internal static class Setup
     /// the app removed the methods it doesn't call from .NET's copy, so Save landed on another of
     /// the shortcut's methods, reported success and wrote nothing.
     /// </summary>
-    [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPersistFile
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("0000010B-0000-0000-C000-000000000046")]
+    internal partial interface IPersistFile
     {
         void GetClassID(out Guid id);
         [PreserveSig] int IsDirty();
-        void Load([MarshalAs(UnmanagedType.LPWStr)] string file, uint mode);
-        void Save([MarshalAs(UnmanagedType.LPWStr)] string file, [MarshalAs(UnmanagedType.Bool)] bool remember);
-        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string file);
-        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string file);
+        void Load(string file, uint mode);
+        void Save(string file, [MarshalAs(UnmanagedType.Bool)] bool remember);
+        void SaveCompleted(string file);
+        void GetCurFile(out nint file);
     }
 
-    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
+    [GeneratedComInterface, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    internal partial interface IPropertyStore
     {
         [PreserveSig] int GetCount(out uint count);
         [PreserveSig] int GetAt(uint index, out PropertyKey key);
@@ -324,35 +354,34 @@ internal static class Setup
         [PreserveSig] int Commit();
     }
 
-    [ComImport, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IObjectArray
+    [GeneratedComInterface, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9")]
+    internal partial interface IObjectArray
     {
         [PreserveSig] int GetCount(out uint count);
-        [PreserveSig] int GetAt(uint index, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object value);
+        [PreserveSig] int GetAt(uint index, ref Guid iid, out nint value);
     }
 
-    [ComImport, Guid("5632B1A4-E38A-400A-928A-D4CD63230295"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IObjectCollection
+    [GeneratedComInterface, Guid("5632B1A4-E38A-400A-928A-D4CD63230295")]
+    internal partial interface IObjectCollection : IObjectArray
     {
-        [PreserveSig] int GetCount(out uint count);
-        [PreserveSig] int GetAt(uint index, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object value);
-        [PreserveSig] int AddObject([MarshalAs(UnmanagedType.Interface)] object item);
+        /// <summary>Takes any object; only shortcuts are added here.</summary>
+        [PreserveSig] int AddObject(IShellLinkW item);
         [PreserveSig] int AddFromArray(IObjectArray source);
         [PreserveSig] int RemoveObjectAt(uint index);
         [PreserveSig] int Clear();
     }
 
-    [ComImport, Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ICustomDestinationList
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E")]
+    internal partial interface ICustomDestinationList
     {
-        void SetAppID([MarshalAs(UnmanagedType.LPWStr)] string id);
-        [PreserveSig] int BeginList(out uint minSlots, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object removed);
-        [PreserveSig] int AppendCategory([MarshalAs(UnmanagedType.LPWStr)] string category, IObjectArray items);
+        void SetAppID(string id);
+        [PreserveSig] int BeginList(out uint minSlots, ref Guid iid, out nint removed);
+        [PreserveSig] int AppendCategory(string category, IObjectArray items);
         [PreserveSig] int AppendKnownCategory(int category);
         [PreserveSig] int AddUserTasks(IObjectArray tasks);
         [PreserveSig] int CommitList();
-        [PreserveSig] int GetRemovedDestinations(ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object removed);
-        [PreserveSig] int DeleteList([MarshalAs(UnmanagedType.LPWStr)] string? id);
+        [PreserveSig] int GetRemovedDestinations(ref Guid iid, out nint removed);
+        [PreserveSig] int DeleteList(string? id);
         [PreserveSig] int AbortList();
     }
 
@@ -360,7 +389,7 @@ internal static class Setup
     private static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 
     [DllImport("shell32.dll")]
-    private static extern int SHGetPropertyStoreForWindow(nint window, ref Guid iid, out IPropertyStore store);
+    private static extern int SHGetPropertyStoreForWindow(nint window, ref Guid iid, out nint store);
 
     [DllImport("ole32.dll")]
     private static extern int PropVariantClear(ref PropVariant value);

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -11,18 +12,18 @@ namespace Launchpad.Model;
 /// further only where white labels need it. It is rebuilt only when the wallpaper, its position or
 /// the screen changes.
 /// </summary>
-internal static class Wallpaper
+internal static partial class Wallpaper
 {
     public sealed record Picture(int Width, int Height, byte[] Pixels, string Signature, double Dim);
 
-    [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDesktopWallpaper
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B")]
+    internal partial interface IDesktopWallpaper
     {
-        void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
-        [return: MarshalAs(UnmanagedType.LPWStr)] string GetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string? monitorId);
-        [return: MarshalAs(UnmanagedType.LPWStr)] string GetMonitorDevicePathAt(uint index);
+        void SetWallpaper(string? monitorId, string wallpaper);
+        string GetWallpaper(string? monitorId);
+        string GetMonitorDevicePathAt(uint index);
         uint GetMonitorDevicePathCount();
-        Rect GetMonitorRECT([MarshalAs(UnmanagedType.LPWStr)] string monitorId);
+        Rect GetMonitorRECT(string monitorId);
         void SetBackgroundColor(uint color);
         uint GetBackgroundColor();
         void SetPosition(int position);
@@ -30,7 +31,7 @@ internal static class Wallpaper
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Rect
+    internal struct Rect
     {
         public int Left, Top, Right, Bottom;
     }
@@ -66,7 +67,7 @@ internal static class Wallpaper
         IDesktopWallpaper? desktop = null;
         try
         {
-            desktop = (IDesktopWallpaper)Activator.CreateInstance(Type.GetTypeFromCLSID(DesktopWallpaperClass)!)!;
+            desktop = (IDesktopWallpaper)Com.Create(DesktopWallpaperClass, new Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"));
             string? id = null;
             uint count = desktop.GetMonitorDevicePathCount();
             for (uint i = 0; i < count && id == null; i++)
@@ -93,7 +94,7 @@ internal static class Wallpaper
         }
         finally
         {
-            if (desktop != null) Marshal.ReleaseComObject(desktop);
+            Com.Release(desktop);
         }
     }
 

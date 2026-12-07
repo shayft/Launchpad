@@ -97,6 +97,73 @@ if (args.Length == 2 && args[0] == "--files")
     return 0;
 }
 
+if (args.Length == 2 && args[0] == "--queries")
+{
+    // --queries words.txt: what each of This PC's four queries to Everything costs and brings (7 Dec 2026). For each
+    // line, the first rows as the Launchpad shows them, then again with each query left out: how many searches' first
+    // rows change, and Everything's own processor time for each query alone. Prints to the console only.
+    List<AppEntry> appsNow = new();
+    Thread scan = new(() => appsNow = Launchpad.Model.Apps.Scan());
+    scan.SetApartmentState(ApartmentState.STA);
+    scan.Start();
+    scan.Join();
+    Places.SetApps(appsNow);
+    Settings mine = new();
+    try
+    {
+        mine = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad", "settings.json")), StoreJson.Default.Settings) ?? new();
+    }
+    catch (Exception)
+    {
+    }
+    System.Diagnostics.Process? everything = System.Diagnostics.Process.GetProcessesByName("Everything").FirstOrDefault();
+    if (everything == null || Ranker.SearchAsync("test", mine, () => false).GetAwaiter().GetResult() == null)
+    {
+        Console.WriteLine("Everything isn't running");
+        return 1;
+    }
+    double Cpu()
+    {
+        everything.Refresh();
+        return everything.TotalProcessorTime.TotalMilliseconds;
+    }
+    string[] names = { "starts, by name", "starts, in Gu's folders, newest", "anywhere, newest", "opened most" };
+    double[] cpu = new double[4], wall = new double[4];
+    int[] changes = new int[4], lostFirst = new int[4];
+    string[] words = File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length >= 2).ToArray();
+    List<string> Firsts(string q, int skip)
+    {
+        List<Ranked> rows = Ranker.SearchAsync(q, mine, () => false, skip: skip).GetAwaiter().GetResult() ?? new();
+        return rows.Take(Ranker.FirstShown(rows)).Select(r => r.Hit.FullPath).ToList();
+    }
+    foreach (string q in words)
+    {
+        // Twice first, so each word's results are in Everything's cache equally for every pass below.
+        Firsts(q, 0);
+        List<string> full = Firsts(q, 0);
+        List<string> notes = new();
+        for (int k = 0; k < 4; k++)
+        {
+            List<string> without = Firsts(q, 1 << k);
+            if (!without.SequenceEqual(full))
+            {
+                changes[k]++;
+                if (without.FirstOrDefault() != full.FirstOrDefault()) lostFirst[k]++;
+                notes.Add($"without {k + 1}: {full.Except(without).Count()} of {full.Count} rows gone");
+            }
+            double before = Cpu();
+            System.Diagnostics.Stopwatch t = System.Diagnostics.Stopwatch.StartNew();
+            Ranker.SearchAsync(q, mine, () => false, skip: 15 & ~(1 << k)).GetAwaiter().GetResult();
+            wall[k] += t.Elapsed.TotalMilliseconds;
+            cpu[k] += Cpu() - before;
+        }
+        Console.WriteLine($"{q,-10} {full.Count} first rows; {(notes.Count == 0 ? "each query can go alone" : string.Join("; ", notes))}");
+    }
+    for (int k = 0; k < 4; k++)
+        Console.WriteLine($"query {k + 1} ({names[k]}): Everything {cpu[k] / words.Length:0.0} ms of processor time a search, {wall[k] / words.Length:0.0} ms to answer; left out, the first rows change in {changes[k]} of {words.Length} searches (the first row in {lostFirst[k]})");
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--search")
 {
     List<AppEntry> listed = new();

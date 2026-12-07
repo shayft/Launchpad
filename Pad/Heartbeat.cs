@@ -106,8 +106,8 @@ internal sealed class Heartbeat
                 Marshal.Release(controller);
             }
             _system = new Windows.UI.Composition.Compositor();
-            ICompositorDesktopInterop interop = _system.As<ICompositorDesktopInterop>();
-            interop.CreateDesktopWindowTarget(_window, true, out nint target);
+            nint target = DesktopTarget(_system, _window);
+            if (target == 0) throw new InvalidOperationException("no desktop window target");
             _systemTarget = Windows.UI.Composition.Desktop.DesktopWindowTarget.FromAbi(target);
             Marshal.Release(target);
             _dot = _system.CreateSpriteVisual();
@@ -144,11 +144,25 @@ internal sealed class Heartbeat
     [DllImport("CoreMessaging.dll")]
     private static extern int CreateDispatcherQueueController(DispatcherQueueOptions options, out nint controller);
 
-    [ComImport, Guid("29E691FA-4567-4DCA-B319-D0F207EB6807"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ICompositorDesktopInterop
+    /// <summary>
+    /// ICompositorDesktopInterop::CreateDesktopWindowTarget (its first method after IUnknown's three), called through the
+    /// compositor's own pointer: a precompiled program can't ask for a hand-declared COM interface (7 Dec 2026).
+    /// A desktop window target for <paramref name="window"/>, kept on top, or 0.
+    /// </summary>
+    private static unsafe nint DesktopTarget(Windows.UI.Composition.Compositor compositor, nint window)
     {
-        void CreateDesktopWindowTarget(nint window, [MarshalAs(UnmanagedType.Bool)] bool isTopmost, out nint target);
-        void EnsureOnThread(uint threadId);
+        Guid iid = new("29E691FA-4567-4DCA-B319-D0F207EB6807");
+        if (Marshal.QueryInterface(((IWinRTObject)compositor).NativeObject.ThisPtr, in iid, out nint interop) < 0) return 0;
+        try
+        {
+            nint target = 0;
+            var create = (delegate* unmanaged[Stdcall]<nint, nint, int, nint*, int>)(*(nint**)interop)[3];
+            return create(interop, window, 1, &target) < 0 ? 0 : target;
+        }
+        finally
+        {
+            Marshal.Release(interop);
+        }
     }
 
     /// <summary>The Launchpad opened: beat at the top-left pixel of <paramref name="area"/>.</summary>

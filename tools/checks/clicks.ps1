@@ -548,17 +548,19 @@ try {
     OpenPad; GoPage ($pages - 1); Side
     $name = (AppNames)[0]; if (-not $name) { throw 'no app on the page' }
     $before = (Layout).pages | ConvertTo-Json -Compress -Depth 5
+    # Counted from the apps the copied layout already hides (3 in Gu's on 7 Dec 2026; the check had taken it to be none).
+    $wasHidden = @((Layout).hidden | Where-Object { $_ })
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Hide'; Nap 1000
-    Check (@((Layout).hidden).Count -eq 1 -and -not (Shown $name) -and (Shown 'Hidden')) "Hide: '$name' leaves the page, listed hidden, with a toast"
+    Check (@((Layout).hidden).Count -eq $wasHidden.Count + 1 -and -not (Shown $name) -and (Shown 'Hidden')) "Hide: '$name' leaves the page, listed hidden, with a toast"
     UndoToast
-    Check (@((Layout).hidden).Count -eq 0 -and ((Layout).pages | ConvertTo-Json -Compress -Depth 5) -eq $before -and (Shown $name)) 'Undo: back in its place'
+    Check (@((Layout).hidden | Where-Object { $_ }).Count -eq $wasHidden.Count -and ((Layout).pages | ConvertTo-Json -Compress -Depth 5) -eq $before -and (Shown $name)) 'Undo: back in its place'
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Hide'; Nap 1000
-    $id = @((Layout).hidden)[0]
+    $id = @((Layout).hidden | Where-Object { $_ -and $_ -notin $wasHidden })[0]
     Key 0x22; Nap 800; Empty; RightClick; Nap 800; MenuClick 'Hidden'; Nap 1200; Shot 'hidden-panel'
     Check (Shown $name) 'the empty-space menu opens the Hidden panel, which lists it'
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Show'; Nap 1500
     $l = Layout
-    Check (@($l.hidden).Count -eq 0 -and @(@($l.pages)[-1])[-1] -eq $id) 'Show: at the end of the last page'
+    Check (@($l.hidden | Where-Object { $_ }).Count -eq $wasHidden.Count -and @(@($l.pages)[-1])[-1] -eq $id) 'Show: at the end of the last page'
     ClosePad
   }
 
@@ -687,13 +689,15 @@ try {
   Part 'editor' 'The icon editor: a size kept with Done, Reset taken back' {
     OpenPad; GoPage 2; Side
     $name = (AppNames)[0]; if (-not $name) { throw 'no app on the page' }
-    $had = @((Layout).custom.PSObject.Properties | Where-Object { $_.Value.look } | ForEach-Object Name)
+    # Each icon's look as the copied layout has it: the app may already have one of Gu's changes (Voice access did on
+    # 7 Dec 2026, and the check had taken any app with a look to be one it hadn't changed).
+    $had = @{}; (Layout).custom.PSObject.Properties | Where-Object { $_.Value.look } | ForEach-Object { $had[$_.Name] = ($_.Value.look | ConvertTo-Json -Compress) }
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200; Shot 'editor'
     $size = Element 'Size' ([System.Windows.Automation.ControlType]::Slider)
     if (-not $size) { throw 'no Size slider' }
     $size.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(120); Nap 500
     $done = Find 'Done' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; ClickOn $done; Nap 1200
-    $new = @((Layout).custom.PSObject.Properties | Where-Object { $_.Value.look -and $had -notcontains $_.Name })
+    $new = @((Layout).custom.PSObject.Properties | Where-Object { $_.Value.look -and ($_.Value.look | ConvertTo-Json -Compress) -ne $had[$_.Name] })
     Check ($new.Count -eq 1 -and [Math]::Abs($new[0].Value.look.scale - 1.2) -lt 0.001) "Done keeps '$name' at 120% ($($new.Count) changed)"
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200
     $reset = Find 'Reset' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; ClickOn $reset; Nap 500
@@ -867,6 +871,9 @@ try {
     finally { $shield.Bounds = $full; $shield.Activate(); Nap 300 }
   }
 
+  # Every file the test copy has loaded by now, every screen having been shown, so the ones never loaded can be left
+  # out of publishing (7 Dec 2026). In $Root\modules.txt.
+  try { $script:proc.Refresh(); $script:proc.Modules | ForEach-Object FileName | Sort-Object | Set-Content (Join-Path $Root 'modules.txt') } catch { Say "  modules: $($_.Exception.Message)" }
   if (Wanted 'quit') {
     Say 'Quit while a name is being changed'
     # Its page from the layout: the parts before may have moved it.

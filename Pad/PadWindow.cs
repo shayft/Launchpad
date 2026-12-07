@@ -150,9 +150,24 @@ internal sealed partial class PadWindow : Window
         nint before = GetForegroundWindow();
         Cloak(true);
         AppWindow.Show(false);
+        SettleOnTop();
         // Showing must not take the keyboard from whatever had it.
         if (GetForegroundWindow() == Handle && before != 0) Native.SetForegroundWindow(before);
         AfterFrames(2, () => VisitPages(LastPage));
+    }
+
+    /// <summary>
+    /// The window has been shown and put on the always-on-top layer after that: from then on, finding it off that layer
+    /// is a real loss, worth a line in frames.log. Before, WinUI hadn't settled it there yet, and every start wrote a
+    /// line about a second in, and another at the first open (7 Dec 2026).
+    /// </summary>
+    private bool _topSettled;
+
+    /// <summary>Puts the window that has just been shown on the always-on-top layer, quietly: showing takes it off once.</summary>
+    private void SettleOnTop()
+    {
+        if ((GetWindowLongPtr(Handle, -20) & 0x8) == 0) SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        _topSettled = true;
     }
 
     /// <summary>Puts each page in view for a couple of frames, last to first, while nobody can see it.</summary>
@@ -274,8 +289,10 @@ internal sealed partial class PadWindow : Window
             {
                 // Never shown yet (a test run), or minimised by Show desktop.
                 Cloak(true);
+                bool first = !AppWindow.IsVisible;
                 AppWindow.Show(true);
                 if (IsIconic(Handle)) ShowWindow(Handle, 9);
+                if (first) SettleOnTop();
             }
             // The soak test opens and closes thousands of times while you may be using the PC: it stays cloaked and never takes the keyboard.
             if (!Soaking)
@@ -297,7 +314,8 @@ internal sealed partial class PadWindow : Window
             }));
             _winKeys.Start();
             // Started once the first frame is on its way (it took 3-5 ms of each open): until the fade
-            // ends, the fade itself keeps the display drawing.
+            // ends, the fade itself keeps the display drawing. (Started before the window showed, 7 Dec 2026, the
+            // first change came about 15 ms later and the fade's first frames were no smoother.)
             AfterFrames(2, () =>
             {
                 if (IsOpen && !_closing) KeepDisplayAwake(true);
@@ -578,7 +596,8 @@ internal sealed partial class PadWindow : Window
         FrameLog.Interrupt();
         _strip.Hide();
         _glass?.Show(false);
-        KeepDisplayAwake(false);
+        // The display is kept awake until the fade-out has ended (below): stopped here, it slowed down during the
+        // fade, which held a frame in most closings (7 Dec 2026).
         KeepAboveTaskbar(false);
         CancelDrag();
         EndRename(save: true);
@@ -596,6 +615,7 @@ internal sealed partial class PadWindow : Window
                 if (IsOpen) return;
                 Steps.Note("closed");
                 Cloak(true);
+                KeepDisplayAwake(false);
                 _backing.Release();
                 if (Soaking) return;
                 // Not at once: what was just opened is starting.
@@ -632,7 +652,9 @@ internal sealed partial class PadWindow : Window
     internal void GiveBackLater() => After(5000, () =>
     {
         if (!AtRest || Soaking) return;
-        if (GC.GetTotalAllocatedBytes() - _handedOut >= 8_000_000)
+        // Decoded pictures no icon shows any more go too (see Plates.Keep).
+        int letGo = Plates.Keep(PictureKeysInUse().Concat(App.Bar?.PictureKeysInUse() ?? Enumerable.Empty<string>()));
+        if (letGo > 0 || GC.GetTotalAllocatedBytes() - _handedOut >= 8_000_000)
         {
             App.TrimMemory();
             _handedOut = GC.GetTotalAllocatedBytes();
@@ -640,6 +662,11 @@ internal sealed partial class PadWindow : Window
         }
         FreshStart.Watch(DispatcherQueue);
     });
+
+    /// <summary>The decoded pictures the Launchpad's icons show, or keep for later: the grid's, a folder's and its spare tiles', the results' and the icon editor's.</summary>
+    private IEnumerable<string> PictureKeysInUse() =>
+        _tiles.Values.Concat(_folderTiles.Values).Concat(_spareFolderTiles.Values.Select(s => s.Tile)).Concat(_resultTiles.Values)
+            .SelectMany(t => t.PictureKeys).Concat(_editPreviewKeys);
 
     /// <summary>Closed, with no dialog of its own open.</summary>
     public bool AtRest => !IsOpen && !_closing && _keepOpen == 0;
@@ -900,8 +927,12 @@ internal sealed partial class PadWindow : Window
         {
             // HWND_TOPMOST, without moving, sizing or activating.
             SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-            Steps.Note("always on top again");
-            FrameLog.Event("the window had lost always-on-top: put back");
+            // Noted only once it was settled there (see _topSettled): before the window was first shown, it never was.
+            if (_topSettled)
+            {
+                Steps.Note("always on top again");
+                FrameLog.Event("the window had lost always-on-top: put back");
+            }
         }
         GetCursorPos(out PointInt32 pointer);
         DisplayArea area = DisplayArea.GetFromPoint(pointer, DisplayAreaFallback.Nearest);

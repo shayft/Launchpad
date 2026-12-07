@@ -63,6 +63,8 @@ internal static class Usage
     {
         _history.Add(new HistoryEntry { K = key, T = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Q = typed.Trim().ToLowerInvariant() });
         if (_history.Count > MaxHistory) _history.RemoveRange(0, _history.Count - MaxHistory);
+        // Made anew rather than changed in place: a This PC search may still be reading the old one on another thread.
+        // (Small: 154 entries on Gu's PC on 7 Dec 2026, at most 5,000.)
         Reindex();
         Store.SaveHistory(new List<HistoryEntry>(_history));
     }
@@ -199,7 +201,8 @@ internal static class Ranker
     /// queries take about 25 ms each and are given up when the text changes. Everything after the
     /// queries runs off the window thread.
     /// </summary>
-    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false)
+    /// <param name="skip">For the tests' --queries only: Everything's queries left out, one bit each, in the order below.</param>
+    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0)
     {
         int max = all ? 2000 : 200;
         string words = Clean(typed);
@@ -212,15 +215,17 @@ internal static class Ranker
         // Settings may change these lists while the ranking runs on another thread.
         string[] boost = settings.Boost.ToArray();
         string places = string.Join("|", new[] { Profile }.Concat(boost).Select(f => $"\"{f.TrimEnd('\\')}\\\""));
+        Task<List<Hit>?> Ask(int n, string query, int sort) =>
+            (skip & (1 << n)) != 0 ? Task.FromResult<List<Hit>?>(new()) : Everything.QueryAsync(query, sort, max, stale);
         Task<List<Hit>?>[] asks =
         {
-            Everything.QueryAsync($"startwith:\"{first}\" {exclude}", Everything.SortName, max, stale),
-            Everything.QueryAsync($"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest, max, stale),
-            Everything.QueryAsync($"{quoted} {exclude}", Everything.SortModifiedNewest, max, stale),
+            Ask(0, $"startwith:\"{first}\" {exclude}", Everything.SortName),
+            Ask(1, $"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest),
+            Ask(2, $"{quoted} {exclude}", Everything.SortModifiedNewest),
             // Most often opened: only things Everything has a run count for. Asked first, as Everything
             // works through a search from the left: 27 ms of processor time instead of 100 with the
             // words before it (measured 1 Dec 2026).
-            Everything.QueryAsync($"runcount:>0 {quoted} {exclude}", Everything.SortRunCountMost, max, stale),
+            Ask(3, $"runcount:>0 {quoted} {exclude}", Everything.SortRunCountMost),
         };
         List<Hit>?[] answers = await Task.WhenAll(asks).ConfigureAwait(false);
         if (answers.All(a => a == null)) return null;

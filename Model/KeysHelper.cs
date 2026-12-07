@@ -45,6 +45,13 @@ internal static class KeysHelper
     /// <summary>
     /// Copies the helper and makes the task, after Windows' admin prompt. False when the prompt was refused or a step failed.
     /// <paramref name="replacing"/>: the helper was just told to stop, so a second is left for it to end before its file is replaced.
+    /// <para>
+    /// The helper and the task's description come from folders anything running as the user can write to, so the admin
+    /// step first copies both into Program Files, where only an administrator can change them, and checks there that
+    /// they are byte for byte what Launchpad wrote and read before the prompt (SHA-256, with Windows' certutil). Only then
+    /// is the task made, from that copy. A swapped file stops it, and a swapped helper is deleted again (7 Dec 2026:
+    /// before, the task was made straight from the description in %TEMP%).
+    /// </para>
     /// </summary>
     public static async Task<bool> InstallAsync(bool replacing = false)
     {
@@ -55,12 +62,21 @@ internal static class KeysHelper
             return false;
         }
         string target = Path.Combine(InstalledFolder, "LaunchpadKeys.exe");
-        string xml = Path.Combine(Path.GetTempPath(), "launchpad-keys-task.xml");
-        File.WriteAllText(xml, TaskXml(target), Encoding.Unicode);
+        string staged = Path.Combine(InstalledFolder, "task.xml");
+        string xml = Path.Combine(Path.GetTempPath(), $"launchpad-keys-task-{Guid.NewGuid():N}.xml");
+        byte[] description = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(TaskXml(target))).ToArray();
+        File.WriteAllBytes(xml, description);
         try
         {
+            string helperHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(source)));
+            string taskHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(description));
             string wait = replacing ? "ping -n 2 127.0.0.1 >nul & " : "";
-            int code = await RunElevatedAsync($"{wait}mkdir \"{InstalledFolder}\" 2>nul & copy /y \"{source}\" \"{target}\" >nul && schtasks /create /tn \"{TaskName}\" /xml \"{xml}\" /f >nul");
+            string Same(string file, string hash) => $"certutil -hashfile \"{file}\" SHA256 | findstr /i /x \"{hash}\" >nul";
+            int code = await RunElevatedAsync(
+                $"{wait}mkdir \"{InstalledFolder}\" 2>nul & copy /y \"{source}\" \"{target}\" >nul && copy /y \"{xml}\" \"{staged}\" >nul"
+                + $" && {Same(target, helperHash)} && {Same(staged, taskHash)}"
+                + $" && schtasks /create /tn \"{TaskName}\" /xml \"{staged}\" /f >nul && del /f /q \"{staged}\""
+                + $" || (del /f /q \"{staged}\" 2>nul & {Same(target, helperHash)} || del /f /q \"{target}\" 2>nul & exit 1)");
             if (code != 0) PersonalApps.ThisApp.Log($"keys helper: setting up ended with {code}");
             return code == 0;
         }
@@ -78,10 +94,11 @@ internal static class KeysHelper
     /// </summary>
     public static async Task<bool> RemoveAsync()
     {
-        string helper = Path.Combine(InstalledFolder, "LaunchpadKeys.exe");
+        string helper = Path.Combine(InstalledFolder, "LaunchpadKeys.exe"), staged = Path.Combine(InstalledFolder, "task.xml");
         // A second for the stopped helper to end, so its file can go. 2: the task is still there; 3: the helper is.
+        // (task.xml is there only if setting up stopped half way.)
         int code = await RunElevatedAsync(
-            $"schtasks /delete /tn \"{TaskName}\" /f >nul 2>nul & ping -n 2 127.0.0.1 >nul & del /f /q \"{helper}\" >nul 2>nul & "
+            $"schtasks /delete /tn \"{TaskName}\" /f >nul 2>nul & ping -n 2 127.0.0.1 >nul & del /f /q \"{helper}\" >nul 2>nul & del /f /q \"{staged}\" >nul 2>nul & "
             + $"rmdir \"{InstalledFolder}\" >nul 2>nul & schtasks /query /tn \"{TaskName}\" >nul 2>nul && exit 2 & if exist \"{helper}\" exit 3");
         if (code != 0) PersonalApps.ThisApp.Log($"keys helper: taking away ended with {code}");
         return code == 0;

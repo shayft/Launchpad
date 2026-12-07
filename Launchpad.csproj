@@ -70,6 +70,35 @@
     <Delete Files="$(IntermediateOutputPath)$(AssemblyName).deps.json" />
   </Target>
 
+  <!--
+    Files the Windows App SDK brings that Launchpad never uses, left out of the app's folder (7 Dec 2026, after a full
+    run of tools\checks\clicks.ps1 listed what was loaded with every screen shown): WebView2, the designer's, the
+    bootstrapper (for apps that don't carry the runtime), push notifications and background tasks with their
+    descriptions, the 3D scene compositor, and WinUI's separate resource file, which Launchpad.pri already holds whole.
+    And WinUI's own words (a text box's Cut, Copy and Paste) only in Launchpad's two languages, English and Chinese
+    (Gu's choice), not in 86. Not left out, though never in that list: the theme resources
+    (Microsoft.ui.xaml.resources.*.dll), which WinUI reads as data, not code; without them it crashed at the first open.
+    Each line can be taken out again.
+  -->
+  <ItemGroup>
+    <LeftOut Include="Microsoft.Web.WebView2.Core.dll;WebView2Loader.dll" />
+    <LeftOut Include="Microsoft.UI.Designer.dll;Microsoft.WindowsAppRuntime.Bootstrap.dll" />
+    <LeftOut Include="PushNotificationsLongRunningTask.ProxyStub.dll;Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll" />
+    <LeftOut Include="Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.winmd;Microsoft.Windows.PushNotifications.winmd" />
+    <LeftOut Include="Microsoft.Windows.BadgeNotifications.winmd;Microsoft.Windows.AppNotifications.winmd;Microsoft.Windows.AppNotifications.Builder.winmd" />
+    <LeftOut Include="Microsoft.Windows.Media.Capture.winmd;Microsoft.Security.Authentication.OAuth.winmd;Microsoft.Windows.Storage.Pickers.winmd" />
+    <LeftOut Include="DwmSceneI.dll;Microsoft.UI.Xaml.Controls.pri" />
+  </ItemGroup>
+  <Target Name="LeaveOutUnused" AfterTargets="ComputeResolvedFilesToPublishList">
+    <PropertyGroup>
+      <_LeftOutList>;@(LeftOut);</_LeftOutList>
+    </PropertyGroup>
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$(_LeftOutList.Contains(';%(Filename)%(Extension);')) And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('\'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^[A-Za-z]{2,3}(-[A-Za-z0-9]+)+\\')) And !$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(en-us|zh-CN)\\', System.Text.RegularExpressions.RegexOptions.IgnoreCase))" />
+    </ItemGroup>
+  </Target>
+
   <!-- Publishing Launchpad also publishes LaunchpadOpen.exe, compiled ahead of time, into the same folder. -->
   <Target Name="PublishOpen" AfterTargets="Publish">
     <!-- Compiling ahead of time uses Visual Studio's C++ linker, which it finds with vswhere.exe from the Visual Studio Installer folder. -->

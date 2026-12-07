@@ -92,7 +92,7 @@ internal sealed partial class SearchBar : Window
     private readonly List<object> _targets = new();
     private nint _previous;
     private long _openedAt;
-    private readonly Dictionary<string, (string Look, FrameworkElement Icon)> _itemIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Look, FrameworkElement Icon, string[] Keys)> _itemIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ImageSource> _fileIcons = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class Row
@@ -109,7 +109,13 @@ internal sealed partial class SearchBar : Window
         /// <summary>The same for Chrome's icon, on the row that searches the web.</summary>
         public FrameworkElement? WebIcon;
         public string? WebLook;
+        /// <summary>The decoded pictures the two icons above show (see Plates.Keep).</summary>
+        public string[] SettingsKeys = Array.Empty<string>(), WebKeys = Array.Empty<string>();
     }
+
+    /// <summary>The decoded pictures the bar's icons show or keep for later (see Plates.Keep).</summary>
+    internal IEnumerable<string> PictureKeysInUse() =>
+        _itemIcons.Values.SelectMany(i => i.Keys).Concat(_rows.SelectMany(r => r.SettingsKeys.Concat(r.WebKeys)));
 
     /// <param name="gridIcon">The grid's icon size: icons are decoded as that, sharing the grid's pictures.</param>
     public SearchBar(Board board, Func<double> gridIcon)
@@ -560,7 +566,7 @@ internal sealed partial class SearchBar : Window
         {
             if (_itemIcons.Count >= 300) _itemIcons.Clear();
             // Decoded at the grid's size, so the bar shares the grid's picture instead of keeping one of its own.
-            known = (look, Plates.Make(_board, item, IconSize, plain, scale, Math.Max(IconSize, _gridIcon())));
+            known = (look, Plates.Make(_board, item, IconSize, plain, scale, Math.Max(IconSize, _gridIcon())), Plates.LastKeys);
             _itemIcons[item.Id] = known;
         }
         ShowIcon(row, known.Icon);
@@ -581,7 +587,12 @@ internal sealed partial class SearchBar : Window
         string look = app != null ? $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}" : _chrome ?? "globe";
         if (row.WebIcon == null || row.WebLook != look)
         {
-            if (app != null) row.WebIcon = Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()));
+            row.WebKeys = Array.Empty<string>();
+            if (app != null)
+            {
+                row.WebIcon = Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()));
+                row.WebKeys = Plates.LastKeys;
+            }
             else if (_chrome != null)
             {
                 // Chrome isn't on the Launchpad: its program's own icon.
@@ -610,9 +621,11 @@ internal sealed partial class SearchBar : Window
         string look = app == null ? "gear" : $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}";
         if (row.SettingsIcon == null || row.SettingsLook != look)
         {
+            row.SettingsKeys = Array.Empty<string>();
             row.SettingsIcon = app != null
                 ? Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()))
                 : new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE713", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            if (app != null) row.SettingsKeys = Plates.LastKeys;
             row.SettingsLook = look;
         }
         ShowIcon(row, row.SettingsIcon);

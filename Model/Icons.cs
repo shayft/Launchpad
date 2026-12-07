@@ -346,7 +346,8 @@ internal static class Icons
     private static Bgra? FromShell(string parsingName, int size, bool thumbnail = false)
     {
         Guid iid = IidShellItem;
-        if (SHCreateItemFromParsingName(parsingName, 0, ref iid, out object o) != 0) return null;
+        if (SHCreateItemFromParsingName(parsingName, 0, ref iid, out nint pointer) != 0) return null;
+        object o = Com.Wrap(pointer);
         try
         {
             if (o is not IShellItemImageFactory factory) return null;
@@ -364,7 +365,7 @@ internal static class Icons
         }
         finally
         {
-            Marshal.ReleaseComObject(o);
+            Com.Release(o);
         }
     }
 
