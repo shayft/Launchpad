@@ -218,7 +218,7 @@ internal static class Plates
 /// One item on the grid: its icon with its name in white under it, on one line. Only the icon and
 /// label take clicks; the space around them belongs to the background, where a click closes.
 /// </summary>
-internal sealed class Tile : Grid
+internal sealed partial class Tile : Grid
 {
     /// <summary>The sizes at Windows' usual text size on a screen like this laptop's; <see cref="TileText"/> scales them.</summary>
     public const double LabelSize = TileText.LabelSize, LabelHeight = TileText.LabelHeight, Gap = TileText.Gap0, Pad = TileText.Pad0;

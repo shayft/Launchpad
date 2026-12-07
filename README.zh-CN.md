@@ -49,7 +49,7 @@
 
 ## 自行构建
 
-安装 .NET 10 SDK 和 Visual Studio 的 C++ 生成工具（`LaunchpadOpen.exe` 负责把每次点击交给正在运行的 Launchpad，需要预先编译）。然后运行：
+安装 .NET 10 SDK 和 Visual Studio 的 C++ 生成工具：Launchpad 会预先编译为机器码，因此文件夹中不需要 .NET 运行时。然后运行：
 
 ```
 dotnet publish -c Release -r win-x64 -o publish

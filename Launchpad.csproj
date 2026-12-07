@@ -17,12 +17,12 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
-    <PublishReadyToRun>true</PublishReadyToRun>
-    <!-- Trimming keeps the folder small. Test every screen again after changing these two. -->
-    <PublishTrimmed>true</PublishTrimmed>
-    <TrimMode>partial</TrimMode>
-    <!-- The shell's icons, the Apps folder and the wallpaper are reached through classic COM interfaces. -->
-    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!-- Precompiled to plain machine code (Native AOT, Gu's choice of 7 Dec 2026): no .NET runtime or code compiler in
+         the folder, and nothing compiled while it runs. Trimmed whole, so test every screen again after a change here.
+         Windows' COM objects are reached through generated interfaces (Model\Com.cs), as .NET's built-in COM can't be. -->
+    <PublishAot>true</PublishAot>
+    <!-- Its debugging file stays in obj\, out of the app's folder: WinDbg reads a crash snapshot with it. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
     <!-- No ICU: every comparison is ordinal and every name is sorted by its own key, so the language data
          .NET would load for culture rules isn't used (starts about 40 ms sooner, measured 2 Dec 2026). -->
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -31,7 +31,7 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <NoWarn>$(NoWarn);IL2026;IL2050;IL2075;IL2072;IL2067;CA1416</NoWarn>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -52,8 +52,6 @@
     <Content Include="Assets\AppIcons\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- The day it was built, for Settings → About. -->
     <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::Now.ToString('yyyy-MM-dd'))" />
-    <!-- Trimming removes the helpers WinRT needs to hand the app's own lists to Windows. -->
-    <TrimmerRootAssembly Include="WinRT.Runtime" />
   </ItemGroup>
 
   <ItemGroup>
@@ -97,6 +95,19 @@
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$(_LeftOutList.Contains(';%(Filename)%(Extension);')) And !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('\'))" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^[A-Za-z]{2,3}(-[A-Za-z0-9]+)+\\')) And !$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(en-us|zh-CN)\\', System.Text.RegularExpressions.RegexOptions.IgnoreCase))" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    The native build finds Visual Studio's linker with a script whose own steps ask for vswhere.exe by name; outside a
+    Visual Studio prompt that isn't on the PATH, its "not recognized" message landed in front of the linker's folder,
+    and linking failed (7 Dec 2026). The folder is taken from after that message.
+  -->
+  <Target Name="CleanLinkerPath" AfterTargets="SetupOSSpecificProps" Condition="'$(PublishAot)' == 'true' And $(_CppToolsDirectory.Contains(';'))">
+    <PropertyGroup>
+      <_CppToolsDirectory>$(_CppToolsDirectory.Substring($([MSBuild]::Add($(_CppToolsDirectory.LastIndexOf(';')), 1))).Trim())</_CppToolsDirectory>
+      <CppLinker>$(_CppToolsDirectory)link.exe</CppLinker>
+      <CppLibCreator>$(_CppToolsDirectory)lib.exe</CppLibCreator>
+    </PropertyGroup>
   </Target>
 
   <!-- Publishing Launchpad also publishes LaunchpadOpen.exe, compiled ahead of time, into the same folder. -->

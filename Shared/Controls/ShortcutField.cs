@@ -41,7 +41,7 @@ public static class KeyCaps
 /// program holds as its shortcut arrive here instead of running that program. It listens only
 /// while recording and only while this app's window is in front.
 /// </summary>
-public sealed class ShortcutField : UserControl
+public sealed partial class ShortcutField : UserControl
 {
     private const int KeyboardHook = 13, WmKeyDown = 0x0100, WmAltKeyDown = 0x0104;
     private static readonly string[] Order = { "Win", "Ctrl", "Shift", "Alt" };

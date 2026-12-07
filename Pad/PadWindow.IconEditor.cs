@@ -551,7 +551,7 @@ internal sealed partial class PadWindow
     /// Launchpad chose from the icon), white and the seven hues, then a custom colour from the full
     /// spectrum. A choice applies right away.
     /// </summary>
-    private sealed class SwatchRow : Grid
+    private sealed partial class SwatchRow : Grid
     {
         private const double Box = 32, Gap = 4;
         private readonly List<(Border Ring, Button Swatch, uint? Color, string Word)> _swatches = new();

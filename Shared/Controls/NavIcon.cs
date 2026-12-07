@@ -18,7 +18,7 @@ namespace PersonalApps.Controls;
 /// it in another of the seven hues than its own; leave it empty as a rule.
 /// The shapes are in NavIcons.cs, which tools/check.py writes from icons.json.
 /// </summary>
-public sealed class NavIcon : Canvas
+public sealed partial class NavIcon : Canvas
 {
     public static readonly DependencyProperty IconProperty = DependencyProperty.Register(
         nameof(Icon), typeof(string), typeof(NavIcon), new PropertyMetadata("", (d, _) => ((NavIcon)d).Draw()));

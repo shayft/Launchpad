@@ -49,7 +49,7 @@ Settings → General → **Remove from this PC** takes away its Start menu entry
 
 ## Building it yourself
 
-Install the .NET 10 SDK, and Visual Studio's C++ build tools (`LaunchpadOpen.exe`, which hands each click to the running Launchpad, is compiled ahead of time). Then:
+Install the .NET 10 SDK, and Visual Studio's C++ build tools: Launchpad is compiled ahead of time to plain machine code, so its folder needs no .NET runtime. Then:
 
 ```
 dotnet publish -c Release -r win-x64 -o publish
