@@ -2,8 +2,13 @@ param(
   # A test copy built with `dotnet publish -o <folder>`; it runs with its own data folder, never the daily one.
   [Parameter(Mandatory)][string]$Published,
   [int]$Starts = 5,
-  [string]$Out = 'D:\temp\lp-times'
+  [string]$Out = 'D:\temp\lp-times',
+  # Set as LAUNCHPAD_FOLDERTEST for the copy (a temporary switch in a test build), as folderrun.ps1's -Variants does.
+  [string]$Variant = '',
+  # Only the starts, not Settings.
+  [switch]$NoSettings
 )
+$env:LAUNCHPAD_FOLDERTEST = $Variant
 # How long starting takes and how much memory a started copy holds (7 Dec 2026): $Starts starts of a test copy with
 # copies of the daily layout, settings, apps and icons, each written to times.log by LAUNCHPAD_TIMES=1, as at sign-in
 # (cloaked, nothing on screen), then once straight into Settings (its window shows: run it through waitidle.ps1).
@@ -42,7 +47,7 @@ $rows | Format-Table -AutoSize | Out-String -Width 120
 
 # Straight into Settings, three times.
 $firsts = @()
-for ($i = 1; $i -le 3; $i++) {
+for ($i = 1; $i -le $(if ($NoSettings) { 0 } else { 3 }); $i++) {
   Remove-Item "$Out\times.log" -ErrorAction SilentlyContinue
   $p = Start-Process $exe -ArgumentList '--data', "`"$Out`"", '--settings', 'General' -PassThru
   Start-Sleep -Seconds 6
@@ -50,7 +55,7 @@ for ($i = 1; $i -le 3; $i++) {
   $firsts += (Line (Get-Content "$Out\times.log" -ErrorAction SilentlyContinue) 'settings first frame')
   Start-Sleep -Seconds 2
 }
-"Settings' first frame: $($firsts -join ', ') ms"
-$env:LAUNCHPAD_TIMES = ''
+if (-not $NoSettings) { "Settings' first frame: $($firsts -join ', ') ms" }
+$env:LAUNCHPAD_TIMES = ''; $env:LAUNCHPAD_FOLDERTEST = ''
 if (Test-Path "$Out\error.log") { 'error.log:'; Get-Content "$Out\error.log" | Select-String -NotMatch '^\s+at ' }
 Remove-Item $Out -Recurse -Force -ErrorAction SilentlyContinue

@@ -192,7 +192,7 @@ internal static class Ranker
     public const int FirstRows = 15;
 
     /// <summary>
-    /// Asks Everything for candidates four ways, then scores them by how well the name matches and by
+    /// Asks Everything for candidates three ways, then scores them by how well the name matches and by
     /// how the files are used, best first: not hidden or system files, not ones that have gone
     /// (Everything's index can lag behind a deletion), and not the paths in <paramref name="shownAbove"/>
     /// (the Launchpad section shows them already). The best <see cref="FirstRows"/> and one more, so
@@ -202,9 +202,10 @@ internal static class Ranker
     /// queries runs off the window thread.
     /// </summary>
     /// <param name="skip">For the tests' --queries only: Everything's queries left out, one bit each, in the order below.</param>
-    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0)
+    /// <param name="most">For the tests' --queries only: results asked of each query, instead of 200.</param>
+    public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0, int most = 0)
     {
-        int max = all ? 2000 : 200;
+        int max = all ? 2000 : most > 0 ? most : 200;
         string words = Clean(typed);
         if (words.Length == 0) return new();
         string first = words.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
@@ -222,10 +223,9 @@ internal static class Ranker
             Ask(0, $"startwith:\"{first}\" {exclude}", Everything.SortName),
             Ask(1, $"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest),
             Ask(2, $"{quoted} {exclude}", Everything.SortModifiedNewest),
-            // Most often opened: only things Everything has a run count for. Asked first, as Everything
-            // works through a search from the left: 27 ms of processor time instead of 100 with the
-            // words before it (measured 1 Dec 2026).
-            Ask(3, $"runcount:>0 {quoted} {exclude}", Everything.SortRunCountMost),
+            // No fourth query for the most often opened (runcount:>0): left out, the first rows were the same in all
+            // 54 searches of the tests' --queries, and Everything did about 12% less work for each letter (7 Dec 2026).
+            // Files opened through Launchpad still come from its history, and every hit's run count still counts.
         };
         List<Hit>?[] answers = await Task.WhenAll(asks).ConfigureAwait(false);
         if (answers.All(a => a == null)) return null;

@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, settings, bar, quit.
+# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -35,6 +35,8 @@ public static IntPtr Find(uint pid, string cls) {
   return found;
 }
 public static bool Shown(uint pid, string cls) { IntPtr w = Find(pid, cls); return w != IntPtr.Zero && IsWindowVisible(w); }
+[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
 [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
 '@
@@ -703,6 +705,20 @@ try {
     $reset = Find 'Reset' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1; ClickOn $reset; Nap 500
     Key 0x1B; Nap 1200
     Check ($new.Count -eq 1 -and -not (Layout).custom.($new[0].Name).look) 'Reset, then Esc: drawn as Launchpad draws it'
+    ClosePad
+  }
+
+  Part 'addfile' "Add file: Windows' Open dialog in the middle of the screen, not its corner" {
+    OpenPad; Empty; RightClick; Nap 800; MenuClick 'Add file'; Nap 2000
+    $dlg = [CK.M]::Find([uint32]$script:proc.Id, '#32770')
+    if ($dlg -eq [IntPtr]::Zero) { throw 'no Open dialog' }
+    Shot 'addfile'
+    $r = New-Object CK.M+RECT; [void][CK.M]::GetWindowRect($dlg, [ref]$r)
+    $cx = ($r.L + $r.R) / 2; $cy = ($r.T + $r.B) / 2
+    Check ([Math]::Abs($cx - $sw / 2) -lt $sw * 0.1 -and [Math]::Abs($cy - $sh / 2) -lt $sh * 0.15) "in the middle ($($r.L),$($r.T) to $($r.R),$($r.B))"
+    # Closed by the script itself, as Cancel would: nothing is added.
+    [void][CK.M]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Nap 1200
+    Check (-not [CK.M]::Shown([uint32]$script:proc.Id, '#32770') -and (Ours)) 'closed again, and the Launchpad has the keyboard'
     ClosePad
   }
 

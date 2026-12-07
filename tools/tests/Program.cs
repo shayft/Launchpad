@@ -99,7 +99,7 @@ if (args.Length == 2 && args[0] == "--files")
 
 if (args.Length == 2 && args[0] == "--queries")
 {
-    // --queries words.txt: what each of This PC's four queries to Everything costs and brings (7 Dec 2026). For each
+    // --queries words.txt: what each of This PC's three queries to Everything costs and brings (7 Dec 2026). For each
     // line, the first rows as the Launchpad shows them, then again with each query left out: how many searches' first
     // rows change, and Everything's own processor time for each query alone. Prints to the console only.
     List<AppEntry> appsNow = new();
@@ -127,9 +127,9 @@ if (args.Length == 2 && args[0] == "--queries")
         everything.Refresh();
         return everything.TotalProcessorTime.TotalMilliseconds;
     }
-    string[] names = { "starts, by name", "starts, in Gu's folders, newest", "anywhere, newest", "opened most" };
-    double[] cpu = new double[4], wall = new double[4];
-    int[] changes = new int[4], lostFirst = new int[4];
+    string[] names = { "starts, by name", "starts, in Gu's folders, newest", "anywhere, newest" };
+    double[] cpu = new double[3], wall = new double[3];
+    int[] changes = new int[3], lostFirst = new int[3];
     string[] words = File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length >= 2).ToArray();
     List<string> Firsts(string q, int skip)
     {
@@ -142,7 +142,7 @@ if (args.Length == 2 && args[0] == "--queries")
         Firsts(q, 0);
         List<string> full = Firsts(q, 0);
         List<string> notes = new();
-        for (int k = 0; k < 4; k++)
+        for (int k = 0; k < 3; k++)
         {
             List<string> without = Firsts(q, 1 << k);
             if (!without.SequenceEqual(full))
@@ -153,14 +153,30 @@ if (args.Length == 2 && args[0] == "--queries")
             }
             double before = Cpu();
             System.Diagnostics.Stopwatch t = System.Diagnostics.Stopwatch.StartNew();
-            Ranker.SearchAsync(q, mine, () => false, skip: 15 & ~(1 << k)).GetAwaiter().GetResult();
+            Ranker.SearchAsync(q, mine, () => false, skip: 7 & ~(1 << k)).GetAwaiter().GetResult();
             wall[k] += t.Elapsed.TotalMilliseconds;
             cpu[k] += Cpu() - before;
         }
         Console.WriteLine($"{q,-10} {full.Count} first rows; {(notes.Count == 0 ? "each query can go alone" : string.Join("; ", notes))}");
     }
-    for (int k = 0; k < 4; k++)
+    for (int k = 0; k < 3; k++)
         Console.WriteLine($"query {k + 1} ({names[k]}): Everything {cpu[k] / words.Length:0.0} ms of processor time a search, {wall[k] / words.Length:0.0} ms to answer; left out, the first rows change in {changes[k]} of {words.Length} searches (the first row in {lostFirst[k]})");
+    // Fewer results asked of each query: Everything's processor time, and how many searches' first rows change from 200
+    // each. (A fourth query, for the most often opened, changed no first rows in 54 searches and went, 7 Dec 2026.)
+    foreach (int most in new[] { 200, 100, 50 })
+    {
+        double used = 0;
+        int changed = 0;
+        foreach (string q in words)
+        {
+            List<string> full = Firsts(q, 0);
+            double before = Cpu();
+            List<Ranked> rows = Ranker.SearchAsync(q, mine, () => false, most: most).GetAwaiter().GetResult() ?? new();
+            used += Cpu() - before;
+            if (!rows.Take(Ranker.FirstShown(rows)).Select(r => r.Hit.FullPath).SequenceEqual(full)) changed++;
+        }
+        Console.WriteLine($"{most} results a query: Everything {used / words.Length:0.0} ms of processor time a search; the first rows change in {changed} of {words.Length} searches");
+    }
     return 0;
 }
 

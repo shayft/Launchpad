@@ -24,7 +24,7 @@ internal static class Everything
     private const uint Query2W = 18, IncRunCountW = 24, WmUser = 0x400, IpcIsDbLoaded = 401;
     private const uint RequestName = 0x1, RequestPath = 0x2, RequestFullPath = 0x4, RequestSize = 0x10, RequestCreated = 0x20,
         RequestModified = 0x40, RequestAccessed = 0x80, RequestAttributes = 0x100, RequestFileList = 0x200, RequestRunCount = 0x400;
-    public const int SortName = 1, SortModifiedNewest = 14, SortRunCountMost = 20;
+    public const int SortName = 1, SortModifiedNewest = 14;
 
     private static readonly BlockingCollection<Action> Jobs = new();
     private static readonly AutoResetEvent Wake = new(false);
