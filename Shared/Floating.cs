@@ -45,6 +45,7 @@ public static class Floating
             // A thin border and no title bar: Windows still gives it rounded corners and a shadow.
             presenter.SetBorderAndTitleBar(true, false);
         }
+        NoTaskbarButton(Handle(window));
         int round = 2;
         DwmSetWindowAttribute(Handle(window), 33, ref round, sizeof(int));
         // Windows turns the glass solid by itself when transparency effects are off or battery saver is on.
@@ -66,6 +67,22 @@ public static class Floating
     }
 
     public static nint Handle(Window window) => WinRT.Interop.WindowNative.GetWindowHandle(window);
+
+    /// <summary>
+    /// Makes it a tool window, which the taskbar never gives a button. IsShownInSwitchers alone takes the
+    /// button away once, through the taskbar: a taskbar that Explorer starts again (after a crash) gives every
+    /// shown window without this style a button, cloaked ones too. A window kept shown and cloaked between uses
+    /// then showed as the app's running window with nothing on screen, and a click on its pinned icon switched
+    /// to that instead of starting the app (Launchpad's search bar, Gu, 7 Dec 2026).
+    /// </summary>
+    private static void NoTaskbarButton(nint handle)
+    {
+        nint ex = GetWindowLongPtr(handle, -20);
+        if ((ex & 0x80) != 0) return;
+        SetWindowLongPtr(handle, -20, ex | 0x80);
+        // Frame changed, without moving, sizing, reordering or activating.
+        SetWindowPos(handle, 0, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
+    }
 
     /// <summary>How many screen pixels one design unit is, on the screen the window is on.</summary>
     public static double Scale(Window window) => GetDpiForWindow(Handle(window)) / 96.0;
@@ -183,6 +200,12 @@ public static class Floating
         {
             _menuRoot = new Grid();
             _menuHost = new Window { Content = _menuRoot, Title = ThisApp.Name };
+            // Closed for real (Alt+F4 while it held the keyboard): the next menu gets a new one, rather than a window that's gone.
+            Window made = _menuHost;
+            made.Closed += (_, _) =>
+            {
+                if (_menuHost == made) _menuHost = null;
+            };
             _menuHost.AppWindow.IsShownInSwitchers = false;
             if (_menuHost.AppWindow.Presenter is OverlappedPresenter presenter)
             {
@@ -196,6 +219,7 @@ public static class Floating
             // smaller than about 135 by 37, and that would show as an empty box beside the menu.
             nint handle = Handle(_menuHost);
             SetWindowLongPtr(handle, -16, unchecked((nint)0x80000000));
+            NoTaskbarButton(handle);
             int square = 1, none = unchecked((int)0xFFFFFFFE);
             DwmSetWindowAttribute(handle, 33, ref square, sizeof(int));
             DwmSetWindowAttribute(handle, 34, ref none, sizeof(int));
@@ -245,6 +269,12 @@ public static class Floating
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern nint SetWindowLongPtr(nint window, int index, nint value);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern nint GetWindowLongPtr(nint window, int index);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();

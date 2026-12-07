@@ -250,7 +250,9 @@ internal sealed partial class PadWindow
             {
                 FolderPicker picker = new();
                 picker.FileTypeFilter.Add("*");
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
+                // In the middle of the screen, not its corner (see FilePicker.Centred).
+                using FilePicker.Centred place = new(Handle);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, place.Handle);
                 StorageFolder? chosen = await picker.PickSingleFolderAsync();
                 path = chosen?.Path;
             }

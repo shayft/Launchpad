@@ -134,6 +134,14 @@ internal sealed partial class SearchBar : Window
         Native.DwmSetWindowAttribute(Handle, 38, ref acrylic, sizeof(int));
         _pc = new PcQuery(DispatcherQueue, () => _board.Settings, Above, "Search bar, This PC");
         _pc.Answered += OnPcAnswered;
+        // A close request (Alt+F4) only closes the bar, as Esc does, and its window stays for the next time: closed for
+        // real, Left Alt twice did nothing until Launchpad started again (7 Dec 2026). Quit closes it for real.
+        AppWindow.Closing += (_, args) =>
+        {
+            if (Quitting) return;
+            args.Cancel = true;
+            Close(returnFocus: true);
+        };
         Activated += (_, e) =>
         {
             // Clicked away. Not in its first moments: a window that couldn't come forward hears this at once.

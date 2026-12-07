@@ -33,6 +33,8 @@ public sealed class Tray
     private bool _paused;
     private nint _icon;
     private bool _shown;
+    /// <summary>Show was called and Remove wasn't since: Explorer starting again brings the icon back even if adding it failed.</summary>
+    private bool _wanted;
 
     /// <summary>A left click on the tray icon: open the tray panel if the tool has quick switches, else its window.</summary>
     public event Action? Clicked;
@@ -53,6 +55,7 @@ public sealed class Tray
 
     public void Show()
     {
+        _wanted = true;
         LoadIcon();
         NotifyData data = Data(NifMessage | NifIcon | NifTip);
         _shown = Shell_NotifyIcon(NimAdd, ref data);
@@ -61,6 +64,7 @@ public sealed class Tray
     /// <summary>Call when the app quits, or the icon lingers until the pointer passes over it.</summary>
     public void Remove()
     {
+        _wanted = false;
         if (!_shown) return;
         NotifyData data = Data(0);
         Shell_NotifyIcon(NimDelete, ref data);
@@ -183,8 +187,8 @@ public sealed class Tray
             if ((int)lParam == WmLButtonUp) Clicked?.Invoke();
             else if ((int)lParam == WmRButtonUp) MenuRequested?.Invoke();
         }
-        // Explorer restarted: the icon has to be added again.
-        else if (message == _taskbarCreated && _shown) Show();
+        // Explorer restarted: the icon has to be added again, also when adding it failed because Explorer was gone just then.
+        else if (message == _taskbarCreated && _wanted) Show();
         // Windows switched between light and dark: swap the icon.
         else if (message == WmSettingChange && lParam != 0 && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet" && _shown)
         {

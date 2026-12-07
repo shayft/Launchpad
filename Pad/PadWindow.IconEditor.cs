@@ -507,8 +507,13 @@ internal sealed partial class PadWindow
         {
             FileOpenPicker picker = new();
             foreach (string type in new[] { ".png", ".jpg", ".jpeg", ".ico", ".exe", ".lnk" }) picker.FileTypeFilter.Add(type);
-            WinRT.Interop.InitializeWithWindow.Initialize(picker, Handle);
-            StorageFile? chosen = await picker.PickSingleFileAsync();
+            StorageFile? chosen;
+            // In the middle of the screen, not its corner (see FilePicker.Centred).
+            using (FilePicker.Centred place = new(Handle))
+            {
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, place.Handle);
+                chosen = await picker.PickSingleFileAsync();
+            }
             if (chosen != null && Editing) SetEditPicture(chosen.Path);
         }
         catch (Exception e)

@@ -708,17 +708,38 @@ try {
     ClosePad
   }
 
-  Part 'addfile' "Add file: Windows' Open dialog in the middle of the screen, not its corner" {
+  Part 'addfile' "Add file, Add folder and the icon editor's Change: Windows' dialogs in the middle of the screen, not its corner" {
+    # The dialog the test copy shows now: in the middle, then closed by the script itself, as Cancel would (nothing is added or changed).
+    function DialogInMiddle([string]$what, [string]$shot) {
+      $dlg = [CK.M]::Find([uint32]$script:proc.Id, '#32770')
+      if ($dlg -eq [IntPtr]::Zero) {
+        # WinUI's pickers show Windows' dialog from a process of their own, PickerHost: the one in front, just opened by the test copy.
+        $fw = [CK.M]::GetForegroundWindow(); $front = $UIA::FromHandle($fw).Current
+        $who = (Get-Process -Id $front.ProcessId).ProcessName
+        if ($front.ClassName -eq '#32770' -and $who -eq 'PickerHost') { $dlg = $fw }
+        else { Check $false "$what opens a dialog (in front: $who [$($front.ClassName)] '$($front.Name)')"; return }
+      }
+      Shot $shot
+      $r = New-Object CK.M+RECT; [void][CK.M]::GetWindowRect($dlg, [ref]$r)
+      $cx = ($r.L + $r.R) / 2; $cy = ($r.T + $r.B) / 2
+      Check ([Math]::Abs($cx - $sw / 2) -lt $sw * 0.1 -and [Math]::Abs($cy - $sh / 2) -lt $sh * 0.15) "$what's dialog in the middle ($($r.L),$($r.T) to $($r.R),$($r.B))"
+      [void][CK.M]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Nap 1200
+      $gone = New-Object CK.M+RECT
+      Check (-not [CK.M]::GetWindowRect($dlg, [ref]$gone) -and -not [CK.M]::Shown([uint32]$script:proc.Id, '#32770') -and (Ours)) "closed again, and the Launchpad has the keyboard"
+    }
     OpenPad; Empty; RightClick; Nap 800; MenuClick 'Add file'; Nap 2000
-    $dlg = [CK.M]::Find([uint32]$script:proc.Id, '#32770')
-    if ($dlg -eq [IntPtr]::Zero) { throw 'no Open dialog' }
-    Shot 'addfile'
-    $r = New-Object CK.M+RECT; [void][CK.M]::GetWindowRect($dlg, [ref]$r)
-    $cx = ($r.L + $r.R) / 2; $cy = ($r.T + $r.B) / 2
-    Check ([Math]::Abs($cx - $sw / 2) -lt $sw * 0.1 -and [Math]::Abs($cy - $sh / 2) -lt $sh * 0.15) "in the middle ($($r.L),$($r.T) to $($r.R),$($r.B))"
-    # Closed by the script itself, as Cancel would: nothing is added.
-    [void][CK.M]::PostMessage($dlg, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Nap 1200
-    Check (-not [CK.M]::Shown([uint32]$script:proc.Id, '#32770') -and (Ours)) 'closed again, and the Launchpad has the keyboard'
+    DialogInMiddle 'Add file' 'addfile'
+    Empty; RightClick; Nap 800; MenuClick 'Add folder'; Nap 2000
+    DialogInMiddle 'Add folder' 'addfolder'
+    GoPage 2; Side
+    $name = (AppNames)[0]; if (-not $name) { throw 'no app on the page' }
+    $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200
+    $change = Find 'Change' | Where-Object Type -eq 'ControlType.Button' | Select-Object -First 1
+    if (-not $change) { throw 'no Change button in the icon editor' }
+    ClickOn $change; Nap 2000
+    DialogInMiddle "The icon editor's Change" 'editor-change'
+    # Nothing changed: Esc leaves the icon as it was.
+    Key 0x1B; Nap 1000
     ClosePad
   }
 
@@ -753,7 +774,7 @@ try {
     Check (-not $script:proc.HasExited) 'Settings closes; Launchpad keeps running'
   }
 
-  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Ctrl+Enter, the web search, Esc, over the Launchpad' {
+  Part 'bar' 'The search bar: Left Alt twice, typing, Enter, Ctrl+Enter, the web search, Esc, Alt+F4, over the Launchpad' {
     # Left Alt tapped twice; sent only while this script's shield or the test copy is in front.
     function InFront { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); [pscustomobject]@{ Shield = $p -eq $PID; Ours = $p -eq $script:proc.Id } }
     function AltTwice {
@@ -879,6 +900,18 @@ try {
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600
       Check (-not (Ours) -and (InFront).Shield) 'Left Alt twice again closes it'
+      # A close request (Alt+F4) only closes it, as Esc does: its window stays for the next time (7 Dec 2026). Alt+F4 only while the bar is in front.
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Nap 300
+      Guard; if (-not (BarIn)) { throw "the bar isn't in front: Alt+F4 not pressed" }
+      [CK.M]::keybd_event(0xA4, 0x38, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+      try { [CK.M]::keybd_event(0x73, 0x3E, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x73, 0x3E, 2, [IntPtr]::Zero) } finally { Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA4, 0x38, 2, [IntPtr]::Zero) }
+      Nap 700
+      $gone = -not (BarIn)
+      $shield.Activate(); Nap 400
+      AltTwice; $ms = WaitBar $true
+      Check ($gone -and (BarIn) -and -not $script:proc.HasExited) "Alt+F4 closes it, and Left Alt twice opens it again ($ms ms)"
+      if (BarIn) { Key 0x1B; Nap 500 }
       OpenPad; AltTwice; $ms = WaitBar $true; Nap 300; Shot 'bar-over-launchpad'
       Check (BarIn) "over the Launchpad: the Launchpad closes and the bar opens ($ms ms)"
       Key 0x1B; Nap 600

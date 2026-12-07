@@ -20,19 +20,13 @@ internal static partial class FilePicker
     public static string? PickFile(nint owner)
     {
         IFileOpenDialog dialog = (IFileOpenDialog)Com.Create(new Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7"), new Guid("d57c7288-d4ad-4768-be02-9d969532d960"));
-        nint middle = 0;
+        Centred place = new(owner);
         try
         {
             dialog.GetOptions(out uint options);
             dialog.SetOptions(options | NoDereferenceLinks | ForceFileSystem | FileMustExist);
-            // Windows puts the dialog's top-left corner on its owner's: over the full-screen Launchpad that was the
-            // screen's corner (a known problem until 7 Dec 2026). Its owner is an invisible window of the dialog's
-            // usual size in the middle of the Launchpad's monitor, owned by the Launchpad, which is kept from taking
-            // clicks meanwhile as a dialog's own owner would be.
-            middle = MiddleOwner(owner);
-            if (middle != 0) EnableWindow(owner, false);
-            int shown = dialog.Show(middle != 0 ? middle : owner);
-            if (middle != 0) EnableWindow(owner, true);
+            int shown = dialog.Show(place.Handle);
+            place.Dispose();
             if (shown != 0) return null;
             dialog.GetResult(out nint pointer);
             Native.IShellItem item = (Native.IShellItem)Com.Wrap(pointer);
@@ -47,12 +41,40 @@ internal static partial class FilePicker
         }
         finally
         {
-            if (middle != 0)
-            {
-                EnableWindow(owner, true);
-                DestroyWindow(middle);
-            }
+            place.Dispose();
             Com.Release(dialog);
+        }
+    }
+
+    /// <summary>
+    /// What a dialog over the full-screen Launchpad belongs to, so it opens in the middle of the screen. Windows puts a
+    /// dialog's top-left corner on its owner's: over the Launchpad that was the screen's corner (Add file until 7 Dec 2026,
+    /// Add folder and the icon editor's Change until later that day). <see cref="Handle"/> is an invisible window of the
+    /// dialog's usual size in the middle of the Launchpad's monitor, owned by the Launchpad, which is kept from taking
+    /// clicks meanwhile as a dialog's own owner would be; or the Launchpad itself, should that window not be made.
+    /// Disposed once the dialog has closed: the Launchpad takes clicks again, then the window goes.
+    /// </summary>
+    internal sealed class Centred : IDisposable
+    {
+        private readonly nint _owner;
+        private bool _done;
+
+        public nint Handle { get; }
+
+        public Centred(nint owner)
+        {
+            _owner = owner;
+            nint middle = MiddleOwner(owner);
+            Handle = middle != 0 ? middle : owner;
+            if (middle != 0) EnableWindow(owner, false);
+        }
+
+        public void Dispose()
+        {
+            if (_done || Handle == _owner) return;
+            _done = true;
+            EnableWindow(_owner, true);
+            DestroyWindow(Handle);
         }
     }
 
