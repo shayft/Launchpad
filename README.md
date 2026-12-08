@@ -6,7 +6,7 @@ A full-screen app launcher for Windows 11, in the style of macOS's Launchpad: ev
 
 ## Get it
 
-1. Download `Launchpad-0.2.0-win-x64.zip` from Releases.
+1. Download `Launchpad-0.3.0-win-x64.zip` from Releases.
 2. Unzip it into a folder where it can stay, such as `Documents\Apps`. There is no installer, and it needs no administrator rights.
 3. Double-click `Launchpad.exe`. Windows may say it protected your PC, as Launchpad isn't signed: choose **More info**, then **Run anyway**.
 

@@ -6,7 +6,7 @@
 
 ## 下载
 
-1. 在 Releases 中下载 `Launchpad-0.2.0-win-x64.zip`。
+1. 在 Releases 中下载 `Launchpad-0.3.0-win-x64.zip`。
 2. 解压到一个可以长期存放的文件夹，例如 `文档\Apps`。无需安装，也不需要管理员权限。
 3. 双击 `Launchpad.exe`。Launchpad 没有数字签名，Windows 可能提示“已保护你的电脑”：点击**更多信息**，再点击**仍要运行**。
 
