@@ -112,9 +112,13 @@ internal sealed partial class PadWindow
         stack.Children.Add(picture);
 
         // The name, as Rename in the menu changes it (Gu's request, 23 Nov 2026).
-        TextBox name = new() { FontSize = 14, Height = 32, MinHeight = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, IsSpellCheckEnabled = false };
+        // The text in the middle of its 32, at the same place focused or not, with no clear button (which moved
+        // it while typing) and the selected letters shown (8 Dec 2026, as for Rename).
+        TextBox name = new() { FontSize = 14, Height = 32, MinHeight = 0, VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Top, IsSpellCheckEnabled = false };
         StyleText(name, Plates.White(0.10));
-        name.Padding = new Thickness(8, 0, 8, 0);
+        name.Padding = new Thickness(10, 6, 10, 0);
+        name.SelectionHighlightColor = new SolidColorBrush(PadColors.TextSelection);
+        HideClearButton(name);
         name.GotFocus += (_, _) => _editNameBefore = name.Text;
         name.LostFocus += (_, _) => CommitEditName();
         _editName = name;

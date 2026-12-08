@@ -75,6 +75,8 @@ internal sealed partial class PadWindow
     /// <summary>The row the folder's name stands in: 44 at Windows' usual text size, taller with larger text.</summary>
     private double FolderNameHeight => Math.Round(44 * Math.Max(1, _m.TextScale));
     private TextBox? _renameBox;
+    /// <summary>The outline around the name being changed (see BeginRename).</summary>
+    private Border? _renameFrame;
     private string? _renameId;
     /// <summary>The tile being renamed: its name is hidden meanwhile, as it showed through the box.</summary>
     private Tile? _renameTile;
@@ -445,33 +447,69 @@ internal sealed partial class PadWindow
         // The hidden apps' panel has no name to change: it isn't a folder.
         if (_openFolder == null || _board.Folder(_openFolder) is not { } folder) return;
         // In the name's own row, so it sits where the name is from the first frame.
-        BeginRename(_openFolder, folder.Name, 360, FolderNameHeight, 24, _folderNameRow);
+        _folderName.UpdateLayout();
+        BeginRename(_openFolder, folder.Name, _folderName, Math.Max(360, _folderName.ActualWidth + 48), _folderNameRow);
     }
 
     /// <summary>
-    /// Rename: a box in place of the label, centred in <paramref name="host"/>, where it moves along
-    /// with a page or a panel that is still moving. Enter saves, Esc cancels, a click elsewhere saves.
+    /// Rename, where the name is (Gu, 8 Dec 2026): the name is edited in place, in its own font, size and
+    /// place, so nothing moves, with only an outline around it to say it is being changed. Until then it was
+    /// a dark box of its own, a little lower, in a smaller font for a folder, with Windows' clear button, and
+    /// the selected letters didn't show. Centred in <paramref name="host"/>, it moves along with a page or a
+    /// panel that is still moving. Enter saves, Esc cancels, a click elsewhere saves.
     /// </summary>
-    /// <param name="top">How far below the host's top edge, or null for its middle.</param>
-    private void BeginRename(string id, string current, double width, double height, double fontSize, Panel host, double? top = null)
+    /// <param name="label">The name as shown: the text box takes its font, size and line.</param>
+    /// <param name="width">How wide the text box is, centred where the name is (the name stays centred in it).</param>
+    /// <param name="top">How far below the host's top edge the name's line starts, or null for the host's middle.</param>
+    private void BeginRename(string id, string current, TextBlock label, double width, Panel host, double? top = null)
     {
         Steps.Note("rename");
         EndRename(save: true);
-        TextBox box = new() { Text = current, FontSize = fontSize, Width = width, TextAlignment = TextAlignment.Center, Tag = "solid", MinHeight = 0 };
-        // A dark field: WinUI draws the text cursor in the inverse of the colour under it, and the
-        // light field this was (white at 18%) came out mid-grey on a folder's panel, where the inverse
-        // is mid-grey too, so the cursor couldn't be seen (measured: 124,129,131 under a cursor of
-        // 131,126,124). On black at 40% the cursor is light.
-        StyleText(box, PadColors.NameBox);
-        box.VerticalContentAlignment = VerticalAlignment.Center;
-        box.Height = height;
+        double line = label.ActualHeight > 0 ? label.ActualHeight : Math.Ceiling(label.FontSize * 1.33);
+        TextBox box = new()
+        {
+            Text = current,
+            FontSize = label.FontSize,
+            FontFamily = label.FontFamily,
+            FontWeight = label.FontWeight,
+            CharacterSpacing = label.CharacterSpacing,
+            Width = width,
+            Height = line,
+            MinHeight = 0,
+            MinWidth = 0,
+            TextAlignment = TextAlignment.Center,
+            IsSpellCheckEnabled = false,
+            Tag = "solid",
+        };
+        StyleText(box, Colors.Transparent);
+        box.Padding = new Thickness(0);
+        box.VerticalContentAlignment = VerticalAlignment.Top;
+        // Set on the box itself: through the box's resources (StyleText) the colour never reached it, and
+        // selected letters looked like the rest.
+        box.SelectionHighlightColor = new SolidColorBrush(PadColors.TextSelection);
         box.HorizontalAlignment = HorizontalAlignment.Center;
+        // The outline, a little larger than the line, taking no clicks. Its faint dark fill keeps the text
+        // cursor seen: WinUI draws it in the inverse of the colour under it, which on a folder's grey panel is
+        // grey too (measured: 124,129,131 under a cursor of 131,126,124).
+        Border frame = new()
+        {
+            Width = width + 2 * RenameFrameX,
+            Height = line + 2 * RenameFrameY,
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(PadColors.Line(0.6)),
+            Background = new SolidColorBrush(PadColors.NameFill),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            IsHitTestVisible = false,
+        };
         if (top is { } y)
         {
-            box.VerticalAlignment = VerticalAlignment.Top;
+            box.VerticalAlignment = frame.VerticalAlignment = VerticalAlignment.Top;
             // Wider than a narrow tile: the room at the sides keeps it from being cut off.
             box.Margin = new Thickness(-60, y, -60, 0);
+            frame.Margin = new Thickness(-60, y - RenameFrameY, -60, 0);
         }
+        else box.VerticalAlignment = frame.VerticalAlignment = VerticalAlignment.Center;
         box.KeyDown += (_, e) =>
         {
             if (e.Key == VirtualKey.Enter)
@@ -489,9 +527,12 @@ internal sealed partial class PadWindow
         {
             if (_renameBox == box) EndRename(save: true);
         };
+        HideClearButton(box);
         _renameBox = box;
+        _renameFrame = frame;
         _renameId = id;
         if (id == _openFolder) _folderName.Opacity = 0;
+        host.Children.Add(frame);
         host.Children.Add(box);
         // The keyboard once the box is ready: asked for straight away, a new folder's box (in a panel
         // just shown) didn't get it, so it had no text cursor and typing went nowhere until clicked.
@@ -505,6 +546,42 @@ internal sealed partial class PadWindow
         else box.Loaded += (_, _) => TakeKeyboard();
     }
 
+    /// <summary>The outline's room around the name's line, left and right and above and below.</summary>
+    private const double RenameFrameX = 6, RenameFrameY = 3;
+
+    /// <summary>
+    /// Windows' clear button (×) out of a text box, taking no room: it showed while the box had the keyboard,
+    /// which moved the text beside it, and Esc or a selection does its job. Call once, before the box is focused.
+    /// </summary>
+    private static void HideClearButton(TextBox box)
+    {
+        bool done = false;
+        bool Hide()
+        {
+            if (done) return true;
+            if (FindNamed(box, "DeleteButton") is not { } button) return false;
+            button.MaxWidth = 0;
+            button.Opacity = 0;
+            button.IsHitTestVisible = false;
+            if (button is Control control) control.IsTabStop = false;
+            return done = true;
+        }
+        if (Hide()) return;
+        // Windows makes the button only when it is first to show (focused, with text): it is hidden in the same
+        // layout pass, before it is ever drawn. Looked for only while the box has the keyboard.
+        void Wait(object? sender, object e)
+        {
+            if (Hide()) box.LayoutUpdated -= Wait;
+        }
+        box.GotFocus += (_, _) =>
+        {
+            if (done) return;
+            box.LayoutUpdated -= Wait;
+            box.LayoutUpdated += Wait;
+        };
+        box.LostFocus += (_, _) => box.LayoutUpdated -= Wait;
+    }
+
     private void EndRename(bool save)
     {
         if (_renameBox is not { } box || _renameId is not { } id) return;
@@ -512,6 +589,8 @@ internal sealed partial class PadWindow
         _renameBox = null;
         _renameId = null;
         (box.Parent as Panel)?.Children.Remove(box);
+        if (_renameFrame is { } frame) (frame.Parent as Panel)?.Children.Remove(frame);
+        _renameFrame = null;
         _folderName.Opacity = 1;
         _renameTile?.ShowLabel(true);
         _renameTile = null;
@@ -537,7 +616,7 @@ internal sealed partial class PadWindow
         // Just opened or put in view: laid out before its label's place is read.
         tile.UpdateLayout();
         double top = tile.Label.TransformToVisual(tile).TransformPoint(new Point(0, 0)).Y;
-        BeginRename(item.Id, item.Name, Math.Max(tile.Label.ActualWidth + 24, 140 * tile.Text.Size / Tile.LabelSize), tile.Text.Line + 11, tile.Text.Size, tile, top - 2);
+        BeginRename(item.Id, item.Name, tile.Label, Math.Max(tile.Label.ActualWidth + 12, 140 * tile.Text.Size / Tile.LabelSize), tile, top);
         _renameTile = tile;
         tile.ShowLabel(false);
     }

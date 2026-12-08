@@ -301,7 +301,7 @@ try {
     $r = Tile $alone 600; MouseTo $r.LabelX $r.LabelY; Nap 400; RightClick; Nap 800; MenuClick 'Rename'; Nap 700; Side
     $box = TypingIn; $t = Tile $alone; Shot 'rename-from-search'
     Check ($box.Seen -and -not $box.Search) ("from search, on another page: the box is on screen with the keyboard, at {0:N0},{1:N0} {2:N0}x{3:N0}; the name is at {4:N0},{5:N0}" -f $box.X, $box.Y, $box.W, $box.H, $t.LabelX, $t.LabelTop)
-    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'over the name'
+    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y - $t.LabelTop) -lt 2) ("on the name's own line: {0:N1} from its top" -f ($box.Y - $t.LabelTop))
     if ($box.Seen -and -not $box.Search) { Key 0x38; Nap 300; Key 0x0D; Nap 900; Check ((NameOf $alone) -eq '8') "typed and Enter: it is called '$(NameOf $alone)'" } else { Key 0x1B; Nap 300 }
     ClosePad
 
@@ -310,15 +310,21 @@ try {
     $r = Tile $inside 600; MouseTo $r.LabelX $r.LabelY; Nap 400; RightClick; Nap 800; MenuClick 'Rename'; Nap 130; Shot 'rename-in-folder-growing'; Nap 900; Side
     $box = TypingIn; $t = Tile $inside; Shot 'rename-in-folder'
     Check ($box.Seen -and -not $box.Search) ("from search, inside a folder: the folder is open on its page and the box is on screen with the keyboard, at {0:N0},{1:N0} {2:N0}x{3:N0}; the name is at {4:N0},{5:N0}" -f $box.X, $box.Y, $box.W, $box.H, $t.LabelX, $t.LabelTop)
-    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'over the name'
+    Check ([Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y - $t.LabelTop) -lt 2) 'over the name'
     if ($box.Seen -and -not $box.Search) { Key 0x39; Nap 300; Key 0x0D; Nap 900; Check ((NameOf $inside) -eq '9') "typed and Enter: it is called '$(NameOf $inside)'" } else { Key 0x1B; Nap 300 }
     ClosePad
 
     OpenPad; GoPage $pages
-    $t = Tile '8'; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Rename'; Nap 700; Side
+    # The name before, to compare where its letters are with the box's (8 Dec 2026: edited in place, nothing moves).
+    $t = Tile '8'; MouseTo $t.X $t.Y; Nap 450; Shot 'rename-before'; RightClick; Nap 800; MenuClick 'Rename'; Nap 700; Side
     $box = TypingIn; Shot 'rename-on-page'
-    Check ($box.Seen -and -not $box.Search -and [Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y + 2 * $scale - $t.LabelTop) -lt 5) 'on the page in view: over the name, with the keyboard'
+    Check ($box.Seen -and -not $box.Search -and [Math]::Abs($box.X + $box.W / 2 - $t.LabelX) -lt 4 -and [Math]::Abs($box.Y - $t.LabelTop) -lt 2) 'on the page in view: over the name, with the keyboard'
     if ($box.Seen -and -not $box.Search) {
+      # Letters chosen with the mouse, dragged across the test item's own box: a picture to see that they show as chosen.
+      MouseTo ($box.X + 2) ($box.Y + $box.H / 2); Nap 200; Down; Nap 80; MouseTo ($box.X + $box.W - 2) ($box.Y + $box.H / 2); Nap 120; Up; Nap 300; Shot 'rename-drag'
+      $fe = $UIA::FocusedElement
+      $chosen = try { $fe.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).GetSelection() | ForEach-Object { $_.GetText(50) } } catch { '' }
+      Check ((TypingIn).Seen -and "$chosen".Length -gt 0) "letters dragged over are chosen ('$chosen'), and the box keeps the keyboard"
       # The wheel turns the page: the rename ends, and what was typed is kept.
       Key 0x35; Nap 300; MouseTo ($sw * 0.5) ($sh * 0.6); Wheel 120; Nap 900
       $box = TypingIn
@@ -707,6 +713,16 @@ try {
     # 7 Dec 2026, and the check had taken any app with a look to be one it hadn't changed).
     $had = @{}; (Layout).custom.PSObject.Properties | Where-Object { $_.Value.look } | ForEach-Object { $had[$_.Name] = ($_.Value.look | ConvertTo-Json -Compress) }
     $t = Tile $name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Edit icon'; Nap 1200; Shot 'editor'
+    # The name field focused, then its last four letters selected (Shift+Left): pictures to compare where the letters are and that the selection shows.
+    $field = Element 'Name' ([System.Windows.Automation.ControlType]::Edit)
+    if ($field) {
+      $field.SetFocus(); Nap 400; Key 0x23; Nap 200; Shot 'editor-name-focused'
+      Guard; if (-not (Ours)) { throw "the test copy isn't in front: no key sent" }
+      [CK.M]::keybd_event(0xA0, 0x2A, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40
+      try { foreach ($i in 1..4) { Key 0x25; Nap 60 } } finally { Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0xA0, 0x2A, 2, [IntPtr]::Zero) }
+      Nap 300; Shot 'editor-name-selected'
+    }
+    Check ($null -ne $field) 'the editor has its Name field'
     $size = Element 'Size' ([System.Windows.Automation.ControlType]::Slider)
     if (-not $size) { throw 'no Size slider' }
     $size.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue(120); Nap 500

@@ -75,6 +75,9 @@ internal static class PadColors
     /// <summary>The dot before a new app's name.</summary>
     public static Color NewDot => High ? Sys(UIElementType.Highlight) : Color.FromArgb(255, 0x0A, 0x84, 0xFF);
 
-    /// <summary>A rename box's fill: dark, so the text cursor shows (see BeginRename).</summary>
-    public static Color NameBox => High ? Sys(UIElementType.Window) : Color.FromArgb(102, 0, 0, 0);
+    /// <summary>Inside the outline of a name being changed: faint, so the text cursor shows (see PadWindow.BeginRename).</summary>
+    public static Color NameFill => High ? Sys(UIElementType.Window) : Color.FromArgb(64, 0, 0, 0);
+
+    /// <summary>Selected letters in a text box: a clear blue, white letters on it at about 5:1; Windows' own in high contrast.</summary>
+    public static Color TextSelection => High ? Sys(UIElementType.Highlight) : Color.FromArgb(255, 0x2F, 0x6F, 0xD6);
 }
