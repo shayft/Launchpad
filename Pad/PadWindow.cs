@@ -1155,6 +1155,12 @@ internal sealed partial class PadWindow : Window
     {
         List<List<string>> pages = _board.Layout.Pages;
         int count = pages.Count + (_drag?.ExtraPage == true ? 1 : 0);
+        // The page each tile is on, so one that moves to another page slides over from there (9 Dec 2026).
+        Dictionary<Tile, int> pageOf = new();
+        if (animate)
+            for (int q = 0; q < _pages.Count; q++)
+                foreach (UIElement child in _pages[q].Children)
+                    if (child is Tile t) pageOf[t] = q;
         while (_pages.Count < count)
         {
             Canvas canvas = new() { Background = new SolidColorBrush(Colors.Transparent) };
@@ -1186,15 +1192,25 @@ internal sealed partial class PadWindow : Window
                 Tile tile = TileFor(item);
                 Point at = _m.Cell(s);
                 bool visible = s < _m.Capacity;
+                double oldX = Canvas.GetLeft(tile), oldY = Canvas.GetTop(tile);
                 if (tile.Parent != _pages[p])
                 {
                     (tile.Parent as Panel)?.Children.Remove(tile);
                     _pages[p].Children.Add(tile);
+                    // Moved forward (or pushed on) across pages: from where it was on its old page.
+                    if (visible && pageOf.TryGetValue(tile, out int q))
+                        Motion2.SlideFrom(tile, new Vector2((float)((q - p) * _m.W + oldX - at.X), (float)(oldY - at.Y)), further: true);
                 }
                 else if (animate)
                 {
-                    double oldX = Canvas.GetLeft(tile), oldY = Canvas.GetTop(tile);
-                    if (oldX != at.X || oldY != at.Y) Motion2.SlideFrom(tile, new Vector2((float)(oldX - at.X), (float)(oldY - at.Y)), further: true);
+                    // Past a full page, kept out of sight while a dragged icon's gap is on the page: it comes back
+                    // from the next page's first place, where it belongs, not from under the grid.
+                    if (visible && tile.Opacity == 0)
+                    {
+                        Point next = _m.Cell(0);
+                        Motion2.SlideFrom(tile, new Vector2((float)(_m.W + next.X - at.X), (float)(next.Y - at.Y)));
+                    }
+                    else if (oldX != at.X || oldY != at.Y) Motion2.SlideFrom(tile, new Vector2((float)(oldX - at.X), (float)(oldY - at.Y)), further: true);
                 }
                 Canvas.SetLeft(tile, at.X);
                 Canvas.SetTop(tile, at.Y);

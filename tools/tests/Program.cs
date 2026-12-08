@@ -339,6 +339,65 @@ Test("an app put on a full page pushes that page's last item to the start of the
     Is(Id("A34"), b.Layout.Pages[1][0], "first on page 2");
     Is("35 5", Counts(b), "pages");
 });
+Test("an app dragged from a full page to a later one: the icons after it move forward, and it goes where it was let go", () =>
+{
+    Board b = Fresh(Names("A", 100));
+    b.Lift(Id("A05"));
+    Is("35 35 29", Counts(b), "while held");
+    Is(Id("A35"), b.Layout.Pages[0][^1], "page 2's first, now last on page 1");
+    b.Insert(1, 10, Id("A05"));
+    Is("35 35 30", Counts(b), "let go");
+    Is(Id("A05"), b.Layout.Pages[1][10], "where it was let go");
+    Is(Id("A70"), b.Layout.Pages[2][0], "page 2's last pushed on");
+});
+Test("an app dragged and let go on its own page: every page as it was", () =>
+{
+    Board b = Fresh(Names("A", 100));
+    string before = string.Join(" | ", b.Layout.Pages.Select(Show));
+    b.Lift(Id("A05"));
+    b.Insert(0, 5, Id("A05"));
+    Is(before, string.Join(" | ", b.Layout.Pages.Select(Show)), "pages");
+});
+Test("an app put into a folder: the icons after it move forward across pages", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    b.Lift(Id("A05"));
+    b.Combine(Id("A01"), Id("A05"));
+    Is("35 4", Counts(b), "dragged onto another");
+    Is(Id("A35"), b.Layout.Pages[0][^1], "last on page 1");
+    Board c = Fresh(Names("A", 40));
+    c.Combine(Id("A01"), Id("A05"));
+    Is("35 4", Counts(c), "combined straight away");
+    c.Combine("folder:1", Id("A10"));
+    Is("35 3", Counts(c), "onto a folder");
+});
+Test("a page with room keeps it when an app leaves the full page before it", () =>
+{
+    Board b = Saved("standard", new[] { Names("A", 35), Names("B", 20), Names("C", 5) });
+    b.Lift(Id("A00"));
+    b.Insert(2, 0, Id("A00"));
+    Is("35 19 6", Counts(b), "pages");
+    Is(Id("B00"), b.Layout.Pages[0][^1], "last on page 1");
+});
+Test("while an app is held the pages keep their number, an emptied one too", () =>
+{
+    Board b = Saved("standard", new[] { Names("A", 35), Names("B", 1), Names("C", 5) });
+    b.Lift(Id("A00"));
+    Is("35 0 5", Counts(b), "while held");
+    b.Insert(2, 0, Id("A00"));
+    Is("35 6", Counts(b), "let go");
+});
+Test("an empty folder removed: the icons after it move forward", () =>
+{
+    Board b = Fresh(Names("A", 40));
+    string folder = b.NewFolder(1);
+    b.Lift(folder);
+    b.Insert(0, 0, folder);
+    Is("35 6", Counts(b), "the folder first on page 1");
+    b.Dissolve(folder);
+    Is("35 5", Counts(b), "pages");
+    Is(Id("A34"), b.Layout.Pages[0][^1], "last on page 1");
+});
 Test("a page left empty goes; one page always stays", () =>
 {
     Board b = Fresh(Names("A", 37));

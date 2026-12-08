@@ -409,7 +409,8 @@ internal sealed partial class PadWindow
             StayPut(d);
             // Out of the panel: out of the folder, and on with an ordinary drag over the page.
             d.InFolder = false;
-            _board.Take(d.Id);
+            // A folder that held only this one goes, and the items after it move forward.
+            _board.Lift(d.Id);
             CloseFolder();
             d.Page = Math.Min(_page, Math.Max(0, _board.Layout.Pages.Count - 1));
             d.Insert = d.Page < _board.Layout.Pages.Count ? _board.Layout.Pages[d.Page].Count : 0;

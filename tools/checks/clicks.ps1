@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, admin, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
+# hide, newfolder, makefolder, flow, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -621,6 +621,44 @@ try {
     Glide $in.X $in.Y $in.X ($sh * 0.9) 14 25; Nap 900; Up; Nap 1300; Shot 'makefolder-out'
     $placed = @((Layout).pages | ForEach-Object { $_ })
     Check (-not (Folders | Where-Object Name -eq $new.Name) -and @($new.Value.items | Where-Object { $placed -contains $_ }).Count -eq 2) 'one dragged out of the two: the folder gives way, both on the page'
+    ClosePad
+  }
+
+  # Gu, 9 Dec 2026: the icons after one that leaves a full page move forward from the next page.
+  Part 'flow' 'Icons move forward across pages when one before them leaves: dragged to the next page, into a folder, removed' {
+    OpenPad; Side
+    $l = Layout; $p1 = @($l.pages[0]); $p2 = @($l.pages[1])
+    if ($p1.Count -ne 48) { throw "the first page holds $($p1.Count), not 48" }
+    $names = AppNames; if ($names.Count -lt 2) { throw 'not two apps on the first page' }
+    # Over the right edge to the next page, and let go in its empty space.
+    $a = Tile $names[0]
+    MouseTo $a.X $a.Y; Nap 400; Down; Nap 150
+    Glide $a.X $a.Y ($a.X + 25) ($a.Y + 25) 4 20; Glide ($a.X + 25) ($a.Y + 25) ($sw - 30) ($sh * 0.5) 16 20
+    # The page turns after 0.5 s at the edge, and again after 0.8 s more: away before that.
+    Nap 750; Glide ($sw - 30) ($sh * 0.5) ($sw * 0.5) ($sh * 0.78) 12 20; Nap 700; Shot 'flow-held'
+    Up; Nap 1300; Shot 'flow-dropped'
+    $l = Layout; $n1 = @($l.pages[0]); $n2 = @($l.pages[1]); $moved = @($p1 | Where-Object { $n1 -notcontains $_ })
+    Check ($n1.Count -eq 48 -and $n1[-1] -eq $p2[0] -and $moved.Count -eq 1 -and $n2[-1] -eq $moved[0] -and $n2.Count -eq $p2.Count) "dragged to page 2: page 1 holds $($n1.Count), ending with page 2's first; it ends page 2 ($($n2.Count) there)"
+    # One dropped on another on page 1: the folder takes one place, and page 2's first comes over.
+    Key 0x21; Nap 900; Side
+    $l = Layout; $p1 = @($l.pages[0]); $p2 = @($l.pages[1])
+    $names = AppNames; $a = Tile $names[0]; $b = Tile $names[1]
+    MouseTo $a.X $a.Y; Nap 400; Down; Nap 150
+    Glide $a.X $a.Y ($a.X + 25) ($a.Y + 25) 4 20; Glide ($a.X + 25) ($a.Y + 25) $b.X $b.Y 12 25; Nap 800
+    Up; Nap 1300; Key 0x1B; Nap 700; Key 0x1B; Nap 900; Side; Shot 'flow-folder'
+    $l = Layout; $n1 = @($l.pages[0]); $made = Folders | Where-Object { $_.Name -notin 'folder:1', 'folder:2' } | Select-Object -First 1
+    Check ($made -and $n1.Count -eq 48 -and $n1[-1] -eq $p2[0] -and @($l.pages[1]).Count -eq $p2.Count - 1) "put into a folder: page 1 holds $($n1.Count), ending with page 2's first"
+    # Remove folder puts both back: the page's last goes on to page 2 again.
+    $f = Tile 'Folder'; MouseTo $f.X $f.Y; Nap 450; RightClick; Nap 800; MenuClick 'Remove folder'; Nap 1200; Side
+    $l = Layout
+    Check (@($l.pages[0]).Count -eq 48 -and @($l.pages[1]).Count -eq $p2.Count -and @($l.pages[1])[0] -eq $p2[0]) 'Remove folder: both back, page 2 as before'
+    # Removed from the menu, and Undo.
+    $p1 = @($l.pages[0]); $p2 = @($l.pages[1])
+    $names = AppNames; $t = Tile $names[0]; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800; MenuClick 'Remove'; Nap 1200; Shot 'flow-removed'
+    $n1 = @((Layout).pages[0])
+    Check ($n1.Count -eq 48 -and $n1[-1] -eq $p2[0]) "removed: page 1 holds $($n1.Count), ending with page 2's first"
+    UndoToast
+    Check ((@((Layout).pages[0]) -join ',') -eq ($p1 -join ',')) 'Undo: page 1 as it was'
     ClosePad
   }
 

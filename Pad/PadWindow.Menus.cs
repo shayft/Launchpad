@@ -309,7 +309,7 @@ internal sealed partial class PadWindow
         string id = _board.Add(path);
         if (page >= 0)
         {
-            _board.Take(id);
+            _board.Lift(id);
             _board.Insert(page, index, id);
         }
         _board.Save();

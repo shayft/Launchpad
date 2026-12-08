@@ -53,8 +53,9 @@ public sealed class Item
 /// <summary>
 /// Everything the Launchpad shows and where it sits. Pages fill in order with no gaps; an item
 /// pushed off a full page goes to the start of the next, and an empty page disappears. When an item
-/// is hidden or removed, or a larger grid makes room, the items after it move forward across the
-/// pages that were full; a page that had room keeps it.
+/// leaves its page (dragged elsewhere or into a folder, hidden, removed, gone from Windows), an empty
+/// folder is removed or a larger grid makes room, the items after it move forward across the pages
+/// that were full; a page that had room keeps it.
 /// </summary>
 internal sealed class Board
 {
@@ -666,19 +667,18 @@ internal sealed class Board
                 existing.Items.Add(droppedId);
                 return targetId;
             }
-            Take(droppedId);
+            Lift(droppedId);
             existing.Items.Add(droppedId);
             // The page it was alone on goes (it stayed, empty, until the next start; a review's finding, 26 Nov 2026).
             Normalize();
             return targetId;
         }
-        (int page, int index) = Find(targetId);
-        if (page < 0) return null;
+        if (Find(targetId).Page < 0) return null;
         int number = 1;
         while (Layout.Folders.ContainsKey($"folder:{number}")) number++;
         string id = $"folder:{number}";
-        Take(droppedId);
-        (page, index) = Find(targetId);
+        Lift(droppedId);
+        (int page, int index) = Find(targetId);
         Layout.Folders[id] = new FolderData { Name = PersonalApps.Strings.Get("Folder"), Items = new List<string> { targetId, droppedId } };
         Layout.Pages[page][index] = id;
         Item folder = new() { Id = id, Kind = ItemKind.Folder };
@@ -687,6 +687,19 @@ internal sealed class Board
         DoneNaming();
         Normalize();
         return id;
+    }
+
+    /// <summary>
+    /// Picks an item up to put it somewhere else (a drag, a drop into a folder): off its page or out of
+    /// its folder, and the items after it move forward across the pages that were full, as if it had
+    /// gone (Gu, 9 Dec 2026). The pages keep their number until the next <see cref="Normalize"/>, a page
+    /// left empty included, so a page counted during a drag is still the same page.
+    /// </summary>
+    public void Lift(string id)
+    {
+        bool[] full = FullPages(Capacity);
+        Take(id);
+        CloseUp(full);
     }
 
     /// <summary>A folder with nothing in it yet, at the end of a page, from the empty-space menu.</summary>
@@ -704,17 +717,19 @@ internal sealed class Board
         return id;
     }
 
-    /// <summary>Remove folder: its items go back onto the page, where the folder was.</summary>
+    /// <summary>Remove folder: its items go back onto the page, where the folder was. An empty one leaves a place the items after it fill.</summary>
     public void Dissolve(string folderId)
     {
         if (Folder(folderId) is not { } folder) return;
         (int page, int index) = Find(folderId);
         // On no page: nothing to put back (Repair keeps every folder on a page; this is in case).
         if (page < 0) return;
+        bool[] full = FullPages(Capacity);
         Layout.Pages[page].RemoveAt(index);
         Layout.Pages[page].InsertRange(index, folder.Items);
         Layout.Folders.Remove(folderId);
         Items.Remove(folderId);
+        CloseUp(full);
         Normalize();
     }
 
@@ -850,29 +865,36 @@ internal sealed class Board
     /// that ends the run, is poured again into pages of the current size in the same order, so the
     /// items after a gap move forward, across pages too. A page that wasn't full keeps its room, and
     /// the page after it still starts a page. Called before empty pages are dropped, so the pages
-    /// line up with <paramref name="wasFull"/>.
+    /// line up with <paramref name="wasFull"/>; a run poured into fewer pages keeps its number of
+    /// pages with empty ones at its end, for <see cref="Normalize"/> to drop (a drag still under way
+    /// counts on them).
     /// </summary>
     private void CloseUp(bool[] wasFull)
     {
         int capacity = Capacity;
         List<List<string>> pages = new();
         List<string> run = new();
+        int runPages = 0;
         for (int p = 0; p < Layout.Pages.Count; p++)
         {
             run.AddRange(Layout.Pages[p]);
+            runPages++;
             if (p < wasFull.Length && wasFull[p]) continue;
-            Pour(run, pages, capacity);
+            Pour(run, runPages, pages, capacity);
             run.Clear();
+            runPages = 0;
         }
-        Pour(run, pages, capacity);
+        Pour(run, runPages, pages, capacity);
         // The same list, filled again, as the grid holds on to it.
         Layout.Pages.Clear();
         Layout.Pages.AddRange(pages);
     }
 
-    private static void Pour(List<string> run, List<List<string>> pages, int capacity)
+    private static void Pour(List<string> run, int runPages, List<List<string>> pages, int capacity)
     {
+        int start = pages.Count;
         for (int i = 0; i < run.Count; i += capacity) pages.Add(run.GetRange(i, Math.Min(capacity, run.Count - i)));
+        while (pages.Count - start < runPages) pages.Add(new List<string>());
     }
 
     /// <summary>Every app A to Z again, with no folders and nothing hidden.</summary>

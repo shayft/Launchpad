@@ -193,8 +193,9 @@ internal sealed partial class PadWindow
             drag.Page = page;
             drag.Insert = index;
             _drag = drag;
-            // Taken off the page; a gap stays where it was until the pointer moves somewhere else.
-            _board.Take(item.Id);
+            // Taken off the page, and the items after it move forward across full pages (the next page's first
+            // icon waits out of sight past this one); a gap stays where it was until the pointer moves somewhere else.
+            _board.Lift(item.Id);
             PlaceTiles(animate: false);
         }
     }
