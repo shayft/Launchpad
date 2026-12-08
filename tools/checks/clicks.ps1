@@ -141,6 +141,18 @@ $chromeLog = Join-Path $Root 'chrome.log'; $chromeStandIn = Join-Path $Root 'chr
 Set-Content $chromeStandIn ('@echo %*>>"' + $chromeLog + '"') -Encoding ascii
 Remove-Item $chromeLog -ErrorAction SilentlyContinue
 $env:LAUNCHPAD_CHROME = $chromeStandIn
+# A stand-in Chrome profile for the bar's website guesses (8 Dec 2026): with the stand-in Chrome, Launchpad reads only this, never Gu's history.
+$chromeData = Join-Path $Root 'chrome-profile'
+Remove-Item $chromeData -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory $chromeData | Out-Null
+@'
+import sqlite3, sys
+d = sqlite3.connect(sys.argv[1])
+d.executescript("create table urls(id integer primary key, url text, visit_count integer, typed_count integer);"
+                "insert into urls(url, visit_count, typed_count) values ('https://zqxtest.com/', 9, 3);")
+d.commit()
+d.close()
+'@ | python - (Join-Path $chromeData 'History')
+$env:LAUNCHPAD_CHROME_DATA = $chromeData
 $ws = New-Object -ComObject WScript.Shell
 $ids = foreach ($n in $alone, $inside, $last) {
   $lnk = Join-Path $Root "$n.lnk"
@@ -763,10 +775,12 @@ try {
     Check ([bool]$found) "the grid's choice is on $found"
     if ($found) {
       (Element $found ([System.Windows.Automation.ControlType]::ListItem)).GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select(); Nap 1000
-      $count = @((Layout).pages).Count
+      # Every item kept, on pages of at most 24. Not "more pages": Gu's 72 items of 8 Dec 2026 fill three Roomy pages exactly.
+      $items = @((Layout).pages | ForEach-Object { @($_) }).Count
       (Element 'Roomy' ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Nap 1500
       $roomy = Layout
-      Check ($roomy.grid -eq 'roomy' -and @($roomy.pages).Count -gt $count -and -not (@($roomy.pages) | Where-Object { @($_).Count -gt 24 })) "Roomy: $(@($roomy.pages).Count) pages of at most 24"
+      $kept = @($roomy.pages | ForEach-Object { @($_) }).Count
+      Check ($roomy.grid -eq 'roomy' -and $kept -eq $items -and @($roomy.pages).Count -ge [Math]::Ceiling($items / 24) -and -not (@($roomy.pages) | Where-Object { @($_).Count -gt 24 })) "Roomy: all $kept items ($items before) on $(@($roomy.pages).Count) pages of at most 24"
       (Element 'Dense' ([System.Windows.Automation.ControlType]::Button)).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Nap 1500
       Check ((Layout).grid -eq 'dense') 'and back to Dense'
     }
@@ -912,6 +926,41 @@ try {
       # In the bar's own order (rows scrolled out of view sit above it on screen, so not by height).
       $r = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ListItem))) | ForEach-Object { [pscustomobject]@{ Name = $_.Current.Name; Chosen = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } })
       Check ($r.Count -gt 4 -and $r[3].Chosen) "PageUp goes back six, to the third result ($(($r | Where-Object Chosen).Name), row $([array]::IndexOf(@($r | ForEach-Object Chosen), $true)))"
+      Key 0x1B; Nap 300; Key 0x1B; Nap 500
+      # Websites (8 Dec 2026), from the stand-in Chrome profile: a guess in grey, Tab fills it in and Enter opens it; a typed
+      # address opens directly; a file's name stays a search. Enter only on a row that opens through the stand-in Chrome.
+      function BarEdit { $UIA::FromHandle([CK.M]::GetForegroundWindow()).FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit))) }
+      function SetTyped([string]$text) { (BarEdit).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($text) }
+      function Typed { (BarEdit).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value }
+      function Grey { [bool]$UIA::FromHandle([CK.M]::GetForegroundWindow()).FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::NameProperty), 'est.com')) }
+      function EnterOnSite([string]$text) {
+        $r = @(Rows); if (-not ($r.Count -ge 1 -and $r[0].Chosen -and $r[0].Help -eq $chromeStandIn -and $r[0].Name -match "^(Open in Chrome|在 Chrome 中打开): $([regex]::Escape($text))$")) { throw "the chosen row doesn't open $text through the test's stand-in for Chrome ('$($r[0].Name)', '$($r[0].Help)'): Enter not pressed" }
+        $had = if (Test-Path $chromeLog) { @(Get-Content $chromeLog).Count } else { 0 }
+        Key 0x0D
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        while (-not ((Test-Path $chromeLog) -and @(Get-Content $chromeLog).Count -gt $had) -and $t.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 100 }
+        if ((Test-Path $chromeLog) -and @(Get-Content $chromeLog).Count -gt $had) { @(Get-Content $chromeLog)[-1].Trim(' ', '"') } else { '' }
+      }
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Nap 300
+      SetTyped 'zqxt'; Nap 300; Key 0x23; Nap 900; Shot 'bar-guess'
+      $r = @(Rows)
+      Check ((Grey) -and $r.Count -ge 1 -and $r[0].Name -match ': zqxt$') "typing zqxt shows the rest of zqxtest.com in grey, the top row still the web search ($($r[0].Name))"
+      Key 0x09; Nap 900; Shot 'bar-tab'
+      $r = @(Rows)
+      Check ((Typed) -eq 'zqxtest.com' -and -not (Grey) -and $r.Count -ge 1 -and $r[0].Chosen -and $r[0].Name -match '^(Open in Chrome|在 Chrome 中打开): zqxtest\.com$') "Tab fills in zqxtest.com, and the row that opens it is chosen ($($r[0].Name))"
+      $line = EnterOnSite 'zqxtest.com'
+      Check ($line -eq 'https://zqxtest.com' -and -not (BarIn)) "Enter opens it in Chrome ($line) and closes the bar"
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Nap 300
+      SetTyped 'zqxsite.org/a'; Nap 1200; Shot 'bar-address'
+      $line = EnterOnSite 'zqxsite.org/a'
+      Check ($line -eq 'https://zqxsite.org/a' -and -not (BarIn)) "a typed address's row is chosen, and Enter opens it ($line)"
+      $shield.Activate(); Nap 400
+      AltTwice; [void](WaitBar $true); Nap 300
+      SetTyped 'readme.md'; Nap 1200
+      $r = @(Rows)
+      Check ($r.Count -ge 1 -and $r[0].Name -match '^(Search in Chrome|在 Chrome 中搜索): readme\.md$') "readme.md stays a search, not an address ($($r[0].Name))"
       Key 0x1B; Nap 300; Key 0x1B; Nap 500
       $shield.Activate(); Nap 400
       AltTwice; [void](WaitBar $true); Nap 300; AltTwice; Nap 600

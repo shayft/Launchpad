@@ -102,6 +102,8 @@ public sealed class Settings
     public bool TrayIcon { get; set; } = true;
     /// <summary>This PC search, through Everything. On a first start it is on only when Everything is installed.</summary>
     public bool ThisPc { get; set; } = true;
+    /// <summary>The search bar's website guesses, from Chrome's history and bookmarks (Settings → Search, 8 Dec 2026).</summary>
+    public bool Websites { get; set; } = true;
     /// <summary>Tapping a key twice opens the search bar (Settings → General): which key is TapKey.</summary>
     public bool AltTwice { get; set; } = true;
     /// <summary>"alt" (Left Alt, Gu's first choice) or "ctrl" (either Ctrl, as Listary has it).</summary>

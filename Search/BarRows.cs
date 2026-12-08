@@ -71,10 +71,11 @@ internal static class BarRows
     /// <param name="top">The text changed: the top result is chosen.</param>
     /// <param name="selected">The row chosen before.</param>
     /// <param name="sure">Some result is sure.</param>
-    public static int Chosen(int count, bool web, bool top, int selected, bool moved, bool sure = true)
+    /// <param name="address">What was typed is a web address: the top row opens it, and is chosen (8 Dec 2026).</param>
+    public static int Chosen(int count, bool web, bool top, int selected, bool moved, bool sure = true, bool address = false)
     {
         if (count == 0) return -1;
-        int first = web && count > 1 && sure ? 1 : 0;
+        int first = web && count > 1 && sure && !address ? 1 : 0;
         if (top || selected < 0 || (selected == 0 && first == 1 && !moved)) return first;
         return Math.Min(selected, count - 1);
     }

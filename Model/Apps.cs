@@ -311,13 +311,20 @@ internal static class Apps
     /// its last window, and one that isn't running starts with it. Where Chrome isn't installed, the
     /// default browser opens it. What was searched is never logged.
     /// </summary>
-    public static void SearchWeb(string text, string? chrome)
+    public static void SearchWeb(string text, string? chrome) => OpenWeb(SearchUrl(text), chrome);
+
+    /// <summary>
+    /// Opens a web address in Chrome as the web search does (a new tab, or Chrome starts with it), or in the
+    /// default browser where Chrome isn't installed (8 Dec 2026). Never logged.
+    /// </summary>
+    public static void OpenWeb(string url, string? chrome)
     {
-        string url = SearchUrl(text);
+        // A quote in a typed address would end Chrome's argument early.
+        url = url.Replace("\"", "%22");
         ShellThread.Post(() =>
         {
             ShellExecuteInfo info = new() { cbSize = Marshal.SizeOf<ShellExecuteInfo>(), nShow = 1, lpFile = chrome ?? url, lpParameters = chrome != null ? "\"" + url + "\"" : null };
-            if (!ShellExecuteEx(ref info)) PersonalApps.ThisApp.Log($"web search failed: {Marshal.GetLastWin32Error()}");
+            if (!ShellExecuteEx(ref info)) PersonalApps.ThisApp.Log($"opening the web failed: {Marshal.GetLastWin32Error()}");
         });
     }
 

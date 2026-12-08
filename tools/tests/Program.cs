@@ -59,6 +59,33 @@ static Board Saved(string grid, string[][] pages, IEnumerable<string>? installed
 
 // --search words.txt: this PC's apps, read from Windows now, searched for each line of the file ("typed|wanted"),
 // the first three found and how long a search takes. Prints to the console only; nothing is kept.
+if (args.Length == 1 && args[0] == "--sites")
+{
+    // --sites: how long reading this PC's Chrome sites takes (History, Bookmarks, Favicons) and how many there are, for
+    // the search bar's website guesses. Counts only: no site is printed.
+    string? profile = Websites.Profile();
+    if (profile == null)
+    {
+        Console.WriteLine("no Chrome profile found");
+        return 1;
+    }
+    for (int round = 1; round <= 5; round++)
+    {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        Websites.Known known = Websites.Read(profile);
+        watch.Stop();
+        long kept = known.Sites.Sum(s => 2L * s.Text.Length + 40 + (s.Icon?.Length ?? 0)) + known.Hosts.Sum(h => 2L * h.Length + 40);
+        Console.WriteLine($"round {round}: {watch.Elapsed.TotalMilliseconds:0} ms; {known.Sites.Count(s => !s.Text.Contains('/'))} sites and {known.Sites.Count(s => s.Text.Contains('/'))} addresses offered, {known.Sites.Count(s => s.Icon != null)} with icons, {known.Hosts.Count} sites known; about {kept / 1024} KB kept; {(GC.GetAllocatedBytesForCurrentThread() - before) / (1024 * 1024)} MB passed through");
+    }
+    Websites.Known all = Websites.Read(profile);
+    System.Diagnostics.Stopwatch guesses = System.Diagnostics.Stopwatch.StartNew();
+    int n = 0;
+    foreach (string a in new[] { "gi", "go", "bi", "ba", "yo", "zh", "lo", "ch", "ma", "we" })
+        for (int i = 0; i < 1000; i++, n++) Websites.For(a, all);
+    Console.WriteLine($"a guess for each letter: {guesses.Elapsed.TotalMilliseconds * 1000 / n:0.0} µs");
+    return 0;
+}
 if (args.Length == 2 && args[0] == "--files")
 {
     // --files words.txt: This PC's first rows for each line, as the Launchpad shows them before Show more, and
@@ -1440,6 +1467,116 @@ Test("every Chinese name and word of the Settings list has its pinyin, so the di
     }
     Is(0, missing.Count, "missing: " + string.Join(", ", missing));
     Is(pages.Length, pages.Select(p => p.Uri).Distinct().Count(), "each address once");
+});
+
+Console.WriteLine("Websites in the search bar");
+static string Addr(string text, Websites.Known? known = null) => Websites.Address(text, known) ?? "(none)";
+static Websites.Known SitesOf(params (string Text, double Score)[] sites) =>
+    new(sites.Select(s => new Websites.Site(s.Text, s.Score)).ToList(), new HashSet<string>(sites.Where(s => !s.Text.Contains('/')).Select(s => s.Text)));
+static string Guessed(Websites.Known k, string typed) => Websites.Guess(k, typed) is { } s ? typed.Trim() + Websites.Rest(s, typed) : "(none)";
+Test("a typed web address: a known domain, a scheme, localhost or an IP; not a file's name, two words or a number", () =>
+{
+    Is("https://github.com", Addr("github.com"), "github.com");
+    Is("https://GitHub.COM", Addr("GitHub.COM"), "as typed, in capitals");
+    Is("https://github.com/shayft/Launchpad", Addr("github.com/shayft/Launchpad"), "with a path");
+    Is("https://www.example.org", Addr("www.example.org"), "www.");
+    Is("https://bilibili.com", Addr(" bilibili.com "), "spaces around");
+    Is("https://t.cn", Addr("t.cn"), "a short one");
+    Is("https://例子.中国", Addr("例子.中国"), "in Chinese");
+    Is("https://example.com:8443/x?y=1#z", Addr("example.com:8443/x?y=1#z"), "port, query and fragment");
+    Is("https://news.ycombinator.com/item?id=1", Addr("https://news.ycombinator.com/item?id=1"), "with https://, as it is");
+    Is("http://localhost:3000", Addr("localhost:3000"), "localhost, with http://");
+    Is("http://192.168.1.1", Addr("192.168.1.1"), "an IP address");
+    Is("http://127.0.0.1:8080/api", Addr("127.0.0.1:8080/api"), "an IP address with a port and a path");
+    foreach (string not in new[] { "readme.md", "setup.py", "notes.one", "launchpad.exe", "node.js", "hello world", "github", "3.14", "e.g.", "D:\\temp", "C:", "a..com", "-a.com", "999.1.1.1", "localhost:abc", "https://", "github.com/a b" })
+        Is("(none)", Addr(not), not);
+});
+Test("a domain that is also a kind of file counts only when Chrome's history knows the site", () =>
+{
+    Websites.Known known = new(Array.Empty<Websites.Site>(), new HashSet<string> { "notes.one", "amazon.in" });
+    Is("https://notes.one", Addr("notes.one", known), "known");
+    Is("https://www.amazon.in/x", Addr("www.amazon.in/x", known), "known, with www. and a path");
+    Is("(none)", Addr("readme.md", known), "not known");
+});
+Test("the website guess: the most used site that begins with what was typed, from the second letter; addresses once a / is typed", () =>
+{
+    var k = SitesOf(("github.com", 300), ("gitee.com", 40), ("google.com", 900), ("github.com/shayft/Launchpad", 50), ("github.com/settings", 20));
+    Is("(none)", Guessed(k, "g"), "one letter");
+    Is("google.com", Guessed(k, "go"), "go");
+    Is("github.com", Guessed(k, "gi"), "gi: the more used");
+    Is("gitee.com", Guessed(k, "gite"), "gite");
+    Is("GIthub.com", Guessed(k, "GI"), "capitals kept as typed");
+    Is("www.github.com", Guessed(k, "www.gith"), "www. typed");
+    Is("https://github.com", Guessed(k, "https://gith"), "https:// typed");
+    Is("(none)", Guessed(k, "github.com"), "nothing left to fill in");
+    Is("github.com/shayft/Launchpad", Guessed(k, "github.com/"), "an address on the site once / is typed");
+    Is("github.com/settings", Guessed(k, "github.com/se"), "github.com/se");
+    Is("(none)", Guessed(k, "gi hub"), "two words");
+    Is("(none)", Guessed(k, "bing"), "nothing begins so");
+});
+Test("Tab fills in an address, whose row is chosen; half a known site isn't an address of its own", () =>
+{
+    var k = SitesOf(("github.com", 300), ("localhost:3000", 12));
+    var (address, guess) = Websites.For("github.co", k);
+    Is("(none)", address ?? "(none)", "github.co on the way to github.com");
+    Is("github.com", guess?.Text ?? "(none)", "its guess");
+    (address, guess) = Websites.For("github.com", k);
+    Is("https://github.com", address ?? "(none)", "filled in");
+    Is("(none)", guess?.Text ?? "(none)", "nothing more to guess");
+    Is("localhost:3000", Guessed(k, "loc"), "localhost guessed with its port");
+    (address, _) = Websites.For("localhost:3000", k);
+    Is("http://localhost:3000", address ?? "(none)", "localhost filled in");
+    (address, _) = Websites.For("example.org", Websites.Known.None);
+    Is("https://example.org", address ?? "(none)", "a site Chrome doesn't know, typed whole, with guesses off");
+    Is(0, BarRows.Chosen(3, true, top: true, -1, moved: false, sure: true, address: true), "a typed address's row is chosen over sure results");
+    Is(1, BarRows.Chosen(3, true, top: true, -1, moved: false, sure: true, address: false), "without one, the first result as before");
+});
+Test("Chrome's sites: typed once, visited three times or bookmarked, scored as Chrome weighs them, icons from Favicons; a test reads only its stand-in profile", () =>
+{
+    string profile = Path.Combine(dir, "chrome-profile");
+    Directory.CreateDirectory(profile);
+    nint db = Websites.Db.Open(Path.Combine(profile, "History"), write: true);
+    Websites.Db.Exec(db, "create table urls(id integer primary key, url text, title text, visit_count integer, typed_count integer, last_visit_time integer, hidden integer);" +
+        "insert into urls(url, visit_count, typed_count) values ('https://github.com/', 20, 3), ('https://github.com/shayft/Launchpad', 5, 2), ('https://www.github.com/x', 4, 0)," +
+        "('https://gitee.com/', 2, 0), ('https://gitlab.com/a', 3, 0), ('http://localhost:3000/', 1, 1), ('chrome://settings/', 50, 5), ('https://once.example/', 1, 0), ('file:///D:/x.html', 9, 9)");
+    Websites.Db.Close(db);
+    File.WriteAllText(Path.Combine(profile, "Bookmarks"), """{"roots":{"bookmark_bar":{"type":"folder","children":[{"type":"url","url":"https://gitee.com/mirrors"},{"type":"folder","children":[{"type":"url","url":"https://docs.python.org/3/"}]}]},"other":{"type":"folder","children":[]}}}""");
+    db = Websites.Db.Open(Path.Combine(profile, "Favicons"), write: true);
+    Websites.Db.Exec(db, "create table icon_mapping(id integer primary key, page_url text, icon_id integer); create table favicon_bitmaps(id integer primary key, icon_id integer, width integer, image_data blob);" +
+        "insert into icon_mapping(page_url, icon_id) values ('https://github.com/shayft/Launchpad', 1), ('https://github.com/', 2);" +
+        "insert into favicon_bitmaps(icon_id, width, image_data) values (1, 16, x'01'), (2, 16, x'0202'), (2, 32, x'030303'), (2, 128, x'04040404')");
+    Websites.Db.Close(db);
+    Websites.Known k = Websites.Read(profile);
+    string Score(string text) => k.Sites.FirstOrDefault(s => s.Text == text) is { } s ? $"{s.Score}" : "(none)";
+    Is("79", Score("github.com"), "github.com: 29 visits with www.'s, 5 typed");
+    Is("25", Score("github.com/shayft/Launchpad"), "an address typed twice");
+    Is("(none)", Score("github.com/x"), "an address never typed");
+    Is("22", Score("gitee.com"), "visited twice, but bookmarked");
+    Is("20", Score("gitee.com/mirrors"), "a bookmarked address");
+    Is("3", Score("gitlab.com"), "visited three times");
+    Is("11", Score("localhost:3000"), "localhost with its port, typed once");
+    Is("20", Score("docs.python.org"), "a bookmark in a folder");
+    Is("(none)", Score("once.example"), "visited once: not offered");
+    True(k.Knows("once.example") && k.Knows("www.once.example"), "but known, for a typed address");
+    True(!k.Sites.Any(s => s.Text.Contains("settings/") || s.Text.Contains("x.html")), "chrome:// and file:// left out");
+    Is(3, k.IconOf("github.com")?.Length ?? 0, "the home page's icon, 32 pixels: the largest up to 64");
+    Is(3, k.Sites.First(s => s.Text == "github.com/shayft/Launchpad").Icon?.Length ?? 0, "an address takes its site's icon");
+    Is(0, Websites.Read(Path.Combine(dir, "no-profile")).Sites.Count, "no profile, no sites, nothing thrown");
+    True(!Directory.EnumerateFiles(Path.GetTempPath(), $"launchpad-{Environment.ProcessId}-*").Any(), "the copies are deleted");
+    string? chrome = Environment.GetEnvironmentVariable("LAUNCHPAD_CHROME"), data = Environment.GetEnvironmentVariable("LAUNCHPAD_CHROME_DATA");
+    try
+    {
+        Environment.SetEnvironmentVariable("LAUNCHPAD_CHROME", Path.Combine(dir, "chrome-standin.cmd"));
+        Environment.SetEnvironmentVariable("LAUNCHPAD_CHROME_DATA", null);
+        Is("(none)", Websites.Profile() ?? "(none)", "a stand-in for Chrome without a stand-in profile: none, never Gu's");
+        Environment.SetEnvironmentVariable("LAUNCHPAD_CHROME_DATA", profile);
+        Is(profile, Websites.Profile() ?? "(none)", "the stand-in profile");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("LAUNCHPAD_CHROME", chrome);
+        Environment.SetEnvironmentVariable("LAUNCHPAD_CHROME_DATA", data);
+    }
 });
 
 try

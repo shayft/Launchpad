@@ -279,6 +279,13 @@ public sealed partial class SettingsPage : UserControl
                 if (on) Everything.EnsureRunning();
             })),
             Row("Everything", Strings.Get(Everything.ExePath() == null ? "EverythingNotInstalled" : "EverythingNote"), state));
+        // The search bar's website guesses (8 Dec 2026): off, Chrome's history isn't read at all.
+        Group(null, Row(Strings.Get("WebsiteGuesses"), Strings.Get("WebsiteGuessesNote"), Switch(s.Websites, on =>
+        {
+            s.Websites = on;
+            Store.SaveSettings(s);
+            if (!on) Websites.Forget();
+        })));
         FolderList(Strings.Get("BoostFolders"), s.Boost);
         FolderList(Strings.Get("SkipFolders"), s.Skip);
         Group(null, Row(Strings.Get("ClearHistory"), null, ActionButton("Clear", () =>

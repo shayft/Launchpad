@@ -31,6 +31,11 @@ namespace Launchpad.Pad;
 /// Ctrl+Enter opens the location in File Explorer, Esc clears and then closes; so do Left Alt twice
 /// again, a click elsewhere and opening something. The keyboard goes back to the window that had it.
 ///
+/// Websites (Gu, 8 Dec 2026; see Websites): a typed web address makes the top row open it, chosen. The best
+/// site from Chrome's history and bookmarks that begins with what was typed shows in grey after it, as in
+/// Chrome; Tab fills it in, which makes it a typed address, and Enter then opens it. Enter without Tab opens
+/// the chosen row as before.
+///
 /// Made once and kept: closed, it is cloaked like the Launchpad (not drawn, no clicks), so it opens at
 /// once. Rows are made once too and filled in again for each keystroke, as WinUI keeps what it drew
 /// for every element it was given.
@@ -96,6 +101,15 @@ internal sealed partial class SearchBar : Window
     private string? _web;
     /// <summary>Chrome's program, looked for at each opening; null where it isn't installed (the default browser searches).</summary>
     private string? _chrome;
+    /// <summary>What was typed is a web address (8 Dec 2026): the address the top row opens, or null.</summary>
+    private string? _address;
+    /// <summary>The site shown in grey after what was typed (Gu, 8 Dec 2026), or null. Tab fills it in.</summary>
+    private Websites.Site? _guess;
+    /// <summary>The grey rest of the guessed site, over the field just after the typed text.</summary>
+    private readonly TextBlock _rest = new() { IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, TextWrapping = TextWrapping.NoWrap, Visibility = Visibility.Collapsed };
+    private Grid _field = null!;
+    /// <summary>Sites' icons from Chrome, decoded once each; null for one that couldn't be.</summary>
+    private readonly Dictionary<string, BitmapImage?> _siteIcons = new(StringComparer.Ordinal);
     /// <summary>Up or Down chose a row since the last letter: the choice stays where it was put.</summary>
     private bool _moved;
     /// <summary>The This PC rows are of the text before: the new ones are on their way.</summary>
@@ -124,6 +138,8 @@ internal sealed partial class SearchBar : Window
         public string? WebLook;
         /// <summary>The decoded pictures the two icons above show (see Plates.Keep).</summary>
         public string[] SettingsKeys = Array.Empty<string>(), WebKeys = Array.Empty<string>();
+        /// <summary>A site's own icon, on the row that opens a typed address.</summary>
+        public Image? SiteIcon;
     }
 
     /// <summary>The decoded pictures the bar's icons show or keep for later (see Plates.Keep).</summary>
@@ -188,8 +204,16 @@ internal sealed partial class SearchBar : Window
         _query.PlaceholderText = Strings.Get("Search");
         AutomationProperties.SetName(_query, Strings.Get("Search"));
         _query.TextChanged += (_, _) => Search();
+        _query.SelectionChanged += (_, _) => ShowGuess();
         Grid.SetColumn(_query, 1);
         field.Children.Add(_query);
+        // The guessed site's rest, in the caption's grey at the field's size, laid over the field (see ShowGuess).
+        _rest.Style = Res<Style>("PaCaption");
+        _rest.FontSize = _query.FontSize;
+        _rest.LineHeight = 0;
+        Grid.SetColumn(_rest, 1);
+        field.Children.Add(_rest);
+        _field = field;
         _body.Children.Add(field);
 
         _divider.Style = Res<Style>("PaDivider");
@@ -344,6 +368,9 @@ internal sealed partial class SearchBar : Window
         Native.DwmSetWindowAttribute(Handle, 34, ref edge, sizeof(int));
         _query.PlaceholderText = Strings.Get("Search");
         _chrome = Apps.ChromePath();
+        // Chrome's sites read again off the window thread when Chrome has changed them (at most every 5 minutes);
+        // the first read, about 0.03 s, may land after the first letters.
+        if (_board.Settings.Websites) Websites.Refresh(() => DispatcherQueue.TryEnqueue(SitesRead));
         // Moved to the screen under the pointer first, so it is sized at that screen's scale.
         PointInt32 pointer = Floating.Pointer();
         AppWindow.Move(pointer);
@@ -465,6 +492,8 @@ internal sealed partial class SearchBar : Window
         string text = _query.Text.Trim();
         _moved = false;
         _web = text.Length > 0 ? text : null;
+        (_address, _guess) = text.Length > 0 ? Websites.For(text, Sites) : (null, null);
+        ShowGuess();
         if (text.Length == 0)
         {
             _local = new();
@@ -506,6 +535,52 @@ internal sealed partial class SearchBar : Window
         _hold.Start();
     }
 
+    /// <summary>Chrome's sites, or none with Settings → Search → Website guesses off.</summary>
+    private Websites.Known Sites => _board.Settings.Websites ? Websites.Current : Websites.Known.None;
+
+    /// <summary>Chrome's sites were read while the bar was open: the guess and the top row follow at once.</summary>
+    private void SitesRead()
+    {
+        string text = _query.Text.Trim();
+        if (!IsOpen || text.Length == 0) return;
+        string? was = _address;
+        (_address, _guess) = Websites.For(text, Sites);
+        ShowGuess();
+        if (_address != was && !_textChanged) Render(top: true);
+    }
+
+    /// <summary>
+    /// The guessed site's rest in grey, just after the typed text, while the cursor is at its end with nothing
+    /// selected (Gu, 8 Dec 2026): placed where the field draws its last letter's edge.
+    /// </summary>
+    private void ShowGuess()
+    {
+        string typed = _query.Text;
+        bool show = _guess != null && typed.Length > 0 && !char.IsWhiteSpace(typed[^1]) && _query.SelectionStart == typed.Length && _query.SelectionLength == 0;
+        if (show)
+        {
+            try
+            {
+                // The edge is measured inside the field's padding (5 above): without it the grey sat 8 pixels high at 175%.
+                Windows.Foundation.Rect edge = _query.GetRectFromCharacterIndex(typed.Length - 1, true);
+                Windows.Foundation.Point box = _query.TransformToVisual(_field).TransformPoint(new Windows.Foundation.Point(0, 0));
+                double x = _query.Padding.Left + _query.BorderThickness.Left + edge.X, y = box.Y + _query.Padding.Top + _query.BorderThickness.Top + edge.Y;
+                // Past the field's end, it would run off the bar.
+                show = x < _query.ActualWidth - 24;
+                _rest.Text = Websites.Rest(_guess!, typed);
+                _rest.Margin = new Thickness(x, y, 0, 0);
+                _rest.MaxWidth = Math.Max(0, _query.ActualWidth - x);
+            }
+            catch (Exception e) when (e is ArgumentException or COMException)
+            {
+                // The field couldn't say where its text ends (as while an input method composes): no grey this time.
+                show = false;
+            }
+        }
+        Visibility v = show ? Visibility.Visible : Visibility.Collapsed;
+        if (_rest.Visibility != v) _rest.Visibility = v;
+    }
+
     /// <summary>Enter was pressed before the rows showed what it was meant for: it opens now.</summary>
     private void PickIfWaiting()
     {
@@ -541,7 +616,7 @@ internal sealed partial class SearchBar : Window
         {
             _targets.Add(row.Source switch
             {
-                BarRows.From.Web => new WebSearch(_web!),
+                BarRows.From.Web => _address != null ? new WebOpen(_address, Websites.Bare(_web!)) : new WebSearch(_web!),
                 BarRows.From.Local => _local[row.Index].Item,
                 BarRows.From.Settings => _settings[row.Index].Page,
                 _ => files[row.Index],
@@ -550,6 +625,7 @@ internal sealed partial class SearchBar : Window
         for (int i = 0; i < _targets.Count; i++)
         {
             if (_targets[i] is WebSearch web) FillWeb(_rows[i], web);
+            else if (_targets[i] is WebOpen site) FillSite(_rows[i], site);
             else if (_targets[i] is Item item) FillLocal(_rows[i], item);
             else if (_targets[i] is SettingsPages.Page page) FillSettings(_rows[i], page);
             else FillPc(_rows[i], (Ranked)_targets[i]);
@@ -561,8 +637,9 @@ internal sealed partial class SearchBar : Window
         }
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-        // The web search is chosen when nothing else is listed or nothing listed is sure, or when Up put the choice there.
-        _selected = BarRows.Chosen(_targets.Count, _web != null, top, _selected, _moved, found.Any(BarRows.Sure));
+        // The web search is chosen when nothing else is listed or nothing listed is sure, or when Up put the choice there;
+        // a typed web address's row always.
+        _selected = BarRows.Chosen(_targets.Count, _web != null, top, _selected, _moved, found.Any(BarRows.Sure), _address != null);
         _textChanged = false;
         Mark();
         _scroller.Height = Math.Clamp(_targets.Count - 1, 0, BarRows.InView) * RowHeight;
@@ -615,6 +692,73 @@ internal sealed partial class SearchBar : Window
         AutomationProperties.SetName(row.Item, $"{row.Folder.Text}: {web.Text}");
         // The program that will search, for UI Automation: a test presses Enter here only on its stand-in.
         AutomationProperties.SetHelpText(row.Item, _chrome ?? "");
+        ShowIcon(row, ChromeIcon(row));
+    }
+
+    /// <summary>
+    /// The row that opens a typed web address (8 Dec 2026): the address, "Open in Chrome", and the site's own icon
+    /// from Chrome, else Chrome's. A site's icon is drawn at its own size up to the row's (most are 16 or 32
+    /// pixels), not blown up to a blur.
+    /// </summary>
+    private void FillSite(Row row, WebOpen site)
+    {
+        row.Name.Text = site.Text;
+        row.Folder.Text = Strings.Get(_chrome != null ? "OpenInChrome" : "OpenInBrowser");
+        row.Kind.Text = Strings.Get("Website");
+        AutomationProperties.SetName(row.Item, $"{row.Folder.Text}: {site.Text}");
+        AutomationProperties.SetHelpText(row.Item, _chrome ?? "");
+        string host = Websites.HostOf(site.Text);
+        if (SiteIcon(host) is { } picture)
+        {
+            double size = Math.Clamp(Math.Round(picture.PixelWidth / Floating.Scale(this)), 16, IconSize);
+            row.SiteIcon ??= new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            row.SiteIcon.Source = picture;
+            row.SiteIcon.Width = row.SiteIcon.Height = size;
+            ShowIcon(row, row.SiteIcon);
+        }
+        else ShowIcon(row, ChromeIcon(row));
+    }
+
+    /// <summary>
+    /// A site's icon from Chrome, or null while it is decoded (the first time: the row shows Chrome's icon and takes
+    /// the site's once it is ready) or when Chrome has none.
+    /// </summary>
+    private BitmapImage? SiteIcon(string host)
+    {
+        if (_siteIcons.TryGetValue(host, out BitmapImage? known)) return known;
+        if (Sites.IconOf(host) is not { } png) return null;
+        if (_siteIcons.Count >= 50) _siteIcons.Clear();
+        _siteIcons[host] = null;
+        DecodeSiteIcon(host, png);
+        return null;
+    }
+
+    private async void DecodeSiteIcon(string host, byte[] png)
+    {
+        try
+        {
+            Windows.Storage.Streams.InMemoryRandomAccessStream stream = new();
+            using (Windows.Storage.Streams.DataWriter writer = new(stream.GetOutputStreamAt(0)))
+            {
+                writer.WriteBytes(png);
+                await writer.StoreAsync();
+            }
+            BitmapImage picture = new();
+            await picture.SetSourceAsync(stream);
+            _siteIcons[host] = picture;
+            // The row may still be waiting for it.
+            for (int i = 0; i < _targets.Count; i++)
+                if (_targets[i] is WebOpen site && Websites.HostOf(site.Text) == host) FillSite(_rows[i], site);
+        }
+        catch (Exception e)
+        {
+            ThisApp.Log($"search bar: a site's icon wasn't decoded ({e.GetType().Name})");
+        }
+    }
+
+    /// <summary>Chrome's icon as the Launchpad shows it, else its program's, else a globe: on the web rows.</summary>
+    private FrameworkElement ChromeIcon(Row row)
+    {
         Item? app = _chrome != null ? _board.Get(ChromeApp) : null;
         double scale = Floating.Scale(this);
         bool plain = _board.Settings.Icons == "plain";
@@ -637,10 +781,14 @@ internal sealed partial class SearchBar : Window
             else row.WebIcon = new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE774", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             row.WebLook = look;
         }
-        ShowIcon(row, row.WebIcon);
+        return row.WebIcon!;
     }
 
     private sealed record WebSearch(string Text);
+
+    /// <param name="Url">The address to open, with https:// or http://.</param>
+    /// <param name="Text">As shown: what was typed, without "https://" or "www.".</param>
+    private sealed record WebOpen(string Url, string Text);
 
     private void FillSettings(Row row, SettingsPages.Page page)
     {
@@ -770,9 +918,17 @@ internal sealed partial class SearchBar : Window
                 if (_query.Text.Length > 0) _query.Text = "";
                 else Close(returnFocus: true);
                 break;
-            // The field keeps the keyboard.
+            // The field keeps the keyboard. Tab fills in the site shown in grey (Gu, 8 Dec 2026): what is typed becomes
+            // its address, whose row is then chosen, so Enter opens it.
             case VirtualKey.Tab:
                 e.Handled = true;
+                if (_guess != null && _rest.Visibility == Visibility.Visible)
+                {
+                    string filled = _query.Text + _rest.Text;
+                    _query.Text = filled;
+                    _query.SelectionStart = filled.Length;
+                    Steps.Note("search bar fills in a website");
+                }
                 break;
         }
     }
@@ -800,7 +956,14 @@ internal sealed partial class SearchBar : Window
         int at = _selected;
         if (at < 0 || at >= _targets.Count) return;
         string typed = _query.Text;
-        if (_targets[at] is WebSearch)
+        if (_targets[at] is WebOpen site)
+        {
+            // An address has no location to show.
+            if (ctrl) return;
+            Steps.Note("search bar opens a website");
+            Apps.OpenWeb(site.Url, _chrome);
+        }
+        else if (_targets[at] is WebSearch)
         {
             // A search has no location to show.
             if (ctrl) return;
