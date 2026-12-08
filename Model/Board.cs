@@ -34,8 +34,8 @@ public sealed class Item
 
     public bool IsStoreApp => App?.IsStore == true;
 
-    /// <summary>Classic apps, .exe files and shortcuts can run as administrator.</summary>
-    public bool CanRunAsAdmin => Kind == ItemKind.App ? !IsStoreApp
+    /// <summary>Classic apps, Store apps Windows offers it for (Terminal, Notepad: see AppEntry.Admin), .exe files and shortcuts can run as administrator.</summary>
+    public bool CanRunAsAdmin => Kind == ItemKind.App ? !IsStoreApp || App?.Admin == true
         : Kind == ItemKind.File && Path != null && (Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Found automatically, so it is hidden rather than removed.</summary>

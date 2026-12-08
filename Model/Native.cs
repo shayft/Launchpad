@@ -10,6 +10,9 @@ internal static partial class Native
     public static readonly Guid IidShellItem = new("43826d1e-e718-42ee-bc55-a1e261c37bfe");
     public static readonly Guid IidShellItem2 = new("7e9fb0d3-919f-4307-ab2e-9b1860310c93");
     public static readonly Guid IidEnumShellItems = new("70629033-e363-4a28-a567-0db78006e6d7");
+    /// <summary>BHID_SFUIObject: what an item's own menu (IContextMenu) is asked for with.</summary>
+    public static readonly Guid BhidSFUIObject = new("3981e225-f559-11d3-8e3a-00c04f6837d5");
+    public static readonly Guid IidContextMenu = new("000214e4-0000-0000-c000-000000000046");
 
     public const uint SigdnNormalDisplay = 0;
     public const uint SigdnParentRelativeParsing = 0x80018001;
@@ -46,6 +49,27 @@ internal static partial class Native
         [PreserveSig] int GetUInt64(ref PropertyKey key, out ulong pull);
         [PreserveSig] int GetBool(ref PropertyKey key, out int pf);
     }
+
+    /// <summary>An item's menu, as Explorer shows it on a right-click: read for the commands it offers (see Apps.Verbs).</summary>
+    [GeneratedComInterface, Guid("000214e4-0000-0000-c000-000000000046")]
+    public partial interface IContextMenu
+    {
+        [PreserveSig] int QueryContextMenu(nint hmenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
+        [PreserveSig] int InvokeCommand(nint pici);
+        [PreserveSig] int GetCommandString(nuint idCmd, uint uType, nint pReserved, nint pszName, uint cchMax);
+    }
+
+    [DllImport("user32.dll")]
+    public static extern nint CreatePopupMenu();
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyMenu(nint menu);
+
+    [DllImport("user32.dll")]
+    public static extern int GetMenuItemCount(nint menu);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetMenuItemID(nint menu, int position);
 
     [GeneratedComInterface, Guid("70629033-e363-4a28-a567-0db78006e6d7")]
     public partial interface IEnumShellItems

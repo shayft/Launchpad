@@ -86,6 +86,32 @@ if (args.Length == 1 && args[0] == "--sites")
     Console.WriteLine($"a guess for each letter: {guesses.Elapsed.TotalMilliseconds * 1000 / n:0.0} µs");
     return 0;
 }
+if (args.Length == 1 && args[0] == "--verbs")
+{
+    // --verbs: the commands each Store app's own menu offers (as Explorer's right-click), and how long reading them takes.
+    Thread reader = new(() =>
+    {
+        Guid iid = Launchpad.Model.Native.IidShellItem;
+        System.Diagnostics.Stopwatch all = System.Diagnostics.Stopwatch.StartNew();
+        int n = 0;
+        foreach (AppEntry app in Launchpad.Model.Apps.Scan().Where(a => a.IsStore))
+        {
+            if (Launchpad.Model.Native.SHCreateItemFromParsingName("shell:AppsFolder\\" + app.Parsing, 0, ref iid, out nint p) != 0) continue;
+            var item = (Launchpad.Model.Native.IShellItem)Launchpad.Model.Com.Wrap(p);
+            System.Diagnostics.Stopwatch one = System.Diagnostics.Stopwatch.StartNew();
+            List<string> verbs = Launchpad.Model.Apps.Verbs(item);
+            n++;
+            Console.WriteLine($"{one.ElapsedMilliseconds,4} ms  {app.Name}: {string.Join(", ", verbs)}");
+            Launchpad.Model.Com.Release(item);
+        }
+        Console.WriteLine($"{n} Store apps, {all.ElapsedMilliseconds} ms in all (the scan included)");
+    });
+    reader.SetApartmentState(ApartmentState.STA);
+    reader.Start();
+    reader.Join();
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--files")
 {
     // --files words.txt: This PC's first rows for each line, as the Launchpad shows them before Show more, and
@@ -1224,6 +1250,14 @@ Test("after an Import, installed apps the file didn't name join the end without 
     b.Merge(Apps(Names("A", 6)), markNew: false);
     Is(6, AllPlaced(b).Count(id => id != Id("Other")), "every installed app placed");
     Is(0, b.Layout.New.Count, "dots");
+});
+Test("Run as admin: classic apps, and the Store apps Windows offers it for (Terminal), not the others (Calculator)", () =>
+{
+    static Item App(AppEntry entry) => new() { Id = "app:" + entry.Parsing, Name = entry.Name, Kind = ItemKind.App, App = entry };
+    True(App(new AppEntry("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal", null) { Admin = true }).CanRunAsAdmin, "Terminal");
+    True(!App(new AppEntry("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Calculator", null) { Admin = false }).CanRunAsAdmin, "not Calculator");
+    True(!App(new AppEntry("Some.App_x!App", "Unread", null)).CanRunAsAdmin, "not a Store app not read yet");
+    True(App(new AppEntry(@"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe", "Command Prompt", null)).CanRunAsAdmin, "a classic app");
 });
 Test("uninstallers are left out, but not a program called Uninstall Tool, nor helpers", () =>
 {

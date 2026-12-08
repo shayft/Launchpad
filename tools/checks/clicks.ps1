@@ -6,7 +6,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # sent only while the test copy is in front, and it stops when the mouse is moved by hand.
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
-# -Only: some of gone, size, look, double, undo, folder, rename, enter, wheel, drop, spring, turn, behind, search,
+# -Only: some of gone, size, look, double, undo, folder, rename, admin, enter, wheel, drop, spring, turn, behind, search,
 # hide, newfolder, makefolder, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
@@ -734,6 +734,31 @@ try {
     Key 0x1B; Nap 1200
     Check ($new.Count -eq 1 -and -not (Layout).custom.($new[0].Name).look) 'Reset, then Esc: drawn as Launchpad draws it'
     ClosePad
+  }
+
+  Part 'admin' 'Run as admin: offered for a Store app Windows can run so (as Terminal), not for one it cannot (as Calculator); never pressed, as it asks Windows for rights' {
+    # Store apps as the test copy read them, whether Windows offers to run each as administrator; then one of each kind on a page
+    # (the test layout puts the first 83 items in its two folders, so which apps are on pages depends on the layout).
+    $read = Get-Content (Join-Path $data 'apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $store = @{}; foreach ($a in $read.apps) { if ($a.parsing.Contains('!') -and -not $a.parsing.Contains('\') -and $null -ne $a.admin) { $store[$a.name] = [bool]$a.admin } }
+    Check ($store.Count -gt 0 -and @($store.Values | Where-Object { $_ }).Count -gt 0 -and @($store.Values | Where-Object { -not $_ }).Count -gt 0) ("the test copy read {0} Store apps, {1} that can run as admin" -f $store.Count, @($store.Values | Where-Object { $_ }).Count)
+    $pick = @{}
+    OpenPad
+    for ($p = 1; $p -le 6 -and $pick.Count -lt 2; $p++) {
+      foreach ($n in AppNames) { if ($store.ContainsKey($n) -and -not $pick.ContainsKey($store[$n])) { $pick[$store[$n]] = [pscustomobject]@{ Name = $n; Page = $p } } }
+      Key 0x22; Nap 650
+    }
+    ClosePad
+    foreach ($can in $true, $false) {
+      $w = $pick[$can]
+      if (-not $w) { Check $false "a Store app that $(if ($can) { 'can' } else { 'cannot' }) run as admin, on a page"; continue }
+      OpenPad; GoPage $w.Page
+      $t = Tile $w.Name; MouseTo $t.X $t.Y; Nap 450; RightClick; Nap 800
+      $offered = @(Find 'Run as admin' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
+      Check ($offered -eq $can) ("{0}'s menu {1} Run as admin (Windows {2})" -f $w.Name, $(if ($offered) { 'offers' } else { 'has no' }), $(if ($can) { 'offers it' } else { "doesn't" }))
+      Key 0x1B; Nap 500
+      ClosePad
+    }
   }
 
   Part 'addfile' "Add file, Add folder and the icon editor's Change: Windows' dialogs in the middle of the screen, not its corner" {

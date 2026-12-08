@@ -151,7 +151,7 @@ public partial class App : Application
             AppsData? known = saved != null && !ThisApp.IsTestRun && !soak ? Store.LoadApps() : null;
             if (known != null) NameKey.Remember(known.Pinyin);
             StartTimes.Mark(known != null ? $"files read, {known.Apps.Count} apps as last read" : "files read");
-            _apps = known?.Apps ?? await ShellThread.Run(Apps.Scan);
+            _apps = known?.Apps ?? await ShellThread.Run(() => Apps.Scan());
             if (known == null) StartTimes.Mark($"Apps folder read ({_apps.Count})");
             Board.Load(saved, _apps);
             Board.Save();
@@ -579,7 +579,8 @@ public partial class App : Application
         Steps.Note("reading the apps");
         List<string> added = Board.AddedPaths();
         int before = _apps.Count;
-        _apps = await ShellThread.Run(Apps.Scan);
+        List<AppEntry> previous = _apps;
+        _apps = await ShellThread.Run(() => Apps.Scan(previous));
         StartTimes.Mark($"Apps folder read ({_apps.Count})");
         Dictionary<string, bool?> facts = added.Count == 0 ? new() : await Task.Run(() => Board.PathFacts(added));
         // Not while something is being dragged: the dragged app is out of the layout until it is dropped,

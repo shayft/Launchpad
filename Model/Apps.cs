@@ -90,6 +90,13 @@ internal sealed record AppEntry(string Parsing, string Name, string? Target)
 
     /// <summary>A Store app's command names ("mspaint", "wt"), from its folder in %LocalAppData%\Microsoft\WindowsApps.</summary>
     public string[]? Commands { get; init; }
+
+    /// <summary>
+    /// For a Store app, whether Windows offers to run it as administrator (its own menu has "runas", as for
+    /// Terminal, Notepad, Paint; not for Calculator or Settings, which Windows can't run so): read once per app
+    /// (8 Dec 2026). Null for a classic app, which always can, and in an apps.json from before.
+    /// </summary>
+    public bool? Admin { get; init; }
 }
 
 internal static class Apps
@@ -99,9 +106,18 @@ internal static class Apps
     private static readonly string[] UninstallWords = { "uninstall", "卸载" };
     private static readonly string[] SkipEndings = { ".url", ".txt", ".chm", ".htm", ".html", ".pdf", ".rtf", ".md", ".ini", ".log", ".hlp", ".xml" };
 
+    /// <summary>
+    /// Store apps Windows offers to run as administrator, by app, as found: an app's menu takes about 8 ms to read
+    /// (36 Store apps here, 8 Dec 2026), so each is read once, not at every read of the Apps folder.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, bool> AdminFound = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Every app in shell:AppsFolder, leaving out uninstallers, help and readme files and website links. Runs on the shell thread.</summary>
-    public static List<AppEntry> Scan()
+    /// <param name="known">The apps as read before, whose Store apps' <see cref="AppEntry.Admin"/> needn't be read again.</param>
+    public static List<AppEntry> Scan(IEnumerable<AppEntry>? known = null)
     {
+        foreach (AppEntry app in known ?? Array.Empty<AppEntry>())
+            if (app.Admin is { } admin) AdminFound.TryAdd(app.Parsing, admin);
         List<AppEntry> found = new();
         Guid iid = IidShellItem;
         if (SHCreateItemFromParsingName("shell:AppsFolder", 0, ref iid, out nint folderPointer) != 0) return found;
@@ -143,7 +159,9 @@ internal static class Apps
                 if (seen.Add(parsing))
                 {
                     AppEntry entry = new(parsing, name, target) { Args = args, ArgsFile = argsFile };
-                    found.Add(entry.IsStore ? entry with { Commands = commands.GetValueOrDefault(parsing.Split('!')[0]) } : entry with { File = FileOf(entry) });
+                    found.Add(entry.IsStore
+                        ? entry with { Commands = commands.GetValueOrDefault(parsing.Split('!')[0]), Admin = AdminFound.GetOrAdd(parsing, _ => Verbs(item).Contains("runas")) }
+                        : entry with { File = FileOf(entry) });
                 }
             }
             finally
@@ -244,6 +262,41 @@ internal static class Apps
         if (!store && SkipWords.Any(w => HasWord(lower, w))) return false;
         if (lower == "launchpad") return false;
         return true;
+    }
+
+    /// <summary>
+    /// The commands an item's own menu offers, by their names in code ("open", "runas"), as Explorer's right-click
+    /// shows them. Runs on the shell thread.
+    /// </summary>
+    internal static List<string> Verbs(IShellItem item)
+    {
+        List<string> verbs = new();
+        Guid bhid = BhidSFUIObject, iid = IidContextMenu;
+        if (item.BindToHandler(0, ref bhid, ref iid, out nint pointer) != 0 || pointer == 0) return verbs;
+        IContextMenu menu = (IContextMenu)Com.Wrap(pointer);
+        nint popup = CreatePopupMenu(), name = Marshal.AllocHGlobal(520);
+        try
+        {
+            const uint First = 1;
+            if (popup == 0 || menu.QueryContextMenu(popup, 0, First, 0x7FFF, 0) < 0) return verbs;
+            int count = GetMenuItemCount(popup);
+            for (int i = 0; i < count; i++)
+            {
+                // Separators and submenus have no command of their own.
+                uint id = GetMenuItemID(popup, i);
+                if (id == uint.MaxValue || id < First) continue;
+                Marshal.WriteInt16(name, 0);
+                if (menu.GetCommandString(id - First, 4 /* GCS_VERBW */, 0, name, 260) == 0 && Marshal.PtrToStringUni(name) is { Length: > 0 } verb)
+                    verbs.Add(verb);
+            }
+            return verbs;
+        }
+        finally
+        {
+            if (popup != 0) DestroyMenu(popup);
+            Marshal.FreeHGlobal(name);
+            Com.Release(menu);
+        }
     }
 
     public static string? Display(IShellItem item, uint kind) =>
