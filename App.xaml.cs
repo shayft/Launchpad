@@ -183,12 +183,17 @@ public partial class App : Application
                     Settings.StartMenuMade = true;
                     Store.SaveSettings(Settings);
                 }
+                string[] off = Settings.JumpListRemoved.ToArray();
                 ShellThread.Post(() =>
                 {
-                    Setup.Register(Strings.Get, makeStartMenu, Settings.ExplorerMenu);
+                    Setup.Register(Strings.Get, makeStartMenu, Settings.ExplorerMenu, off, KeepOffJumpList);
                     StartTimes.Mark("Start menu entry, jump list, Explorer menu");
                 });
-                Strings.Changed += () => ShellThread.Post(() => Setup.Register(Strings.Get, false, Settings.ExplorerMenu));
+                Strings.Changed += () =>
+                {
+                    string[] stillOff = Settings.JumpListRemoved.ToArray();
+                    ShellThread.Post(() => Setup.Register(Strings.Get, false, Settings.ExplorerMenu, stillOff, KeepOffJumpList));
+                };
             }
 
             // The soak test runs alone: no tray icon, no shortcut, no first-run Settings.
@@ -626,6 +631,14 @@ public partial class App : Application
         if (_apps.Count == 0 || _apps.Count * 2 < before) return;
         Store.SaveApps(_apps, NameKey.Remembered());
     }
+
+    /// <summary>One of This PC's commands taken off the taskbar icon's menu by the user: kept off from then on. From the shell thread.</summary>
+    private static void KeepOffJumpList(string key) => Pad?.DispatcherQueue.TryEnqueue(() =>
+    {
+        if (Settings.JumpListRemoved.Contains(key)) return;
+        Settings.JumpListRemoved.Add(key);
+        Store.SaveSettings(Settings);
+    });
 
     /// <summary>The tray menu: Open, Settings, then Quit below a divider.</summary>
     private static void TrayMenu()

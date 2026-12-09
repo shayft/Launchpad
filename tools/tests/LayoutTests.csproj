@@ -16,7 +16,7 @@
 
   <ItemGroup>
     <!-- The app's own files, compiled in as they are; Stubs.cs stands in for the two WinUI helpers they call. -->
-    <Compile Include="..\..\Shared\SafeFile.cs;..\..\Model\Board.cs;..\..\Model\Store.cs;..\..\Model\Apps.cs;..\..\Model\Icons.cs;..\..\Model\Native.cs;..\..\Model\Com.cs;..\..\Search\Match.cs;..\..\Search\Ranker.cs;..\..\Search\Everything.cs;..\..\Pad\Metrics.cs;..\..\Pad\GlassDim.cs;..\..\Pad\DoubleTap.cs;..\..\Search\SettingsPages.cs;..\..\Search\SettingsPages.Data.cs;..\..\Search\OtherNames.cs;..\..\Search\OtherNames.Data.cs;..\..\Search\LocalSearch.cs;..\..\Search\BarRows.cs;..\..\Search\Places.cs;..\..\Search\Websites.cs" Link="App\%(Filename)%(Extension)" />
+    <Compile Include="..\..\Shared\SafeFile.cs;..\..\Model\Board.cs;..\..\Model\Store.cs;..\..\Model\Apps.cs;..\..\Model\Icons.cs;..\..\Model\Native.cs;..\..\Model\Com.cs;..\..\Search\Match.cs;..\..\Search\Ranker.cs;..\..\Search\Everything.cs;..\..\Pad\Metrics.cs;..\..\Pad\GlassDim.cs;..\..\Pad\DoubleTap.cs;..\..\Search\SettingsPages.cs;..\..\Search\SettingsPages.Data.cs;..\..\Search\OtherNames.cs;..\..\Search\OtherNames.Data.cs;..\..\Search\LocalSearch.cs;..\..\Search\BarRows.cs;..\..\Search\Places.cs;..\..\Search\Websites.cs;..\..\Model\Setup.cs" Link="App\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

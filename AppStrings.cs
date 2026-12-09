@@ -36,6 +36,11 @@ internal static class AppStrings
         ["WebsiteGuesses"] = ("Website guesses", "网站联想"),
         ["WebsiteGuessesNote"] = ("From Chrome's history, on this PC only", "来自 Chrome 历史记录，仅在本机读取"),
         ["RunAsAdmin"] = ("Run as admin", "以管理员身份运行"),
+        // This PC's commands in the taskbar icon's menu, named as Windows names them.
+        ["MapNetworkDrive"] = ("Map network drive…", "映射网络驱动器…"),
+        ["DisconnectNetworkDrive"] = ("Disconnect network drive…", "断开网络驱动器的连接…"),
+        ["Properties"] = ("Properties", "属性"),
+        ["Manage"] = ("Manage", "管理"),
         ["OpenLocation"] = ("Open location", "打开位置"),
         ["EditIcon"] = ("Edit icon", "编辑图标"),
         ["Remove"] = ("Remove", "移除"),

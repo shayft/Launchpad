@@ -1310,6 +1310,13 @@ Test("after an Import, installed apps the file didn't name join the end without 
     Is(6, AllPlaced(b).Count(id => id != Id("Other")), "every installed app placed");
     Is(0, b.Layout.New.Count, "dots");
 });
+Test("This PC's commands in the taskbar icon's menu: Open, the network drives, Properties, Manage last; each a program and an icon this PC has", () =>
+{
+    List<Launchpad.Model.Setup.PcCommand> commands = Launchpad.Model.Setup.PcCommands(key => key);
+    Is("open map disconnect properties manage", string.Join(" ", commands.Select(c => c.Key)), "commands");
+    Is("Open MapNetworkDrive DisconnectNetworkDrive Properties Manage", string.Join(" ", commands.Select(c => c.Title)), "names");
+    True(commands.All(c => File.Exists(c.File) && File.Exists(c.Icon)), "programs and icons on this PC");
+});
 Test("Run as admin: classic apps, and the Store apps Windows offers it for (Terminal), not the others (Calculator)", () =>
 {
     static Item App(AppEntry entry) => new() { Id = "app:" + entry.Parsing, Name = entry.Name, Kind = ItemKind.App, App = entry };

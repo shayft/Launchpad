@@ -117,6 +117,8 @@ public sealed class Settings
     public bool ExplorerMenu { get; set; } = true;
     /// <summary>The Start menu entry was made once: from then on it is only kept up to date, and one the user deleted stays deleted.</summary>
     public bool StartMenuMade { get; set; }
+    /// <summary>This PC's commands the user took off the taskbar icon's menu (Remove from this list), by key (see Setup.PcCommands): kept off.</summary>
+    public List<string> JumpListRemoved { get; set; } = new();
 }
 
 public sealed class HistoryEntry

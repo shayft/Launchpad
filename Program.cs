@@ -21,7 +21,8 @@ public static class Program
             // Sets up the Start menu entry, jump list and Explorer menu now, writing what each step did.
             List<string> report = new();
             // English words here; the running Launchpad puts them in the chosen language when it next starts.
-            Model.Setup.Register(key => key == "AddToLaunchpad" ? "Add to Launchpad" : key, makeStartMenu: true, explorerMenu: true, report.Add);
+            PersonalApps.Strings.Add(AppStrings.Words);
+            Model.Setup.Register(PersonalApps.Strings.Get, makeStartMenu: true, explorerMenu: true, report: report.Add);
             File.WriteAllLines(reportFile, report);
             return 0;
         }

@@ -8,7 +8,7 @@ namespace Launchpad.Model;
 /// <summary>
 /// What an installer would set up, done by Launchpad itself, so the app can stay in its own folder:
 /// a Start menu entry carrying Launchpad's own ID (the pinned icon, its jump list and the running app
-/// are then one thing), the jump list (Settings, Quit), and Add to Launchpad in Explorer's right-click
+/// are then one thing), the jump list (This PC's commands, Settings, Quit), and Add to Launchpad in Explorer's right-click
 /// menu. The Start menu entry is made on the first start only, and from then on just kept pointing here:
 /// one the user deleted stays deleted. Explorer's entry follows its switch in Settings. Settings →
 /// Remove from this PC, and Launchpad.exe --unregister, take all of it away again.
@@ -30,6 +30,7 @@ internal static partial class Setup
     private static PropertyKey KeyAppId = new() { Fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Pid = 5 };
     private static PropertyKey KeyPreventPinning = new() { Fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Pid = 9 };
     private static PropertyKey KeyTitle = new() { Fmtid = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), Pid = 2 };
+    private static PropertyKey KeySeparator = new() { Fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Pid = 6 };
 
     /// <summary>First thing at start, before any window: everything this process shows belongs to Launchpad's ID.</summary>
     public static void TakeId() => SetCurrentProcessExplicitAppUserModelID(AppId);
@@ -38,9 +39,11 @@ internal static partial class Setup
     /// Brings the Start menu entry, the jump list and the Explorer menu up to date with where the app
     /// is now and the language chosen. Nothing is rewritten that is already right. A missing Start menu
     /// entry is made only when <paramref name="makeStartMenu"/>; Explorer's entry is made, or taken away,
-    /// as <paramref name="explorerMenu"/> says. Runs on the shell thread.
+    /// as <paramref name="explorerMenu"/> says. This PC's commands in <paramref name="jumpListOff"/> stay off
+    /// the jump list; one the user has just taken off is handed to <paramref name="takenOff"/>, on this thread,
+    /// to be kept off from then on. Runs on the shell thread.
     /// </summary>
-    public static void Register(Func<string, string> word, bool makeStartMenu, bool explorerMenu, Action<string>? report = null)
+    public static void Register(Func<string, string> word, bool makeStartMenu, bool explorerMenu, IReadOnlyCollection<string>? jumpListOff = null, Action<string>? takenOff = null, Action<string>? report = null)
     {
         _report = report;
         Try("start menu", () => WriteLink(StartMenuLink, createIfMissing: makeStartMenu));
@@ -51,7 +54,7 @@ internal static partial class Setup
             if (explorerMenu) WriteVerbs(word("AddToLaunchpad"));
             else RemoveVerbs();
         });
-        Try("jump list", () => WriteJumpList(word("Settings"), word("Quit")));
+        Try("jump list", () => WriteJumpList(word, jumpListOff ?? Array.Empty<string>(), takenOff));
         _report = null;
     }
 
@@ -200,7 +203,44 @@ internal static partial class Setup
         }
     }
 
-    private static void WriteJumpList(string settings, string quit)
+    /// <summary>
+    /// One of This PC's own right-click commands, as the jump list's This PC heading has it: a key for
+    /// <see cref="Settings.JumpListRemoved"/>, its name, what Windows runs, and Windows' own icon for it.
+    /// </summary>
+    internal sealed record PcCommand(string Key, string Title, string File, string Arguments, string Icon, int IconIndex);
+
+    /// <summary>
+    /// The jump list's This PC heading (Gu, 9 Dec 2026): This PC's right-click commands that do something
+    /// from anywhere, each started straight from Windows as This PC's menu starts it, so they work without
+    /// Launchpad running and never open it. Manage last, where Windows 11 has Show more options, under which
+    /// it keeps Manage; Gu wanted that one, not the rest of that menu. Pin to Quick access, Pin to Start,
+    /// Create shortcut, Delete and Rename change the This PC icon itself, so they are left out.
+    /// </summary>
+    internal static List<PcCommand> PcCommands(Func<string, string> word)
+    {
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows), system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        string explorer = Path.Combine(windows, "explorer.exe"), rundll = Path.Combine(system, "rundll32.exe");
+        string icons = Path.Combine(system, "imageres.dll"), manage = Path.Combine(system, "CompMgmtLauncher.exe");
+        // Icons by resource number, as This PC's own (-109) is given in the registry: their order in the file can change.
+        return new()
+        {
+            new("open", word("Open"), explorer, "shell:MyComputerFolder", icons, -109),
+            new("map", word("MapNetworkDrive"), rundll, "shell32.dll,SHHelpShortcuts_RunDLL Connect", icons, -33),
+            new("disconnect", word("DisconnectNetworkDrive"), rundll, "shell32.dll,SHHelpShortcuts_RunDLL Disconnect", icons, -31),
+            // Windows 11's This PC → Properties is Settings → System → About.
+            new("properties", word("Properties"), explorer, "ms-settings:about", icons, -81),
+            // What This PC's Manage runs (its command in the registry); Windows asks for an administrator's approval.
+            new("manage", word("Manage"), manage, "", manage, 0),
+        };
+    }
+
+    /// <summary>
+    /// The jump list: This PC's commands under a heading of their own, or leading the tasks where Windows
+    /// allows no heading, then Settings and Quit. A command the user took off the list (Remove from this
+    /// list, under the heading) is reported through <paramref name="takenOff"/> and stays off: Windows says
+    /// so only once, at the next list.
+    /// </summary>
+    private static void WriteJumpList(Func<string, string> word, IReadOnlyCollection<string> keptOff, Action<string>? takenOff)
     {
         ICustomDestinationList list = NewDestinationList();
         try
@@ -208,13 +248,30 @@ internal static partial class Setup
             list.SetAppID(AppId);
             Guid arrayId = IidObjectArray;
             if (list.BeginList(out _, ref arrayId, out nint removed) != 0) return;
-            Marshal.Release(removed);
-            IObjectCollection tasks = (IObjectCollection)Com.Create(new Guid("2d3468c1-36a7-43b6-ac24-d3f02fd9607a"), new Guid("5632B1A4-E38A-400A-928A-D4CD63230295"));
+            List<PcCommand> commands = PcCommands(word);
+            HashSet<string> off = new(keptOff, StringComparer.Ordinal);
+            foreach (string key in RemovedKeys(removed, commands))
+                if (off.Add(key)) takenOff?.Invoke(key);
+            IObjectCollection pc = NewCollection(), tasks = NewCollection();
             try
             {
-                foreach ((string title, string arguments) in new[] { (settings, "--settings General"), (quit, "--quit") })
+                List<PcCommand> shown = commands.Where(c => !off.Contains(c.Key)).ToList();
+                foreach (PcCommand command in shown) Add(pc, Link(command.File, command.Arguments, command.Icon, command.IconIndex, command.Title));
+                // A heading with nothing left under it isn't shown. Windows refuses a heading of an app's own
+                // while "Show recently opened items in Start, Jump Lists and File Explorer" is off (0x80070005,
+                // Gu's PC, 10 Dec 2026): then the commands lead the tasks, a line before Settings and Quit, and
+                // Open is called This PC (Gu's choice). Turned on, the heading comes at the next start.
+                int heading = shown.Count == 0 ? 0 : list.AppendCategory(word("ThisPC"), (IObjectArray)pc);
+                if (heading != 0)
                 {
-                    IShellLinkW task = JumpTask(title, arguments);
+                    _report?.Invoke($"  This PC heading: 0x{heading:X8}, so with the tasks");
+                    foreach (PcCommand command in shown)
+                        Add(tasks, Link(command.File, command.Arguments, command.Icon, command.IconIndex, command.Key == "open" ? word("ThisPC") : command.Title));
+                    Add(tasks, Separator());
+                }
+                foreach ((string title, string arguments) in new[] { (word("Settings"), "--settings General"), (word("Quit"), "--quit") })
+                {
+                    IShellLinkW task = Link(Target, arguments, Exe, 0, title);
                     tasks.AddObject(task);
                     Com.Release(task);
                 }
@@ -223,6 +280,7 @@ internal static partial class Setup
             }
             finally
             {
+                Com.Release(pc);
                 Com.Release(tasks);
             }
         }
@@ -232,17 +290,69 @@ internal static partial class Setup
         }
     }
 
-    private static IShellLinkW JumpTask(string title, string arguments)
+    /// <summary>Which of This PC's commands the user took off the jump list since it was last written. Lets go of <paramref name="removed"/>.</summary>
+    private static List<string> RemovedKeys(nint removed, List<PcCommand> commands)
+    {
+        List<string> keys = new();
+        if (removed == 0) return keys;
+        IObjectArray items = (IObjectArray)Com.Wrap(removed);
+        try
+        {
+            if (items.GetCount(out uint count) != 0) return keys;
+            Guid linkId = new("000214F9-0000-0000-C000-000000000046");
+            for (uint i = 0; i < count; i++)
+            {
+                if (items.GetAt(i, ref linkId, out nint pointer) != 0 || pointer == 0) continue;
+                IShellLinkW link = (IShellLinkW)Com.Wrap(pointer);
+                try
+                {
+                    string file = PathOf(link), arguments = ArgumentsOf(link);
+                    if (commands.FirstOrDefault(c => c.File.Equals(file, StringComparison.OrdinalIgnoreCase) && c.Arguments == arguments) is { } command) keys.Add(command.Key);
+                }
+                finally
+                {
+                    Com.Release(link);
+                }
+            }
+        }
+        finally
+        {
+            Com.Release(items);
+        }
+        return keys;
+    }
+
+    private static IShellLinkW Link(string file, string arguments, string icon, int iconIndex, string title)
     {
         IShellLinkW link = NewLink();
-        link.SetPath(Target);
+        link.SetPath(file);
         link.SetArguments(arguments);
-        link.SetIconLocation(Exe, 0);
+        link.SetIconLocation(icon, iconIndex);
         IPropertyStore store = (IPropertyStore)link;
         SetString(store, KeyTitle, title);
         store.Commit();
         return link;
     }
+
+    private static void Add(IObjectCollection items, IShellLinkW link)
+    {
+        items.AddObject(link);
+        Com.Release(link);
+    }
+
+    /// <summary>A line between tasks.</summary>
+    private static IShellLinkW Separator()
+    {
+        IShellLinkW line = NewLink();
+        IPropertyStore store = (IPropertyStore)line;
+        PropVariant yes = new() { Type = 11, Value = -1 };
+        store.SetValue(ref KeySeparator, ref yes);
+        store.Commit();
+        return line;
+    }
+
+    private static IObjectCollection NewCollection() =>
+        (IObjectCollection)Com.Create(new Guid("2d3468c1-36a7-43b6-ac24-d3f02fd9607a"), new Guid("5632B1A4-E38A-400A-928A-D4CD63230295"));
 
     private static IShellLinkW NewLink() => (IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
 
@@ -254,6 +364,15 @@ internal static partial class Setup
     {
         char[] buffer = new char[1024];
         fixed (char* file = buffer) link.GetPath((nint)file, buffer.Length, 0, 0);
+        int end = Array.IndexOf(buffer, '\0');
+        return new string(buffer, 0, end < 0 ? buffer.Length : end);
+    }
+
+    /// <summary>What a shortcut hands what it points to.</summary>
+    private static unsafe string ArgumentsOf(IShellLinkW link)
+    {
+        char[] buffer = new char[1024];
+        fixed (char* args = buffer) link.GetArguments((nint)args, buffer.Length);
         int end = Array.IndexOf(buffer, '\0');
         return new string(buffer, 0, end < 0 ? buffer.Length : end);
     }
