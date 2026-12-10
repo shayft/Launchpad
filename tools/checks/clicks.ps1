@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, admin, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, flow, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
+# hide, newfolder, makefolder, flow, pcfolder, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -175,6 +175,23 @@ $made = python (Join-Path $PSScriptRoot 'clicklayout.py') (Join-Path $env:LOCALA
 Say "  $made"
 if (Wanted 'gone') {
   python -c "import json,sys; p=sys.argv[1]; l=json.load(open(p,encoding='utf-8')); l['pages'][1].append(sys.argv[2]); l.setdefault('custom',{})[sys.argv[2]]={'name':sys.argv[3]}; json.dump(l,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2)" (Join-Path $data 'layout.json') $goneId $gone
+}
+# A folder from the PC on the second page (10 Dec 2026): two files a day apart and one older, a subfolder, a
+# hidden file, and a shortcut to the logging command, the only item the check opens.
+$pcDir = Join-Path $Root 'pcfold-777'
+if (Wanted 'pcfolder') {
+  Remove-Item $pcDir -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force (Join-Path $pcDir 'Sub-777') | Out-Null
+  foreach ($n in 'file2-777.txt', 'file10-777.txt', 'b-777.pdf', 'Sub-777\inner-4096-777.txt', 'hidden-777.txt') { Set-Content -LiteralPath (Join-Path $pcDir $n) 'x' }
+  (Get-Item -LiteralPath (Join-Path $pcDir 'hidden-777.txt')).Attributes = 'Hidden'
+  $s = $ws.CreateShortcut((Join-Path $pcDir 'run-777.lnk')); $s.TargetPath = $env:ComSpec; $s.Arguments = '/c echo %time%>>"' + $launches + '"'; $s.WindowStyle = 7; $s.Save()
+  $i = 3; foreach ($n in 'file2-777.txt', 'b-777.pdf', 'file10-777.txt') { (Get-Item -LiteralPath (Join-Path $pcDir $n)).LastWriteTime = (Get-Date).AddDays(-$i); $i-- }
+  # A thousand files in a subfolder, for the time to show them and the memory they take.
+  $many = Join-Path $pcDir 'Many-777'; New-Item -ItemType Directory -Force $many | Out-Null
+  for ($i = 0; $i -lt 1000; $i++) { [IO.File]::WriteAllText((Join-Path $many ('many-{0:D4}-777.txt' -f $i)), '') }
+  (Get-Item -LiteralPath (Join-Path $pcDir 'Sub-777')).LastWriteTime = (Get-Date).AddHours(-1)
+  (Get-Item -LiteralPath $many).LastWriteTime = (Get-Date).AddHours(-2)
+  python -c "import json,sys; p=sys.argv[1]; l=json.load(open(p,encoding='utf-8')); l['pages'][1].append('path:'+sys.argv[2]); json.dump(l,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2)" (Join-Path $data 'layout.json') $pcDir
 }
 $pages = @((Layout).pages).Count
 
@@ -660,6 +677,97 @@ try {
     UndoToast
     Check ((@((Layout).pages[0]) -join ',') -eq ($p1 -join ',')) 'Undo: page 1 as it was'
     ClosePad
+  }
+
+  # Gu, 10 Dec 2026: a folder from the PC opens inside, as Explorer's Details list.
+  Part 'pcfolder' "A folder from the PC opens inside, as Explorer's Details list: order, sorting, a subfolder and back, typing, a new file, a row's menu, a shortcut opened" {
+    # The test folder's rows in the panel, top first: names end in -777, the extension shown or not as Explorer has it.
+    function PcRows {
+      $all = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))))
+      # Below the column heads: the path above names folders too.
+      $head = Find 'Date modified' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+      $below = if ($head) { $head.Y + $head.H } else { 0 }
+      @($all | Where-Object { $n = $_.Current.Name; $r = $_.Current.BoundingRectangle; -not $r.IsEmpty -and $r.Width -gt 0 -and $r.X -ge 0 -and $r.X -lt $sw -and $r.Y -gt $below -and $n -match '-777(\.\w+)?$' -and $n -ne 'pcfold-777' } |
+        Sort-Object { $_.Current.BoundingRectangle.Y } | ForEach-Object { ($_.Current.Name -replace '\.\w+$', '') })
+    }
+    function PcRow([string]$stem) {
+      $all = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))))
+      $e = $all | Where-Object { ($_.Current.Name -replace '\.\w+$', '') -eq $stem -and -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -First 1
+      if (-not $e) { throw "row '$stem' not found" }
+      $r = $e.Current.BoundingRectangle; [pscustomobject]@{ X = $r.X + [Math]::Min(60, $r.Width / 2); Y = $r.Y + $r.Height / 2 }
+    }
+    function Typed([string]$text) { foreach ($c in $text.ToUpper().ToCharArray()) { Key ([byte][char]$c); Nap 90 } }
+    OpenPad; GoPage ($pages - 1); Side
+    function Mb { [Math]::Round((Get-Process -Id $script:proc.Id).PrivateMemorySize64 / 1MB) }
+    $mem0 = Mb
+    # For comparison: a Launchpad folder opened and closed first.
+    $f = Tile 'Smallfold'; MouseTo $f.X $f.Y; Nap 450; Click; Nap 1300; Key 0x1B; Nap 1000; Side; $memF = Mb
+    $t = Tile 'pcfold-777'; Shot 'pc-tile'
+    MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300; Side; Shot 'pc-open'
+    $steps = "a Launchpad folder opened and closed $memF, the PC folder opened $(Mb)"
+    $rows = PcRows
+    Check (($rows -join ' ') -eq 'Many-777 Sub-777 b-777 file2-777 file10-777 run-777' -and (Shown 'Date modified')) "opened as a list by name, the folder first, 2 before 10, the hidden file left out: $($rows -join ' ')"
+    $h = Find 'Date modified' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+    MouseTo ($h.X + $h.W / 2) ($h.Y + $h.H / 2); Nap 300; Click; Nap 900; Side; Shot 'pc-by-date'
+    $rows = PcRows
+    $kept = (Layout).sorts.PSObject.Properties | Where-Object { $_.Name -eq $pcDir.ToLowerInvariant() } | Select-Object -First 1
+    Check (($rows -join ' ') -eq 'Sub-777 Many-777 run-777 file10-777 b-777 file2-777' -and $kept.Value -eq 'date-') "Date modified: newest first, kept for the folder ($($kept.Value)): $($rows -join ' ')"
+    $steps += ", sorted $(Mb)"
+    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1100; Side; Shot 'pc-sub'
+    $steps += ", subfolder $(Mb)"
+    Check ((((PcRows) -join ' ') -eq 'inner-4096-777') -and (Shown 'Sub-777')) "into the subfolder, its name in the path above: $((PcRows) -join ' ')"
+    Key 0x08; Nap 1000
+    Check (@(PcRows) -contains 'Sub-777') 'Backspace: back up'
+    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1100
+    # The mouse's back button (XBUTTON1).
+    Guard; [CK.M]::mouse_event(0x80, 0, 0, 1, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x100, 0, 0, 1, [IntPtr]::Zero); Nap 1000
+    Check (@(PcRows) -contains 'Sub-777') "the mouse's back button: back up"
+    # Digits, which no input method composes.
+    Typed '10'; Nap 700; Shot 'pc-typed'
+    $typed = @(PcRows)
+    Check ($typed[0] -eq 'file10-777' -and $typed -notcontains 'file2-777' -and $typed -contains 'many-0010-777') "typing filters the folder, its own matches first, then its subfolders': $($typed[0..2] -join ' ')…"
+    $steps += ", typed $(Mb)"
+    Key 0x1B; Nap 600
+    if (Get-Process Everything -ErrorAction SilentlyContinue) {
+      Typed '4096'; Nap 1800; Shot 'pc-typed-deep'
+      Check (@(PcRows) -contains 'inner-4096-777' -and (Shown 'Folder')) "and its subfolders through Everything, with a Folder column: $((PcRows) -join ' ')"
+      Key 0x1B; Nap 600
+    } else { Say '  (Everything is not running: matches in subfolders not checked)' }
+    Check (@(PcRows).Count -eq 6) 'Esc: what was typed goes, the folder stays open'
+    Set-Content -LiteralPath (Join-Path $pcDir 'new-777.txt') 'x'; Nap 1600; Shot 'pc-new'
+    Check (@(PcRows) -contains 'new-777') 'a file made while it is open shows'
+    $steps += ", Everything $(Mb), new file $(Mb)"
+    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 800; Shot 'pc-menu'
+    $steps += ", menu $(Mb)"
+    Check ((Find 'Open location' | Where-Object Type -eq 'ControlType.MenuItem') -and (Find 'Add to Launchpad' | Where-Object Type -eq 'ControlType.MenuItem')) "a row's menu: Open location, Add to Launchpad"
+    Key 0x1B; Nap 500; $menuGone = -not (Find 'Add to Launchpad' | Where-Object Type -eq 'ControlType.MenuItem'); Shot 'pc-esc1'
+    Key 0x1B; Nap 900; Shot 'pc-esc2'
+    Check ($menuGone -and -not (Shown 'Date modified') -and (Ours)) "Esc closes the menu, Esc again the panel; the Launchpad stays (menu gone: $menuGone, list shown: $(Shown 'Date modified'), in front: $(Ours))"
+    $mem1 = Mb
+    # A thousand files: the time from the click until their first rows show (UI Automation's own delay
+    # included), the end reached with the wheel, and the memory taken while open and after closing.
+    Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
+    $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300
+    $watch = [Diagnostics.Stopwatch]::StartNew(); Click
+    while ($watch.ElapsedMilliseconds -lt 3000 -and @(PcRows)[0] -ne 'many-0000-777') { Start-Sleep -Milliseconds 15 }
+    $ms = $watch.ElapsedMilliseconds; Nap 500; Shot 'pc-many'
+    MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
+    Nap 900; Shot 'pc-many-end'; $mem2 = Mb
+    Check (@(PcRows) -contains 'many-0999-777') "1,000 files: the first rows in $ms ms (with UI Automation's delay), the last reached with the wheel"
+    Key 0x1B; Nap 1500; $mem3 = Mb
+    # The same again: what the first time took (WinUI's drawn text, This PC's first search) is taken once, not each time.
+    Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
+    $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1200
+    MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
+    Nap 900; Key 0x1B; Nap 1500; $mem4 = Mb
+    Say "  memory (private): $mem0 MB before, $mem1 MB after the first folder, $mem2 MB with 1,000 rows, $mem3 MB once closed, $mem4 MB after the same again"
+    Say "  step by step: $steps"
+    Check ($mem4 - $mem3 -le 10) "the 1,000 files browsed again take no more memory ($($mem4 - $mem3) MB more)"
+    Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
+    $n = Launches; $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1500
+    # Closed: the solid window behind it is hidden (it stays the window in front until another takes it).
+    Check (((Launches) - $n) -eq 1 -and -not [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing')) "a shortcut in it opened once, and the Launchpad closed ($((Launches) - $n))"
+    Remove-Item -LiteralPath (Join-Path $pcDir 'new-777.txt') -ErrorAction SilentlyContinue
   }
 
   Part 'close' 'Closing: a click on empty space, Alt+F4' {

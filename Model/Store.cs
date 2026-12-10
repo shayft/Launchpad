@@ -19,6 +19,8 @@ public sealed class LayoutData
     public Dictionary<string, GonePlace> Gone { get; set; } = new();
     /// <summary>Apps installed while the Launchpad was in use, until first opened: a blue dot before the name, as on macOS.</summary>
     public List<string> New { get; set; } = new();
+    /// <summary>How each folder from the PC opened in Launchpad was last sorted, by its path in lower case: "name", "date", "type" or "size", with "-" for the other way ("date-").</summary>
+    public Dictionary<string, string> Sorts { get; set; } = new();
     /// <summary>Only in an exported file: the icon editor's own pictures as text, by the name the layout gives them, so they come along to another PC.</summary>
     public Dictionary<string, string>? Pictures { get; set; }
 }

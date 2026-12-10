@@ -110,7 +110,8 @@ internal static class Plates
         }
         int largest = Math.Max(icon.Width, icon.Height);
         if (board.Look(item.Id) is { } look) return Adjusted(icon, look, size, plain, scale, d);
-        if (plain)
+        // A folder from the PC shows Windows' own folder icon, as Explorer does, with no plate (Gu, 10 Dec 2026).
+        if (plain || item.Kind == ItemKind.Dir)
         {
             // No plate: margins are already trimmed, so every icon is evened to the same size, never more than twice its source.
             double box = Math.Min(size * 0.92, 2.0 * largest / scale);

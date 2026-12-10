@@ -28,6 +28,7 @@ Settings opens on General, showing the shortcut that opens Launchpad: Ctrl+Alt+S
 - **Right-click Launchpad's icon pinned to the taskbar** for This PC's own commands (This PC, Map network drive, Disconnect network drive, Properties, Manage), then Settings and Quit.
 - **Right-click** an icon for Rename, Edit icon, Hide, Remove, Run as admin (for every app Windows can run as administrator, Terminal included) and Open location; empty space for New folder, Add file, Add folder, Hidden and Settings. Hide and Remove can be undone for a few seconds.
 - **Add files, folders and shortcuts** with Add file, or with Add to Launchpad in Explorer.
+- **A folder you added opens inside Launchpad** as Explorer's Details list: name, date modified, type and size. Click a column heading to sort, a file to open it, a subfolder to go in, and the arrow (or Backspace) to go back. Type to find something in it, its subfolders included. The button at the top right, or Ctrl+click on the folder, opens it in Explorer.
 - **New apps** appear at the end of the last page with a blue dot. An uninstalled app fades and leaves after a minute; if it comes back within 30 days, it returns to its place.
 
 ## This PC search

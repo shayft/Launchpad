@@ -1569,6 +1569,93 @@ Test("every Chinese name and word of the Settings list has its pinyin, so the di
     Is(pages.Length, pages.Select(p => p.Uri).Distinct().Count(), "each address once");
 });
 
+Console.WriteLine("Folders from the PC, as Explorer's Details list");
+Test("a PC folder's items: hidden and system ones left out, folders first, names as Explorer orders them (2 before 10)", () =>
+{
+    string f = Path.Combine(dir, "pc folder");
+    Directory.CreateDirectory(Path.Combine(f, "Sub"));
+    foreach (string n in new[] { "file10.txt", "file2.txt", "b.pdf", "hidden.txt", "system.txt" }) File.WriteAllText(Path.Combine(f, n), "x");
+    File.SetAttributes(Path.Combine(f, "hidden.txt"), FileAttributes.Hidden);
+    File.SetAttributes(Path.Combine(f, "system.txt"), FileAttributes.System);
+    List<PcEntry> read = PcFolder.Read(f);
+    Is(4, read.Count, "items");
+    string Order(PcSort by, bool down) => string.Join(" ", PcFolder.Rows(read, by, down, _ => "", groups: false, DateTime.Now).Select(r => r.Entry!.Name));
+    Is("Sub b.pdf file2.txt file10.txt", Order(PcSort.Name, false), "by name");
+    Is("Sub file10.txt file2.txt b.pdf", Order(PcSort.Name, true), "by name the other way, the folder still first");
+    File.SetLastWriteTime(Path.Combine(f, "file2.txt"), DateTime.Now.AddDays(-3));
+    File.SetLastWriteTime(Path.Combine(f, "b.pdf"), DateTime.Now.AddDays(-2));
+    File.SetLastWriteTime(Path.Combine(f, "file10.txt"), DateTime.Now.AddDays(-1));
+    read = PcFolder.Read(f);
+    Is("Sub file10.txt b.pdf file2.txt", Order(PcSort.Date, true), "newest first");
+    Is("Sub file10.txt", string.Join(" ", PcFolder.Read(f, most: 2).Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), "at most two: the newest");
+    Is("", PcFolder.SizeText(read.First(e => e.IsFolder)), "a folder has no size");
+    string size = PcFolder.SizeText(read.First(e => e.Name == "b.pdf"));
+    True(size.StartsWith('1') && size.EndsWith("KB"), $"a 1-byte file is 1 KB, as Explorer writes it ({size})");
+    True(PcFolder.When(new DateTime(2026, 12, 10, 0, 7, 0)).Contains("2026"), "a date in Windows' own format");
+    True(PcFolder.Logical("file2", "file10") < 0, "file2 before file10");
+});
+Test("a folder of 1,000 files is read and ordered in under 100 ms", () =>
+{
+    string f = Path.Combine(dir, "pc folder of 1000");
+    Directory.CreateDirectory(f);
+    for (int i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(f, $"item {i}.txt"), "");
+    PcFolder.Read(f);
+    long started = System.Diagnostics.Stopwatch.GetTimestamp();
+    List<PcRowData> rows = PcFolder.Rows(PcFolder.Read(f), PcSort.Name, false, _ => "", groups: false, DateTime.Now);
+    double ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    Is(1000, rows.Count, "rows");
+    Is("item 999.txt", rows[^1].Entry!.Name, "999 last, as Explorer orders numbers");
+    True(ms < 100, $"read and ordered in {ms:0} ms");
+});
+Test("names as Explorer shows them: a shortcut never with .lnk, a known kind without its extension when Explorer hides them", () =>
+{
+    PcEntry E(string name, bool folder = false) => new(name, @"C:\x\" + name, folder, DateTime.Now, 1);
+    Func<string, bool> known = ext => ext is ".pdf" or ".txt";
+    Is("Tool", PcFolder.Shown(E("Tool.lnk"), false, known), "a shortcut, extensions shown");
+    Is("report.pdf", PcFolder.Shown(E("report.pdf"), false, known), "extensions shown");
+    Is("report", PcFolder.Shown(E("report.pdf"), true, known), "known, extensions hidden");
+    Is("data.zzz", PcFolder.Shown(E("data.zzz"), true, known), "unknown kind keeps it");
+    Is(".gitignore", PcFolder.Shown(E(".gitignore"), true, _ => true), "all extension");
+    Is("Photos.2026", PcFolder.Shown(E("Photos.2026", folder: true), true, _ => true), "a folder");
+    True(PcFolder.Known(".txt") && !PcFolder.Known(".zz7q"), "Windows knows .txt, not .zz7q");
+});
+Test("a PC folder that is gone says so; Downloads opens newest first, others by name", () =>
+{
+    bool gone = false;
+    try { PcFolder.Read(Path.Combine(dir, "no such folder 4f1c")); }
+    catch (DirectoryNotFoundException) { gone = true; }
+    True(gone, "gone");
+    Is("(Date, True)", PcFolder.Usual(Launchpad.Search.Ranker.DownloadsFolder).ToString(), "Downloads");
+    Is("(Name, False)", PcFolder.Usual(dir).ToString(), "another folder");
+});
+Test("Downloads' date groups, as Explorer's: Today, Yesterday, Earlier this week, Last week and on", () =>
+{
+    DateTime thursday = new(2026, 12, 10, 0, 30, 0), sunday = new(2026, 12, 20, 12, 0, 0);
+    string G(DateTime t, DateTime now) => PcFolder.Group(t, now, DayOfWeek.Monday);
+    Is("Today", G(new(2026, 12, 10, 0, 7, 0), thursday), "today");
+    Is("Yesterday", G(new(2026, 12, 9, 18, 36, 0), thursday), "yesterday");
+    Is("EarlierThisWeek", G(new(2026, 12, 7, 1, 0, 0), thursday), "Monday");
+    Is("LastWeek", G(new(2026, 12, 6, 23, 0, 0), thursday), "the Sunday before");
+    Is("LastWeek", G(new(2026, 11, 30, 8, 0, 0), thursday), "last week's Monday, in November");
+    Is("LastMonth", G(new(2026, 11, 29, 8, 0, 0), thursday), "November");
+    Is("EarlierThisMonth", G(new(2026, 12, 3, 8, 0, 0), sunday), "earlier in December");
+    Is("EarlierThisYear", G(new(2026, 3, 14, 20, 5, 0), thursday), "March");
+    Is("LongAgo", G(new(2025, 7, 2, 16, 40, 0), thursday), "last year");
+    Is("Today", G(new(2026, 12, 11, 9, 0, 0), thursday), "a date to come counts as today");
+    List<PcEntry> items = new()
+    {
+        new("music.mp3", @"C:\x\music.mp3", false, new(2025, 7, 2, 16, 40, 0), 5),
+        new("holiday.jpg", @"C:\x\holiday.jpg", false, new(2026, 12, 10, 0, 2, 0), 5),
+        new("tool.exe", @"C:\x\tool.exe", false, new(2026, 12, 9, 18, 36, 0), 5),
+        new("Projects", @"C:\x\Projects", true, new(2026, 12, 10, 0, 1, 0), 0),
+        new("report.pdf", @"C:\x\report.pdf", false, new(2026, 12, 10, 0, 7, 0), 5),
+    };
+    string shown = string.Join(" ", PcFolder.Rows(items, PcSort.Date, true, _ => "", groups: true, thursday).Select(r => r.Group != null ? $"[{r.Group}]" : r.Entry!.Name));
+    Is("[Today] Projects report.pdf holiday.jpg [Yesterday] tool.exe [LongAgo] music.mp3", shown, "rows");
+    shown = string.Join(" ", PcFolder.Rows(items, PcSort.Name, false, _ => "", groups: true, thursday).Select(r => r.Group != null ? $"[{r.Group}]" : r.Entry!.Name));
+    Is("Projects holiday.jpg music.mp3 report.pdf tool.exe", shown, "by name: no groups");
+});
+
 Console.WriteLine("Websites in the search bar");
 static string Addr(string text, Websites.Known? known = null) => Websites.Address(text, known) ?? "(none)";
 static Websites.Known SitesOf(params (string Text, double Score)[] sites) =>

@@ -68,8 +68,19 @@ internal sealed partial class PadWindow
             AfterFrames(2, ResetWaitCursor);
             After(300, ResetWaitCursor);
         };
+        // The search field keeps the keyboard while a menu is open, so Esc reaches the Launchpad first: it closes
+        // the menu (see OnKeyDown). Before, it closed the folder or the Launchpad behind the menu, which stayed.
+        _openMenu = menu;
+        menu.Closed += (_, _) =>
+        {
+            if (_openMenu == menu) _openMenu = null;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, GiveSearchKeyboard);
+        };
         menu.ShowAt(at, new FlyoutShowOptions { Position = where });
     }
+
+    /// <summary>The right-click menu showing, if one is.</summary>
+    private MenuFlyout? _openMenu;
 
     /// <summary>
     /// An item: Open, Run as admin (apps and .exe files), Open location, Rename, Edit icon, then Hide
@@ -110,6 +121,7 @@ internal sealed partial class PadWindow
                 Close(returnFocus: false);
             }));
         }
+        if (item.Kind == ItemKind.Dir && item.Path != null) menu.Items.Add(Entry("OpenInExplorer", null, () => PcExplorer(item.Path)));
         if (item.Path != null) menu.Items.Add(Entry("OpenLocation", "", () => OpenLocation(item)));
         menu.Items.Add(Entry("Rename", Glyphs.Rename, () => RenameFromMenu(tile, item)));
         menu.Items.Add(Entry("EditIcon", Glyphs.Edit, () => EditIcon(tile, item)));

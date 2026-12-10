@@ -47,6 +47,8 @@ internal sealed partial class PadWindow
     /// <summary>Icons asked for and not here yet, and those a row in view still wants.</summary>
     private readonly HashSet<string> _iconsAsked = new(StringComparer.OrdinalIgnoreCase);
     private HashSet<string> _iconsWanted = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The same for the rows of a PC folder's list in view.</summary>
+    private HashSet<string> _listIconsWanted = new(StringComparer.OrdinalIgnoreCase);
     private bool _showScores;
     private bool _resultsShown;
     private int _entryIndex = -1;
@@ -355,6 +357,13 @@ internal sealed partial class PadWindow
         string text = _search.Text;
         if (!IsOpen && text.Length > 0) return;
         if (Editing && text.Length > 0) CloseEditor();
+        // A folder from the PC: typing filters it (Launchpad's own folders close, and everything is searched).
+        if (_pc != null)
+        {
+            if (text.Trim().Length > 0 && _board.Settings.ThisPc) Everything.EnsureRunning();
+            PcFilter(text);
+            return;
+        }
         if (_openFolder != null && text.Length > 0) CloseFolder();
         if (text.Trim().Length == 0)
         {
@@ -718,13 +727,16 @@ internal sealed partial class PadWindow
 
     /// <summary>
     /// File icons come from a cache of at most 500: one per kind of file, from Windows' icons by type,
-    /// and one per file for programs, shortcuts and icons, which each have their own.
+    /// and one per file for programs, shortcuts and icons, which each have their own. This PC's rows and
+    /// a PC folder's list share it.
     /// </summary>
-    private void LoadSmallIcon(Hit hit, Image image)
+    private void LoadSmallIcon(Hit hit, Image image) => LoadFileIcon(hit.FullPath, hit.Name, hit.IsFolder, image);
+
+    private void LoadFileIcon(string path, string name, bool isFolder, Image image)
     {
-        string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
-        bool own = !hit.IsFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
-        string key = hit.IsFolder ? "<folder>" : own ? hit.FullPath : ext;
+        string ext = Path.GetExtension(name).ToLowerInvariant();
+        bool own = !isFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
+        string key = isFolder ? "<folder>" : own ? path : ext;
         image.Tag = key;
         if (_smallIcons.TryGetValue(key, out ImageSource? known))
         {
@@ -738,13 +750,12 @@ internal sealed partial class PadWindow
             _iconsWanted.Add(key);
         }
         int pixels = (int)Math.Round(20 * _m.Scale);
-        string path = hit.FullPath;
-        bool folder = hit.IsFolder;
+        bool folder = isFolder;
         ShellThread.PostIcon(() =>
         {
             Icons.Bgra? picture = null;
             bool wanted;
-            lock (_iconsAsked) wanted = _iconsWanted.Contains(key);
+            lock (_iconsAsked) wanted = _iconsWanted.Contains(key) || _listIconsWanted.Contains(key);
             // Scrolled past or typed over since: not read from the disk.
             if (wanted) picture = own ? Icons.Small(path, pixels) ?? Icons.ForType(ext, false) : Icons.ForType(ext, folder);
             lock (_iconsAsked) _iconsAsked.Remove(key);
@@ -758,6 +769,8 @@ internal sealed partial class PadWindow
                 _smallIcons[key] = bitmap;
                 // Every row that shows this file or kind of file by now.
                 foreach (PcRow slot in _pcRowPool)
+                    if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
+                foreach (PcListRow slot in _pcPool)
                     if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
             });
         });

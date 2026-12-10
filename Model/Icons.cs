@@ -291,6 +291,26 @@ internal static class Icons
         }
     }
 
+    private static readonly Dictionary<string, string> TypeNames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Explorer's name for a kind of file ("Text Document", "Application") or for folders ("File folder"),
+    /// in Windows' words, by type only: the file isn't opened. Kept per kind.
+    /// </summary>
+    public static string TypeName(string extension, bool folder)
+    {
+        string key = folder ? "<folder>" : extension;
+        lock (TypeNames)
+            if (TypeNames.TryGetValue(key, out string? known)) return known;
+        ShFileInfo info = new();
+        // SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES
+        string name = SHGetFileInfo(folder ? "folder" : "file" + extension, folder ? 0x10u : 0x80u, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x400 | 0x10) != 0 && !string.IsNullOrEmpty(info.TypeName)
+            ? info.TypeName
+            : extension.Length > 1 ? extension[1..].ToUpperInvariant() : "";
+        lock (TypeNames) TypeNames[key] = name;
+        return name;
+    }
+
     /// <summary>An icon's colour bitmap (straight alpha, or none and a mask for old icons) as premultiplied BGRA.</summary>
     private static Bgra? FromIconBitmaps(nint color, nint mask)
     {

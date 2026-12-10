@@ -130,5 +130,22 @@ internal static class AppStrings
         ["Video"] = ("Video", "视频"),
         ["Archive"] = ("Archive", "压缩包"),
         ["Program"] = ("Program", "程序"),
+
+        // A folder from the PC, as Explorer's Details list: Explorer's own words in both languages
+        ["DateModified"] = ("Date modified", "修改日期"),
+        ["TypeColumn"] = ("Type", "类型"),
+        ["FolderColumn"] = ("Folder", "文件夹"),
+        ["FolderIsEmpty"] = ("This folder is empty.", "此文件夹为空。"),
+        ["OpenInExplorer"] = ("Open in Explorer", "在文件资源管理器中打开"),
+        ["NoAccess"] = ("No access", "无权访问"),
+        ["Today"] = ("Today", "今天"),
+        ["Yesterday"] = ("Yesterday", "昨天"),
+        ["EarlierThisWeek"] = ("Earlier this week", "本周早些时候"),
+        ["LastWeek"] = ("Last week", "上周"),
+        ["EarlierThisMonth"] = ("Earlier this month", "本月早些时候"),
+        ["LastMonth"] = ("Last month", "上个月"),
+        ["EarlierThisYear"] = ("Earlier this year", "今年早些时候"),
+        ["LongAgo"] = ("A long time ago", "很久以前"),
+        ["AddedToLaunchpad"] = ("Added to Launchpad", "已添加到 Launchpad"),
     };
 }

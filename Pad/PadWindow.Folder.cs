@@ -42,6 +42,8 @@ internal sealed partial class PadWindow
     /// </summary>
     private FolderData? PanelData(string? id)
     {
+        // A folder from the PC: its name, and no items of Launchpad's (its rows are its own, see PcView).
+        if (_pc != null && string.Equals(id, _pc.Id, StringComparison.OrdinalIgnoreCase)) return _pc.Data;
         if (id != HiddenPanel) return id != null ? _board.Folder(id) : null;
         if (_board.HiddenCount == 0) return null;
         return new FolderData { Name = PersonalApps.Strings.Get("Hidden"), Items = _board.Layout.Hidden };
@@ -83,6 +85,9 @@ internal sealed partial class PadWindow
 
     private int FolderColumns { get; set; } = 1;
 
+    /// <summary>What a Launchpad folder's panel holds (its tiles and dots); a PC folder's list takes its place while one is open.</summary>
+    private Grid? _folderInside;
+
     private Grid BuildFolderLayer()
     {
         // Grey glass: macOS's is white at half strength, on which white names read at about 3:1. On this
@@ -94,6 +99,8 @@ internal sealed partial class PadWindow
         _folderPanel.BorderThickness = new Thickness(1);
         Grid name = _folderNameRow;
         name.Children.Add(_folderName);
+        name.Children.Add(_pcCrumbs);
+        name.Children.Add(_pcExplorer);
         name.PointerPressed += (_, e) =>
         {
             e.Handled = true;
@@ -107,7 +114,9 @@ internal sealed partial class PadWindow
         inside.Children.Add(_folderCanvas);
         inside.Children.Add(_folderDots);
         _folderPanel.Child = inside;
+        _folderInside = inside;
         _folderPanel.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(OnFolderWheel), true);
+        _folderLayer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnPcBackButton), true);
         _folderLayer.Children.Add(_folderPanel);
         _folderLayer.Children.Add(name);
         return _folderLayer;
@@ -239,6 +248,7 @@ internal sealed partial class PadWindow
     public void CloseFolder(bool animate = true)
     {
         if (_openFolder == null) return;
+        PcClosed();
         Steps.Note(animate ? "folder closes" : "folder closes at once");
         EndRename(save: true);
         string closing = _openFolder;
@@ -290,6 +300,12 @@ internal sealed partial class PadWindow
             if (_openFolder != null) CloseFolder();
             return;
         }
+        if (_pc != null)
+        {
+            LayoutPc();
+            return;
+        }
+        LayoutLaunchpadFolder();
         _folderName.Text = folder.Name;
         List<string?> slots = FolderSlots();
         int perPage = FolderPerPage;

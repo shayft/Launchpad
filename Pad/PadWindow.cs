@@ -1391,12 +1391,19 @@ internal sealed partial class PadWindow : Window
             EditNameKey(e);
             return;
         }
-        bool ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        bool ctrl = CtrlDown();
+        // A folder from the PC: its own arrows, Enter and Backspace (Esc below clears, then closes, as for any folder).
+        if (_pc != null && !Editing && _drag == null && _openMenu == null && PcKey(e.Key, ctrl))
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case VirtualKey.Escape:
                 e.Handled = true;
-                if (_drag != null) CancelDrag();
+                if (_openMenu != null) _openMenu.Hide();
+                else if (_drag != null) CancelDrag();
                 else if (Editing && CloseEditorSpectrum()) { }
                 else if (Editing) CloseEditor();
                 else if (_search.Text.Length > 0)
@@ -1440,6 +1447,9 @@ internal sealed partial class PadWindow : Window
                 break;
         }
     }
+
+    private static bool CtrlDown() =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
     private void OnKeyUp(object sender, KeyRoutedEventArgs e)
     {
@@ -1541,6 +1551,12 @@ internal sealed partial class PadWindow : Window
         if (item.Missing && item.Kind is ItemKind.File or ItemKind.Dir && item.Path != null)
         {
             _ = OpenIfBackAsync(item, typed);
+            return;
+        }
+        // A folder from the PC opens in the panel, as Explorer's Details list (Gu, 10 Dec 2026); with Ctrl, in Explorer.
+        if (item.Kind == ItemKind.Dir && item.Path != null && !CtrlDown())
+        {
+            OpenPcFolder(item);
             return;
         }
         // Dark until the Launchpad has closed.
