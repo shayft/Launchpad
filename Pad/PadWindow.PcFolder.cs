@@ -1,12 +1,10 @@
 using Launchpad.Model;
 using Launchpad.Search;
 using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Shapes;
 using System.Numerics;
 using PersonalApps;
 using Windows.Foundation;
@@ -15,43 +13,52 @@ using Windows.System;
 namespace Launchpad.Pad;
 
 /// <summary>
-/// A folder from the PC, opened inside Launchpad as Explorer's Details view lists it (Gu, 10 Dec 2026: "use
-/// the same way as explorer displays folders and files, don't use the big icons"). Its tile opens the same
-/// grey panel as Launchpad's folders, growing out of it; in it, one row per item: Windows' small icon and
-/// the name, Date modified, Type and Size, in Windows' own words and formats. Column heads sort, kept per
-/// folder; Downloads opens newest first in Explorer's date groups. The path above works as Explorer's
-/// address bar, with a back arrow and Open in Explorer. One click opens, as everywhere in Launchpad: a file
-/// with its usual app, a subfolder in the panel. Typing filters the folder, then its subfolders through
-/// Everything. Nothing here moves, renames or deletes a file. The folder is read off the window thread and
-/// watched only while it is open.
+/// A folder from the PC, opened inside Launchpad as Explorer shows it (Gu, 10 Dec 2026: "use the same way as explorer
+/// displays folders and files", then "build all the functions now"). Its tile opens the grey folder panel, which holds
+/// what an Explorer window holds: tabs, an address bar with back, forward and up, a command bar, a navigation pane,
+/// the Details list (Windows' small icons, names, dates, types and sizes in its own words and formats), a preview
+/// pane and a status bar (see .PcChrome); and Explorer's commands, menus and keys (see .PcCommands) and dragging
+/// (see .PcDrag). One click opens, as everywhere in Launchpad; Ctrl and Shift pick several. Typing filters the folder,
+/// then its subfolders through Everything. The folder is read off the window thread and watched only while shown.
 /// </summary>
 internal sealed partial class PadWindow
 {
+    /// <summary>One tab: the folder it shows ("" for This PC), where it has been and can go back to, and what is picked in it.</summary>
+    private sealed class PcTab
+    {
+        public required string Path;
+        public readonly List<string> Back = new(), Forward = new();
+        public List<PcEntry> Entries = new();
+        public readonly HashSet<string> Picked = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>The row the keys are on, and where a Shift+click range starts; -1 for none.</summary>
+        public int Current = -1, Anchor = -1;
+        public PcSort By;
+        public bool Down;
+        public PcGroup GroupBy;
+    }
+
     /// <summary>The PC folder the panel shows, or null when it shows a Launchpad folder or nothing.</summary>
     private sealed class PcView
     {
         /// <summary>The folder's item on the grid: what _openFolder holds while it is open.</summary>
         public required string Id;
-        /// <summary>The folder that was added: the path above starts there, and going up stops there.</summary>
+        /// <summary>The folder that was added, whose tile opened the panel.</summary>
         public required string Root;
-        public required string Path;
         public required FolderData Data;
-        public List<PcEntry> Entries = new();
+        public readonly List<PcTab> Tabs = new();
+        public int TabIndex;
+        public PcTab Tab => Tabs[TabIndex];
+        public string Path => Tab.Path;
+        public List<PcEntry> Entries => Tab.Entries;
         /// <summary>Matches in the subfolders while typing, found by Everything.</summary>
         public List<PcEntry> Deep = new();
         public Dictionary<string, string> Types = new(StringComparer.OrdinalIgnoreCase);
         public List<PcRowData> Rows = new();
-        public PcSort By;
-        public bool Down;
         public string Filter = "";
-        /// <summary>Explorer's "Hide extensions for known file types", as Windows has it when the folder opens.</summary>
-        public bool HideKnown = true;
         /// <summary>Raised by each reading and each letter typed: an answer for an older one is dropped.</summary>
         public int Version, FilterVersion;
         public FileSystemWatcher? Watcher;
         public Microsoft.UI.Dispatching.DispatcherQueueTimer? Again;
-        /// <summary>The row chosen with the keys, or -1.</summary>
-        public int Selected = -1;
     }
 
     private PcView? _pc;
@@ -64,30 +71,48 @@ internal sealed partial class PadWindow
         VerticalScrollMode = ScrollMode.Enabled,
         HorizontalScrollMode = ScrollMode.Disabled,
     };
-    private readonly Grid _pcRowsHost = new() { VerticalAlignment = VerticalAlignment.Top };
+    private readonly Grid _pcRowsHost = new() { VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(Colors.Transparent) };
     private readonly TextBlock _pcEmpty = new() { FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
-    private readonly StackPanel _pcCrumbs = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 0, Visibility = Visibility.Collapsed };
-    private readonly Border _pcExplorer = new() { Width = 36, Height = 36, CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Tag = "solid", Visibility = Visibility.Collapsed };
     private readonly List<PcListRow> _pcPool = new();
-    private readonly List<(Border Cell, TextBlock Text, FontIcon Arrow, PcSort? By)> _pcHeads = new();
+    private readonly List<(Border Cell, TextBlock Text, FontIcon Arrow, string Key)> _pcHeads = new();
     /// <summary>When the panel last went into another folder: a second click of a double-click there opens nothing.</summary>
     private long _pcMovedMs;
+    /// <summary>What was cut: shown faded until pasted, as Explorer shows it.</summary>
+    private readonly HashSet<string> _pcCut = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Dimensions and lengths read so far, by path ("" while being read).</summary>
+    private readonly Dictionary<string, (string Dimensions, string Length)> _pcProps = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed class PcListRow
     {
         public required Grid Row;
         public required Border Highlight;
         public required Image Icon;
-        public required TextBlock Name, Folder, Date, Type, Size;
+        public required TextBlock Name;
+        /// <summary>One for each column after Name, in <see cref="PcColumnKeys"/>' order.</summary>
+        public required TextBlock[] Cells;
         public required Grid GroupPart;
         public required TextBlock GroupText;
         public int Index = -1;
         public PcEntry? Entry;
     }
 
-    private double PcRowH => Math.Round(32 * TextK);
+    /// <summary>The columns after Name, in order: Folder (while typing), then those the View menu can show.</summary>
+    private static readonly string[] PcColumnKeys = { "folder", "modified", "created", "type", "size", "dimensions", "length" };
 
-    /// <summary>File Explorer's own glyph, for Open in Explorer in the menus and the panel's corner.</summary>
+    private static readonly Dictionary<string, (string Word, double Width, bool Right, PcSort? Sort)> PcColumnLooks = new()
+    {
+        ["folder"] = ("FolderColumn", 170, false, null),
+        ["modified"] = ("DateModified", 170, false, PcSort.Date),
+        ["created"] = ("DateCreated", 170, false, PcSort.Created),
+        ["type"] = ("TypeColumn", 210, false, PcSort.Type),
+        ["size"] = ("Size", 100, true, PcSort.Size),
+        ["dimensions"] = ("Dimensions", 110, false, null),
+        ["length"] = ("Length", 90, false, null),
+    };
+
+    private double PcRowH => Math.Round((_board.Settings.PcCompact ? 26 : 32) * TextK);
+
+    /// <summary>File Explorer's own glyph, for Open in Explorer in the menus and the address bar.</summary>
     private const string ExplorerGlyph = "";
 
     /// <summary>
@@ -96,25 +121,41 @@ internal sealed partial class PadWindow
     /// highlight began at the text, or far left of it for Name).
     /// </summary>
     private const double PcCellPad = 10;
-    private double PcHeadH => Math.Round(34 * TextK);
-    private const double PcCorner = 24, PcPadX = 12;
+    private double PcHeadH => Math.Round(32 * TextK);
+    private const double PcCorner = 24;
 
-    /// <summary>Made once, the first time a PC folder opens.</summary>
+    /// <summary>Whether a column shows now: Folder while typing, This PC's own four, else those chosen in View.</summary>
+    private bool PcShows(string key)
+    {
+        if (_pc is not { } pc) return false;
+        if (pc.Path.Length == 0) return key is "type" or "size" or "modified";
+        if (key == "folder") return pc.Filter.Length > 0;
+        return _board.Settings.PcColumns.Contains(key);
+    }
+
+    /// <summary>A column's head word: This PC's are its sizes, Total size and Free space.</summary>
+    private string PcHeadWord(string key) => _pc?.Path.Length == 0 && key is "size" or "modified"
+        ? Strings.Get(key == "size" ? "TotalSize" : "FreeSpace")
+        : Strings.Get(PcColumnLooks[key].Word);
+
+    /// <summary>The Details list: the column heads and the rows below them. Made once.</summary>
     private Grid PcList()
     {
         if (_pcList != null) return _pcList;
-        Grid list = new() { Padding = new Thickness(PcPadX, 6, PcPadX, 10), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
+        Grid list = new() { Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
         // It slides sideways into another folder.
         Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(list, true);
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         list.RowDefinitions.Add(new RowDefinition());
-        // Column heads, as Explorer's: a click sorts by that column, again the other way.
-        AddHead("Name", PcSort.Name, 0, right: false);
-        AddHead("FolderColumn", null, 1, right: false);
-        AddHead("DateModified", PcSort.Date, 2, right: false);
-        AddHead("TypeColumn", PcSort.Type, 3, right: false);
-        AddHead("Size", PcSort.Size, 4, right: true);
+        AddHead("name", 0);
+        for (int i = 0; i < PcColumnKeys.Length; i++) AddHead(PcColumnKeys[i], i + 1);
+        // The heads' own menu: the columns to show, as Explorer's.
+        _pcListHead.RightTapped += (_, e) =>
+        {
+            e.Handled = true;
+            PcColumnsMenu(e.GetPosition(_stage));
+        };
         list.Children.Add(_pcListHead);
         Border line = new() { Height = 1, Background = new SolidColorBrush(PadColors.Line(0.16)), Margin = new Thickness(-2, 2, -2, 4) };
         Grid.SetRow(line, 1);
@@ -124,63 +165,63 @@ internal sealed partial class PadWindow
         _pcScrollList.ViewChanged += (_, _) => FillPcList();
         Grid.SetRow(_pcScrollList, 2);
         list.Children.Add(_pcScrollList);
-        // Empty space in the panel: Open in Explorer.
-        list.RightTapped += (_, e) =>
+        // Empty space below the rows: no item is picked (with Ctrl, those picked stay, for a box that adds to them);
+        // its menu is the folder's own.
+        _pcRowsHost.PointerPressed += (_, e) =>
+        {
+            if (e.Handled) return;
+            e.Handled = true;
+            if (!CtrlDown()) PcPickNone();
+            PcStartBand(e);
+        };
+        _pcRowsHost.RightTapped += (_, e) =>
         {
             if (e.Handled || _pc == null) return;
             e.Handled = true;
-            MenuFlyout menu = new();
-            menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(_pc.Path)));
-            ShowMenu(menu, _stage, e.GetPosition(_stage));
+            PcPickNone();
+            PcSpaceMenu(e.GetPosition(_stage));
         };
-        _pcExplorer.Background = new SolidColorBrush(Colors.Transparent);
-        _pcExplorer.Child = new FontIcon { Glyph = ExplorerGlyph, FontSize = 16, Foreground = new SolidColorBrush(PadColors.Text) };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_pcExplorer, Strings.Get("OpenInExplorer"));
-        ToolTipService.SetToolTip(_pcExplorer, Strings.Get("OpenInExplorer"));
-        _pcExplorer.PointerEntered += (_, _) => _pcExplorer.Background = new SolidColorBrush(PadColors.Hover);
-        _pcExplorer.PointerExited += (_, _) => _pcExplorer.Background = new SolidColorBrush(Colors.Transparent);
-        _pcExplorer.PointerPressed += (_, e) =>
-        {
-            e.Handled = true;
-            if (_pc != null) PcExplorer(_pc.Path);
-        };
+        HookPcDrag();
         _pcList = list;
         return list;
 
-        void AddHead(string word, PcSort? by, int column, bool right)
+        void AddHead(string key, int column)
         {
-            TextBlock text = new() { FontSize = 12.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
+            bool right = key != "name" && PcColumnLooks[key].Right;
+            TextBlock text = new() { FontSize = 12.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             FontIcon arrow = new() { FontSize = 8, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(6, 2, 0, 0), Visibility = Visibility.Collapsed };
             StackPanel inside = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
             inside.Children.Add(text);
             inside.Children.Add(arrow);
             Border cell = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), Margin = new Thickness(1, 3, 1, 3) };
             Grid.SetColumn(cell, column);
-            if (by is { } sort)
+            PcSort? sort = key == "name" ? PcSort.Name : PcColumnLooks[key].Sort;
+            if (sort is { } by)
             {
                 cell.PointerEntered += (_, _) => cell.Background = new SolidColorBrush(PadColors.Hover);
                 cell.PointerExited += (_, _) => cell.Background = new SolidColorBrush(Colors.Transparent);
                 cell.PointerPressed += (_, e) =>
                 {
                     e.Handled = true;
-                    if (!SecondOfDoubleClick(e)) PcSortBy(sort);
+                    if (!SecondOfDoubleClick(e)) PcSortBy(by);
                 };
             }
             _pcListHead.Children.Add(cell);
-            _pcHeads.Add((cell, text, arrow, by));
-            text.Tag = word;
+            _pcHeads.Add((cell, text, arrow, key));
         }
     }
 
-    /// <summary>The columns' widths, the same for the heads and every row: Folder only while typing.</summary>
+    /// <summary>The columns' widths, the same for the heads and every row; hidden ones are none wide.</summary>
     private void PcColumns(Grid grid)
     {
         double k = TextK;
-        double[] widths = { -1, _pc?.Filter.Length > 0 ? 170 * k : 0, 170 * k, 230 * k, 104 * k };
-        while (grid.ColumnDefinitions.Count < widths.Length) grid.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int i = 0; i < widths.Length; i++)
+        while (grid.ColumnDefinitions.Count < PcColumnKeys.Length + 1) grid.ColumnDefinitions.Add(new ColumnDefinition());
+        SetWidth(0, new GridLength(1, GridUnitType.Star));
+        for (int i = 0; i < PcColumnKeys.Length; i++)
+            SetWidth(i + 1, new GridLength(PcShows(PcColumnKeys[i]) ? PcColumnLooks[PcColumnKeys[i]].Width * k : 0));
+
+        void SetWidth(int i, GridLength width)
         {
-            GridLength width = widths[i] < 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(widths[i]);
             if (grid.ColumnDefinitions[i].Width != width) grid.ColumnDefinitions[i].Width = width;
         }
     }
@@ -192,7 +233,7 @@ internal sealed partial class PadWindow
         Steps.Note("pc folder");
         // From the search results: they go, so what is typed next filters the folder.
         if (_search.Text.Length > 0) _search.Text = "";
-        (List<PcEntry>? entries, Dictionary<string, string>? types, Exception? error) = await ReadPc(root);
+        (List<PcEntry>? entries, Dictionary<string, string>? types, Exception? error) = await ReadPc(root, null);
         if (!IsOpen || _closing) return;
         if (entries == null)
         {
@@ -200,19 +241,11 @@ internal sealed partial class PadWindow
             return;
         }
         if (_openFolder != null) CloseFolder(animate: false);
-        (PcSort by, bool down) = PcSortOf(root);
-        _pc = new PcView
-        {
-            Id = item.Id,
-            Root = root,
-            Path = root,
-            Data = new FolderData { Name = item.Name },
-            Entries = entries,
-            Types = types!,
-            By = by,
-            Down = down,
-            HideKnown = PcFolder.HidesExtensions(),
-        };
+        PcView pc = new() { Id = item.Id, Root = root, Data = new FolderData { Name = item.Name }, Types = types! };
+        PcTab tab = NewTab(root);
+        tab.Entries = entries;
+        pc.Tabs.Add(tab);
+        _pc = pc;
         _pcMovedMs = Environment.TickCount64;
         PcRows();
         _pcScrollList.ChangeView(null, 0, null, true);
@@ -220,13 +253,27 @@ internal sealed partial class PadWindow
         PcWatch();
     }
 
-    /// <summary>A folder's items and their type names, off the window thread; or what went wrong.</summary>
-    private static async Task<(List<PcEntry>? Entries, Dictionary<string, string>? Types, Exception? Error)> ReadPc(string path)
+    private PcTab NewTab(string path)
     {
+        PcTab tab = new() { Path = path };
+        (tab.By, tab.Down) = PcSortOf(path);
+        tab.GroupBy = PcGroupOf(path);
+        return tab;
+    }
+
+    /// <summary>
+    /// A folder's items (This PC's drives for "") and their type names, off the window thread; or what went wrong.
+    /// Hidden items as the View menu has them.
+    /// </summary>
+    private async Task<(List<PcEntry>? Entries, Dictionary<string, string>? Types, Exception? Error)> ReadPc(string path, Dictionary<string, string>? known)
+    {
+        bool hidden = _board.Settings.PcHidden;
         try
         {
-            List<PcEntry> entries = await Task.Run(() => PcFolder.Read(path));
-            Dictionary<string, string> types = await PcTypes(entries, null);
+            List<PcEntry> entries = path.Length == 0
+                ? await ShellThread.Run(() => PcFolder.Drives(Icons.DriveKind))
+                : await Task.Run(() => PcFolder.Read(path, PcFolder.Most, hidden));
+            Dictionary<string, string> types = await PcTypes(entries, known);
             return (entries, types, null);
         }
         catch (Exception e)
@@ -239,7 +286,7 @@ internal sealed partial class PadWindow
     private static async Task<Dictionary<string, string>> PcTypes(IEnumerable<PcEntry> entries, Dictionary<string, string>? known)
     {
         Dictionary<string, string> types = known != null ? new(known, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase);
-        List<string> wanted = entries.Select(TypeKey).Distinct(StringComparer.OrdinalIgnoreCase).Where(k => !types.ContainsKey(k)).ToList();
+        List<string> wanted = entries.Where(e => !e.IsDrive).Select(TypeKey).Distinct(StringComparer.OrdinalIgnoreCase).Where(k => !types.ContainsKey(k)).ToList();
         if (wanted.Count == 0) return types;
         // With each kind, whether Windows knows it ("?.pdf": "1"), for the names Explorer shows without their extension.
         Dictionary<string, string> found = await ShellThread.Run(() =>
@@ -258,7 +305,13 @@ internal sealed partial class PadWindow
 
     private static string TypeKey(PcEntry e) => e.IsFolder ? "<folder>" : System.IO.Path.GetExtension(e.Name).ToLowerInvariant();
 
-    private string TypeOf(PcEntry e) => _pc?.Types.GetValueOrDefault(TypeKey(e)) ?? "";
+    private string TypeOf(PcEntry e) => e.Kind ?? _pc?.Types.GetValueOrDefault(TypeKey(e)) ?? "";
+
+    /// <summary>Whether names lose a known extension: as Explorer has it, or as the View menu was set.</summary>
+    private bool PcHideKnown => _board.Settings.PcExtensions switch { "show" => false, "hide" => true, _ => PcFolder.HidesExtensions() };
+
+    private string ShownName(PcEntry e) =>
+        e.IsDrive || _pc is not { } pc ? e.Name : PcFolder.Shown(e, PcHideKnown, ext => pc.Types.GetValueOrDefault("?" + ext.ToLowerInvariant()) == "1");
 
     /// <summary>A folder that refuses: "No access", with Open in Explorer (which may ask Windows for rights); one that is gone: as a faded item.</summary>
     private void PcRefused(Exception? error, string path, Item? item)
@@ -275,11 +328,16 @@ internal sealed partial class PadWindow
         if (_board.Layout.Sorts.TryGetValue(SortKey(path), out string? kept))
         {
             bool down = kept.EndsWith('-');
-            PcSort by = kept.TrimEnd('-') switch { "date" => PcSort.Date, "type" => PcSort.Type, "size" => PcSort.Size, _ => PcSort.Name };
+            PcSort by = kept.TrimEnd('-') switch { "date" => PcSort.Date, "created" => PcSort.Created, "type" => PcSort.Type, "size" => PcSort.Size, _ => PcSort.Name };
             return (by, down);
         }
         return PcFolder.Usual(path);
     }
+
+    private PcGroup PcGroupOf(string path) =>
+        _board.Layout.Groups.TryGetValue(SortKey(path), out string? kept)
+            ? kept switch { "date" => PcGroup.Date, "type" => PcGroup.Type, "size" => PcGroup.Size, "name" => PcGroup.Name, _ => PcGroup.None }
+            : PcFolder.UsualGroup(path);
 
     private static string SortKey(string path) => path.TrimEnd('\\').ToLowerInvariant();
 
@@ -287,163 +345,60 @@ internal sealed partial class PadWindow
     private void PcSortBy(PcSort by)
     {
         if (_pc is not { } pc) return;
+        PcSetSort(by, pc.Tab.By == by ? !pc.Tab.Down : by is PcSort.Date or PcSort.Created);
+    }
+
+    private void PcSetSort(PcSort by, bool down)
+    {
+        if (_pc is not { } pc) return;
         Steps.Note("pc folder sorted");
-        if (pc.By == by) pc.Down = !pc.Down;
-        else
+        pc.Tab.By = by;
+        pc.Tab.Down = down;
+        string word = by switch { PcSort.Date => "date", PcSort.Created => "created", PcSort.Type => "type", PcSort.Size => "size", _ => "name" };
+        if (pc.Path.Length > 0)
         {
-            pc.By = by;
-            pc.Down = by == PcSort.Date;
+            _board.Layout.Sorts[SortKey(pc.Path)] = word + (down ? "-" : "");
+            _board.Save();
         }
-        string word = by switch { PcSort.Date => "date", PcSort.Type => "type", PcSort.Size => "size", _ => "name" };
-        _board.Layout.Sorts[SortKey(pc.Path)] = word + (pc.Down ? "-" : "");
-        _board.Save();
-        pc.Selected = -1;
         PcRows();
         LayoutFolder();
     }
 
-    /// <summary>The rows from the items, the order and what is typed.</summary>
+    private void PcSetGroup(PcGroup group)
+    {
+        if (_pc is not { } pc) return;
+        pc.Tab.GroupBy = group;
+        if (pc.Path.Length > 0)
+        {
+            _board.Layout.Groups[SortKey(pc.Path)] = group.ToString().ToLowerInvariant();
+            _board.Save();
+        }
+        PcRows();
+        LayoutFolder();
+    }
+
+    /// <summary>The rows from the items, the order, the groups and what is typed.</summary>
     private void PcRows()
     {
         if (_pc is not { } pc) return;
+        PcTab tab = pc.Tab;
         if (pc.Filter.Length == 0)
         {
-            pc.Rows = PcFolder.Rows(pc.Entries, pc.By, pc.Down, TypeOf, PcFolder.IsDownloads(pc.Path), DateTime.Now);
-            return;
+            pc.Rows = PcFolder.Rows(pc.Entries, tab.By, tab.Down, TypeOf, pc.Path.Length == 0 ? PcGroup.None : tab.GroupBy, DateTime.Now);
         }
-        // Typing: this folder's matches in its order, then those in its subfolders, as Explorer's search results.
-        List<PcEntry> own = pc.Entries.Where(e => e.Name.Contains(pc.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
-        pc.Rows = PcFolder.Rows(own, pc.By, pc.Down, TypeOf, groups: false, DateTime.Now);
-        HashSet<string> listed = new(own.Select(e => e.FullPath), StringComparer.OrdinalIgnoreCase);
-        pc.Rows.AddRange(pc.Deep.Where(e => !listed.Contains(e.FullPath)).Select(e => new PcRowData(null, e)));
+        else
+        {
+            // Typing: this folder's matches in its order, then those in its subfolders, as Explorer's search results.
+            List<PcEntry> own = pc.Entries.Where(e => e.Name.Contains(pc.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
+            pc.Rows = PcFolder.Rows(own, tab.By, tab.Down, TypeOf, PcGroup.None, DateTime.Now);
+            HashSet<string> listed = new(own.Select(e => e.FullPath), StringComparer.OrdinalIgnoreCase);
+            pc.Rows.AddRange(pc.Deep.Where(e => !listed.Contains(e.FullPath)).Select(e => new PcRowData(null, e)));
+        }
+        // What is picked stays picked where it still is; the keys' row follows its item.
+        HashSet<string> there = new(pc.Rows.Where(r => r.Entry != null).Select(r => r.Entry!.FullPath), StringComparer.OrdinalIgnoreCase);
+        tab.Picked.RemoveWhere(p => !there.Contains(p));
+        tab.Current = tab.Picked.Count > 0 ? pc.Rows.FindIndex(r => r.Entry != null && tab.Picked.Contains(r.Entry.FullPath)) : Math.Min(tab.Current, pc.Rows.Count - 1);
     }
-
-    /// <summary>The panel's size and place for a PC folder, the path above it, and the rows in view. Called from LayoutFolder.</summary>
-    private void LayoutPc()
-    {
-        if (_pc is not { } pc) return;
-        Grid list = PcList();
-        if (_folderPanel.Child != list) _folderPanel.Child = list;
-        _folderPanel.CornerRadius = new CornerRadius(PcCorner);
-        _folderName.Visibility = Visibility.Collapsed;
-        _pcCrumbs.Visibility = Visibility.Visible;
-        _pcExplorer.Visibility = Visibility.Visible;
-        PcColumns(_pcListHead);
-        foreach (PcListRow slot in _pcPool) PcColumns(slot.Row);
-        foreach ((Border cell, TextBlock text, FontIcon arrow, PcSort? by) in _pcHeads)
-        {
-            text.Text = Strings.Get((string)text.Tag);
-            bool sorted = by == pc.By && pc.Filter.Length == 0;
-            arrow.Glyph = pc.Down ? "" : "";
-            arrow.Visibility = sorted ? Visibility.Visible : Visibility.Collapsed;
-            cell.Visibility = by == null && pc.Filter.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        }
-        _pcListHead.Height = PcHeadH;
-        double rowH = PcRowH;
-        int count = pc.Rows.Count;
-        _pcEmpty.Text = Strings.Get(pc.Filter.Length > 0 ? "NoResults" : "FolderIsEmpty");
-        _pcEmpty.Foreground = new SolidColorBrush(PadColors.Muted);
-        _pcEmpty.Margin = new Thickness(0, (rowH - 18 * TextK) / 2, 0, 0);
-        _pcEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _pcRowsHost.Height = Math.Max(1, count) * rowH;
-        double width = Math.Min(1040 * TextK, _m.W * 0.92);
-        double most = Math.Max(rowH * 4, _m.H * 0.7 - PcHeadH - 24);
-        double listHeight = Math.Min(Math.Max(1, count) * rowH, most);
-        _pcScrollList.Height = listHeight;
-        double panelHeight = 6 + PcHeadH + 7 + listHeight + 10;
-        double top = Math.Max(FolderNameHeight + 12 + _m.SearchTop + _m.SearchRow, (_m.H - panelHeight) / 2);
-        _folderPanel.Margin = new Thickness((_m.W - width) / 2, top, 0, 0);
-        _folderPanel.Width = width;
-        _folderPanel.Height = panelHeight;
-        _folderPanelRect = new Rect((_m.W - width) / 2, top, width, panelHeight);
-        // The path spans the panel's width: Open in Explorer sits at its right end.
-        _folderNameRow.Height = FolderNameHeight;
-        _folderNameRow.Width = width;
-        _folderNameRow.MaxWidth = width;
-        _folderNameRow.Margin = new Thickness(0, top - FolderNameHeight - 10, 0, 0);
-        _pcCrumbs.MaxWidth = width - 2 * 48;
-        PcCrumbs();
-        FillPcList();
-    }
-
-    /// <summary>Back to how a Launchpad folder's panel looks. Called from LayoutFolder.</summary>
-    private void LayoutLaunchpadFolder()
-    {
-        if (_folderInside != null && _folderPanel.Child != _folderInside) _folderPanel.Child = _folderInside;
-        _folderPanel.CornerRadius = new CornerRadius(FolderCorner);
-        _folderName.Visibility = Visibility.Visible;
-        _pcCrumbs.Visibility = Visibility.Collapsed;
-        _pcExplorer.Visibility = Visibility.Collapsed;
-        _folderNameRow.Width = double.NaN;
-        _folderNameRow.MaxWidth = 900;
-    }
-
-    /// <summary>
-    /// The path above the panel, as Explorer's address bar: each part opens that folder, from the added one
-    /// down; the back arrow before it inside a subfolder. A deep path shows its first part, "…", and the last two.
-    /// </summary>
-    private void PcCrumbs()
-    {
-        if (_pc is not { } pc) return;
-        _pcCrumbs.Children.Clear();
-        List<string> chain = new() { pc.Path };
-        for (string p = pc.Path; !SamePath(p, pc.Root) && System.IO.Path.GetDirectoryName(p) is { } up && up.Length > 0; p = up) chain.Insert(0, up);
-        if (!SamePath(chain[0], pc.Root)) chain = new() { pc.Path };
-        if (chain.Count > 1)
-        {
-            Border back = Clickable(new FontIcon { Glyph = "", FontSize = 18, Foreground = new SolidColorBrush(PadColors.Text) }, PcUp);
-            back.Margin = new Thickness(0, 0, 14, 0);
-            ToolTipService.SetToolTip(back, Strings.Get("Back"));
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(back, Strings.Get("Back"));
-            _pcCrumbs.Children.Add(back);
-        }
-        List<string?> shown = chain.Count > 4 ? new List<string?> { chain[0], null, chain[^2], chain[^1] } : chain.Cast<string?>().ToList();
-        for (int i = 0; i < shown.Count; i++)
-        {
-            if (i > 0)
-            {
-                TextBlock between = Word("›", muted: true);
-                between.Margin = new Thickness(10, 0, 10, 0);
-                _pcCrumbs.Children.Add(between);
-            }
-            if (shown[i] is not { } path)
-            {
-                _pcCrumbs.Children.Add(Word("…", muted: true));
-                continue;
-            }
-            string name = SamePath(path, pc.Root) ? pc.Data.Name : System.IO.Path.GetFileName(path.TrimEnd('\\'));
-            if (name.Length == 0) name = path;
-            bool last = i == shown.Count - 1;
-            TextBlock word = Word(name, muted: !last);
-            word.TextTrimming = TextTrimming.CharacterEllipsis;
-            word.MaxWidth = 420;
-            _pcCrumbs.Children.Add(last ? word : Clickable(word, () => PcGo(path, deeper: false)));
-        }
-
-        TextBlock Word(string text, bool muted) => new()
-        {
-            Text = text,
-            FontSize = 26,
-            FontWeight = FontWeights.Light,
-            Foreground = new SolidColorBrush(muted ? PadColors.Muted : PadColors.Text),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        Border Clickable(FrameworkElement inside, Action run)
-        {
-            Border b = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", CornerRadius = new CornerRadius(6), Padding = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-            b.PointerEntered += (_, _) => b.Background = new SolidColorBrush(PadColors.Hover);
-            b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
-            b.PointerPressed += (_, e) =>
-            {
-                e.Handled = true;
-                if (!SecondOfDoubleClick(e)) run();
-            };
-            return b;
-        }
-    }
-
-    private static bool SamePath(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Puts the rows in view, and some above and below, into the rows made for them: a folder can list a thousand items.</summary>
     private void FillPcList()
@@ -460,6 +415,7 @@ internal sealed partial class PadWindow
         }
         while (_pcPool.Count < size) NewPcListRow();
         HashSet<string> wanted = new(StringComparer.OrdinalIgnoreCase);
+        List<string> props = new();
         for (int i = 0; i < _pcPool.Count; i++)
         {
             PcListRow slot = _pcPool[i];
@@ -473,8 +429,11 @@ internal sealed partial class PadWindow
             int index = first + ((i - first) % size + size) % size;
             FillPcListRow(slot, index, pc.Rows[index]);
             if (slot.Icon.Tag is string key) wanted.Add(key);
+            if (slot.Entry is { IsFolder: false } e && (PcShows("dimensions") || PcShows("length")) && !_pcProps.ContainsKey(e.FullPath)) props.Add(e.FullPath);
         }
         lock (_iconsAsked) _listIconsWanted = wanted;
+        if (props.Count > 0) PcReadProps(props);
+        PcRenameFollow();
     }
 
     private void FillPcListRow(PcListRow slot, int index, PcRowData data)
@@ -486,37 +445,80 @@ internal sealed partial class PadWindow
         slot.Entry = data.Entry;
         bool group = data.Group != null;
         slot.GroupPart.Visibility = group ? Visibility.Visible : Visibility.Collapsed;
-        foreach (UIElement part in new UIElement[] { slot.Icon, slot.Name, slot.Folder, slot.Date, slot.Type, slot.Size }) part.Visibility = group ? Visibility.Collapsed : Visibility.Visible;
-        slot.Highlight.Background = !group && index == _pc?.Selected ? new SolidColorBrush(PadColors.Selected) : null;
+        slot.Icon.Visibility = slot.Name.Visibility = group ? Visibility.Collapsed : Visibility.Visible;
+        foreach (TextBlock cell in slot.Cells) cell.Visibility = group ? Visibility.Collapsed : Visibility.Visible;
+        PcHighlight(slot);
         if (group)
         {
-            slot.GroupText.Text = Strings.Get(data.Group!);
+            string g = data.Group!;
+            slot.GroupText.Text = g.StartsWith('=') ? g[1..] : Strings.Get(g);
             slot.Icon.Tag = null;
             return;
         }
         PcEntry e = data.Entry!;
-        slot.Name.Text = _pc is { } shown ? PcFolder.Shown(e, shown.HideKnown, ext => shown.Types.GetValueOrDefault("?" + ext.ToLowerInvariant()) == "1") : e.Name;
-        slot.Folder.Text = _pc is { } pc && pc.Filter.Length > 0 ? RelativeFolder(pc, e) : "";
-        slot.Date.Text = PcFolder.When(e.Modified);
-        slot.Type.Text = TypeOf(e);
-        slot.Size.Text = PcFolder.SizeText(e);
-        LoadFileIcon(e.FullPath, e.Name, e.IsFolder, slot.Icon);
+        slot.Name.Text = ShownName(e);
+        bool cut = _pcCut.Contains(e.FullPath);
+        slot.Name.Opacity = slot.Icon.Opacity = cut || e.Hidden ? 0.55 : 1;
+        PcView pc = _pc!;
+        for (int i = 0; i < PcColumnKeys.Length; i++)
+        {
+            string key = PcColumnKeys[i];
+            slot.Cells[i].Text = !PcShows(key) ? "" : key switch
+            {
+                "folder" => RelativeFolder(pc, e),
+                "modified" => e.IsDrive ? (e.Size > 0 ? PcFolder.Bytes(e.Free) : "") : PcFolder.When(e.Modified),
+                "created" => e.IsDrive ? "" : PcFolder.When(e.Created),
+                "type" => TypeOf(e),
+                "size" => e.IsDrive ? (e.Size > 0 ? PcFolder.Bytes(e.Size) : "") : PcFolder.SizeText(e),
+                "dimensions" => _pcProps.GetValueOrDefault(e.FullPath).Dimensions ?? "",
+                "length" => _pcProps.GetValueOrDefault(e.FullPath).Length ?? "",
+                _ => "",
+            };
+        }
+        // A drive's or a known folder's own icon (Downloads' arrow), as Explorer shows them; others by kind.
+        LoadFileIcon(e.FullPath, e.Name, e.IsFolder, slot.Icon, own: e.IsDrive || PcOwnIcon(e.FullPath));
+    }
+
+    /// <summary>Picked rows show Windows' selection colour; the others none (the pointer's own highlight comes and goes).</summary>
+    private void PcHighlight(PcListRow slot)
+    {
+        bool picked = slot.Entry != null && _pc?.Tab.Picked.Contains(slot.Entry.FullPath) == true;
+        bool current = slot.Entry != null && slot.Index == _pc?.Tab.Current && _pc.Tab.Picked.Count == 0;
+        slot.Highlight.Background = picked ? new SolidColorBrush(PadColors.Selected) : null;
+        slot.Highlight.BorderThickness = new Thickness(current ? 1 : 0);
+        slot.Highlight.BorderBrush = current ? new SolidColorBrush(PadColors.Line(0.35)) : null;
+    }
+
+    private void PcHighlightAll()
+    {
+        foreach (PcListRow slot in _pcPool) if (slot.Index >= 0) PcHighlight(slot);
     }
 
     /// <summary>Where a match is, from the folder shown: its own name for its own items, "Projects\Notes" for one further in.</summary>
     private static string RelativeFolder(PcView pc, PcEntry e)
     {
-        if (SamePath(e.Folder, pc.Path)) return SamePath(pc.Path, pc.Root) ? pc.Data.Name : System.IO.Path.GetFileName(pc.Path.TrimEnd('\\'));
+        if (SamePath(e.Folder, pc.Path)) return PcFolderName(pc, pc.Path);
         string relative = System.IO.Path.GetRelativePath(pc.Path, e.Folder);
         return relative.StartsWith("..") ? e.Folder : relative;
     }
+
+    /// <summary>A folder's name as the panel shows it: the added folder by its tile's name, This PC, a drive by its letter.</summary>
+    private static string PcFolderName(PcView pc, string path)
+    {
+        if (path.Length == 0) return Strings.Get("ThisPC");
+        if (SamePath(path, pc.Root)) return pc.Data.Name;
+        string name = System.IO.Path.GetFileName(path.TrimEnd('\\'));
+        return name.Length > 0 ? name : path.TrimEnd('\\');
+    }
+
+    private static bool SamePath(string a, string b) => string.Equals(a.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     private void NewPcListRow()
     {
         Grid row = new() { Height = PcRowH, VerticalAlignment = VerticalAlignment.Top, Tag = "solid", Background = new SolidColorBrush(Colors.Transparent) };
         PcColumns(row);
         Border highlight = new() { CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 1, 0, 1) };
-        Grid.SetColumnSpan(highlight, 5);
+        Grid.SetColumnSpan(highlight, PcColumnKeys.Length + 1);
         row.Children.Add(highlight);
         double icon = Math.Round(16 * TextK);
         Grid name = new() { ColumnSpacing = 10, Padding = new Thickness(PcCellPad, 0, 8, 0) };
@@ -529,18 +531,19 @@ internal sealed partial class PadWindow
         Grid.SetColumn(title, 1);
         name.Children.Add(title);
         row.Children.Add(name);
-        TextBlock folder = Cell(13, PadColors.Muted), date = Cell(13, PadColors.Muted), type = Cell(13, PadColors.Muted), size = Cell(13, PadColors.Muted);
-        size.HorizontalAlignment = HorizontalAlignment.Right;
-        size.Margin = new Thickness(0, 0, 12, 0);
-        Grid.SetColumn(folder, 1);
-        Grid.SetColumn(date, 2);
-        Grid.SetColumn(type, 3);
-        Grid.SetColumn(size, 4);
-        row.Children.Add(folder);
-        row.Children.Add(date);
-        row.Children.Add(type);
-        row.Children.Add(size);
-        // A date group's line, as Explorer's: its name and a line across.
+        TextBlock[] cells = new TextBlock[PcColumnKeys.Length];
+        for (int i = 0; i < cells.Length; i++)
+        {
+            cells[i] = Cell(13, PadColors.Muted);
+            if (PcColumnLooks[PcColumnKeys[i]].Right)
+            {
+                cells[i].HorizontalAlignment = HorizontalAlignment.Right;
+                cells[i].Margin = new Thickness(0, 0, 12, 0);
+            }
+            Grid.SetColumn(cells[i], i + 1);
+            row.Children.Add(cells[i]);
+        }
+        // A group's line, as Explorer's: its name and a line across.
         Grid group = new() { ColumnSpacing = 12, Padding = new Thickness(PcCellPad, 0, 4, 0), Visibility = Visibility.Collapsed };
         group.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         group.ColumnDefinitions.Add(new ColumnDefinition());
@@ -550,30 +553,29 @@ internal sealed partial class PadWindow
         Border groupLine = new() { Height = 1, Background = new SolidColorBrush(PadColors.Line(0.16)), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(groupLine, 1);
         group.Children.Add(groupLine);
-        Grid.SetColumnSpan(group, 5);
+        Grid.SetColumnSpan(group, PcColumnKeys.Length + 1);
         row.Children.Add(group);
-        PcListRow slot = new() { Row = row, Highlight = highlight, Icon = image, Name = title, Folder = folder, Date = date, Type = type, Size = size, GroupPart = group, GroupText = groupText };
+        PcListRow slot = new() { Row = row, Highlight = highlight, Icon = image, Name = title, Cells = cells, GroupPart = group, GroupText = groupText };
         row.PointerEntered += (_, _) =>
         {
-            if (slot.Entry != null && slot.Index != _pc?.Selected) highlight.Background = new SolidColorBrush(PadColors.Hover);
+            if (slot.Entry != null && !(_pc?.Tab.Picked.Contains(slot.Entry.FullPath) ?? false)) highlight.Background = new SolidColorBrush(PadColors.Hover);
         };
-        row.PointerExited += (_, _) =>
+        row.PointerExited += (_, _) => PcHighlight(slot);
+        row.PointerPressed += (_, e) =>
         {
-            if (slot.Index != _pc?.Selected) highlight.Background = null;
+            e.Handled = true;
+            if (slot.Entry != null) PcRowPressed(slot, e);
         };
-        row.PointerPressed += (_, e) => e.Handled = true;
         row.Tapped += (_, e) =>
         {
             e.Handled = true;
-            // The second click of a double-click, in the folder just opened by the first: nothing.
-            if (Environment.TickCount64 - _pcMovedMs < GetDoubleClickTime()) return;
-            if (slot.Entry is { } entry) PcOpen(entry);
+            if (slot.Entry != null) PcRowTapped(slot, e);
         };
         row.DoubleTapped += (_, e) => e.Handled = true;
         row.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            if (slot.Entry is { } entry) PcRowMenu(entry, row, e.GetPosition(row));
+            if (slot.Entry is { } entry) PcRowMenu(slot, entry, e.GetPosition(_stage));
         };
         _pcRowsHost.Children.Add(row);
         _pcPool.Add(slot);
@@ -589,99 +591,198 @@ internal sealed partial class PadWindow
         };
     }
 
-    /// <summary>A row clicked: a file opens with its usual app and Launchpad closes; a folder opens in the panel.</summary>
-    private void PcOpen(PcEntry e)
+    /// <summary>Known folders (Desktop, Downloads…) and drives show their own icons; other folders Windows' folder.</summary>
+    private static bool PcOwnIcon(string path) => PcKnownFolders.Value.Any(k => SamePath(k.Path, path)) || path.Length <= 3;
+
+    /// <summary>Explorer's own folders, as its navigation pane lists them first.</summary>
+    private static readonly Lazy<List<(string Path, string Name)>> PcKnownFolders = new(() =>
     {
-        if (e.IsFolder)
+        List<(string, string)> list = new();
+        void Add(string path)
         {
-            PcGo(e.FullPath, deeper: true);
-            return;
+            if (path.Length > 0 && Directory.Exists(path)) list.Add((path, System.IO.Path.GetFileName(path)));
         }
-        Steps.Note("open a pc folder's file");
-        Apps.Launch("path:" + e.FullPath, null, admin: false);
-        Usage.Opened(e.FullPath, _search.Text);
-        Everything.CountRun(e.FullPath);
-        Close(returnFocus: false);
-    }
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        Add(Ranker.DownloadsFolder);
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+        Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
+        return list;
+    });
 
-    private void PcExplorer(string path)
-    {
-        Steps.Note("pc folder in explorer");
-        Apps.Launch("path:" + path, null, admin: false);
-        Close(returnFocus: false);
-    }
+    // Going places: into a folder, back, forward, up, to another tab.
 
-    /// <summary>A row's menu: This PC's (Open, Open location, Copy path, Add to Launchpad); a folder opens in Explorer instead of its location.</summary>
-    private void PcRowMenu(PcEntry e, FrameworkElement row, Point where)
-    {
-        MenuFlyout menu = new();
-        menu.Items.Add(Entry("Open", Glyphs.Open, () => PcOpen(e)));
-        if (e.IsFolder) menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(e.FullPath)));
-        else menu.Items.Add(Entry("OpenLocation", "", () =>
-        {
-            Apps.ShowInFolder(e.FullPath);
-            Close(returnFocus: false);
-        }));
-        menu.Items.Add(Entry("CopyPath", Glyphs.Copy, () =>
-        {
-            Windows.ApplicationModel.DataTransfer.DataPackage data = new();
-            data.SetText(e.FullPath);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
-            ShowToast(Strings.Get("Copied"));
-        }));
-        menu.Items.Add(Entry("AddToLaunchpad", Glyphs.Add, () =>
-        {
-            AddPath(e.FullPath);
-            ShowToast(Strings.Get("AddedToLaunchpad"));
-        }));
-        // On the stage, as the empty space's menu, so it takes the Launchpad's theme.
-        ShowMenu(menu, _stage, row.TransformToVisual(_stage).TransformPoint(where));
-    }
+    private enum PcHow { Push, Back, Forward, Stay }
 
-    /// <summary>Another folder in the panel: deeper slides in from the right, going up from the left. What was typed is cleared.</summary>
-    private async void PcGo(string path, bool deeper)
+    /// <summary>
+    /// Another folder in the current tab ("" for This PC): deeper slides in from the right, back and up from the left.
+    /// What was typed is cleared; Back and Forward remember where it has been, as Explorer's.
+    /// </summary>
+    private async void PcGo(string path, PcHow how = PcHow.Push)
     {
         if (_pc is not { } pc) return;
-        Steps.Note(deeper ? "pc subfolder" : "pc folder up");
+        Steps.Note("pc folder go");
+        EndPcRename(save: true);
+        PcTab tab = pc.Tab;
         // The folder left isn't watched any more: a change there would be read into this one.
         pc.Watcher?.Dispose();
         pc.Watcher = null;
         pc.Again?.Stop();
         int version = ++pc.Version;
-        (List<PcEntry>? entries, Dictionary<string, string>? types, Exception? error) = await ReadPc(path);
-        if (_pc != pc || pc.Version != version) return;
+        (List<PcEntry>? entries, Dictionary<string, string>? types, Exception? error) = await ReadPc(path, pc.Types);
+        if (_pc != pc || pc.Version != version || pc.Tab != tab) return;
         if (entries == null)
         {
             PcRefused(error, path, null);
+            PcWatch();
             return;
         }
-        pc.Path = path;
-        pc.Entries = entries;
+        bool deeper = how == PcHow.Forward || how == PcHow.Push && path.Length > 0 && (tab.Path.Length == 0 || path.StartsWith(tab.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+        if (how == PcHow.Push && !SamePath(tab.Path, path))
+        {
+            tab.Back.Add(tab.Path);
+            tab.Forward.Clear();
+        }
+        string came = tab.Path;
+        tab.Path = path;
+        tab.Entries = entries;
+        tab.Picked.Clear();
+        tab.Current = -1;
+        (tab.By, tab.Down) = PcSortOf(path);
+        tab.GroupBy = PcGroupOf(path);
         pc.Types = types!;
         pc.Deep = new();
-        pc.Selected = -1;
-        (pc.By, pc.Down) = PcSortOf(path);
         _pcMovedMs = Environment.TickCount64;
         if (_search.Text.Length > 0) _search.Text = "";
         pc.Filter = "";
         PcRows();
-        _pcScrollList.ChangeView(null, 0, null, true);
+        // Going up or back, the folder come from is picked, as Explorer shows where it was.
+        if (how != PcHow.Stay && !deeper && pc.Rows.FindIndex(r => r.Entry != null && SamePath(r.Entry.FullPath, came)) is var at && at >= 0)
+        {
+            tab.Picked.Add(pc.Rows[at].Entry!.FullPath);
+            tab.Current = at;
+        }
+        _pcScrollList.ChangeView(null, tab.Current > 0 ? Math.Max(0, tab.Current * PcRowH - _pcScrollList.ViewportHeight / 2) : 0, null, true);
         LayoutFolder();
-        if (_pcList != null)
+        if (_pcList != null && how != PcHow.Stay)
         {
             Motion2.SlideFrom(_pcList, new Vector2(deeper ? 40 : -40, 0));
             Motion2.Fade(_pcList, 0, 0);
             Motion2.Fade(_pcList, 1, 180);
         }
         PcWatch();
+        PcPreviewSoon();
     }
 
-    /// <summary>Up one folder: the back arrow, Backspace or the mouse's back button. Never above the folder that was added.</summary>
+    private void PcBack()
+    {
+        if (_pc is not { } pc || pc.Tab.Back.Count == 0) return;
+        string to = pc.Tab.Back[^1];
+        pc.Tab.Back.RemoveAt(pc.Tab.Back.Count - 1);
+        pc.Tab.Forward.Add(pc.Tab.Path);
+        PcGo(to, PcHow.Back);
+    }
+
+    private void PcForward()
+    {
+        if (_pc is not { } pc || pc.Tab.Forward.Count == 0) return;
+        string to = pc.Tab.Forward[^1];
+        pc.Tab.Forward.RemoveAt(pc.Tab.Forward.Count - 1);
+        pc.Tab.Back.Add(pc.Tab.Path);
+        PcGo(to, PcHow.Back);
+    }
+
+    /// <summary>Up one folder; from a drive's top to This PC.</summary>
     private void PcUp()
     {
-        if (_pc is not { } pc || SamePath(pc.Path, pc.Root)) return;
-        if (System.IO.Path.GetDirectoryName(pc.Path.TrimEnd('\\')) is { Length: > 0 } up) PcGo(up, deeper: false);
+        if (_pc is not { } pc || pc.Path.Length == 0) return;
+        string? up = System.IO.Path.GetDirectoryName(pc.Path.TrimEnd('\\'));
+        PcGo(string.IsNullOrEmpty(up) ? "" : up.Length == 2 ? up + "\\" : up, PcHow.Back);
     }
+
+    /// <summary>The folder read again, what is picked kept (F5, and after a change Launchpad made itself).</summary>
+    private async void PcRefresh(IEnumerable<string>? pick = null)
+    {
+        if (_pc is not { } pc) return;
+        PcTab tab = pc.Tab;
+        int version = ++pc.Version;
+        string path = tab.Path;
+        (List<PcEntry>? entries, Dictionary<string, string>? types, _) = await ReadPc(path, pc.Types);
+        if (_pc != pc || pc.Version != version || pc.Tab != tab || entries == null || !SamePath(tab.Path, path)) return;
+        tab.Entries = entries;
+        pc.Types = types!;
+        if (pick != null)
+        {
+            tab.Picked.Clear();
+            foreach (string p in pick) tab.Picked.Add(p);
+        }
+        PcRows();
+        if (pick != null && tab.Current >= 0) PcScrollTo(tab.Current);
+        LayoutFolder();
+        PcPreviewSoon();
+    }
+
+    private void PcScrollTo(int index)
+    {
+        double rowH = PcRowH, top = index * rowH;
+        if (top - rowH < _pcScrollList.VerticalOffset) _pcScrollList.ChangeView(null, Math.Max(0, top - rowH), null, true);
+        else if (top + rowH > _pcScrollList.VerticalOffset + _pcScrollList.ViewportHeight) _pcScrollList.ChangeView(null, top + rowH - _pcScrollList.ViewportHeight, null, true);
+    }
+
+    // Tabs: each its own folder, history and picks, as Explorer's.
+
+    private void PcNewTab(string path, bool show = true)
+    {
+        if (_pc is not { } pc || pc.Tabs.Count >= 12) return;
+        Steps.Note("pc new tab");
+        pc.Tabs.Insert(pc.TabIndex + 1, NewTab(path));
+        if (show) PcSwitchTab(pc.TabIndex + 1, read: true);
+        else
+        {
+            PcReadTab(pc.Tabs[pc.TabIndex + 1]);
+            LayoutFolder();
+        }
+    }
+
+    /// <summary>Reads a tab that isn't shown, so its name and contents are ready when it is.</summary>
+    private async void PcReadTab(PcTab tab)
+    {
+        if (_pc is not { } pc) return;
+        (List<PcEntry>? entries, Dictionary<string, string>? types, _) = await ReadPc(tab.Path, pc.Types);
+        if (_pc != pc || entries == null) return;
+        tab.Entries = entries;
+        foreach ((string k, string v) in types!) pc.Types[k] = v;
+    }
+
+    private void PcSwitchTab(int index, bool read = false)
+    {
+        if (_pc is not { } pc || index < 0 || index >= pc.Tabs.Count) return;
+        EndPcRename(save: true);
+        pc.TabIndex = index;
+        if (_search.Text.Length > 0) _search.Text = "";
+        pc.Filter = "";
+        pc.Deep = new();
+        PcRows();
+        _pcScrollList.ChangeView(null, 0, null, true);
+        LayoutFolder();
+        // Read again: it may have changed while another tab was in front.
+        PcGo(pc.Tab.Path, PcHow.Stay);
+    }
+
+    private void PcCloseTab(int index)
+    {
+        if (_pc is not { } pc || index < 0 || index >= pc.Tabs.Count) return;
+        if (pc.Tabs.Count == 1)
+        {
+            CloseFolder();
+            return;
+        }
+        pc.Tabs.RemoveAt(index);
+        PcSwitchTab(Math.Min(index <= pc.TabIndex ? Math.Max(0, pc.TabIndex - (index < pc.TabIndex ? 1 : 0)) : pc.TabIndex, pc.Tabs.Count - 1));
+    }
+
+    // Typing filters the folder, then its subfolders through Everything.
 
     /// <summary>
     /// Typing while a PC folder is open: its own items whose names hold the text, at once, then the matches
@@ -700,13 +801,13 @@ internal sealed partial class PadWindow
         {
             pc.Filter = filter;
             pc.Deep = new();
-            pc.Selected = filter.Length > 0 ? 0 : -1;
+            pc.Tab.Picked.Clear();
             PcRows();
-            if (pc.Rows.Count == 0) pc.Selected = -1;
+            pc.Tab.Current = filter.Length > 0 ? pc.Rows.FindIndex(r => r.Entry != null) : -1;
             _pcScrollList.ChangeView(null, 0, null, true);
             LayoutFolder();
         }
-        if (filter.Length == 0 || !Everything.IsRunning) return;
+        if (filter.Length == 0 || pc.Path.Length == 0 || !Everything.IsRunning) return;
         string words = string.Join(' ', filter.Replace("\"", "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => $"\"{w}\""));
         string root = pc.Path.TrimEnd('\\');
         List<Hit>? hits = await Everything.QueryAsync($"\"{root}\\\" {words}", Everything.SortName, 300, () => _pc != pc || pc.FilterVersion != version);
@@ -717,7 +818,7 @@ internal sealed partial class PadWindow
         if (_pc != pc || pc.FilterVersion != version) return;
         pc.Deep = deep;
         PcRows();
-        if (pc.Selected < 0 && pc.Rows.Count > 0) pc.Selected = 0;
+        if (pc.Tab.Current < 0) pc.Tab.Current = pc.Rows.FindIndex(r => r.Entry != null);
         LayoutFolder();
     }
 
@@ -736,7 +837,7 @@ internal sealed partial class PadWindow
             if (Places.Never(full, h.IsFolder)) return null;
             FileSystemInfo info = h.IsFolder ? new DirectoryInfo(full) : new FileInfo(full);
             if (!info.Exists || (info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
-            return new PcEntry(h.Name, full, h.IsFolder, info.LastWriteTime, info is FileInfo f ? f.Length : 0);
+            return new PcEntry(h.Name, full, h.IsFolder, info.LastWriteTime, info is FileInfo f ? f.Length : 0, info.CreationTime);
         }
         catch (Exception)
         {
@@ -744,73 +845,32 @@ internal sealed partial class PadWindow
         }
     }
 
-    /// <summary>The keys while a PC folder is open: Up and Down choose a row, Enter opens it (Ctrl+Enter shows it in Explorer), Backspace goes up. True when used.</summary>
-    private bool PcKey(VirtualKey key, bool ctrl)
+    /// <summary>Dimensions (pictures, videos) and lengths (music, videos) of the rows in view, read by Windows on the icons' thread.</summary>
+    private void PcReadProps(List<string> paths)
     {
-        if (_pc is not { } pc) return false;
-        switch (key)
+        foreach (string p in paths) _pcProps[p] = ("", "");
+        ShellThread.PostIcon(() =>
         {
-            case VirtualKey.Up:
-            case VirtualKey.Down:
-                PcChoose(key == VirtualKey.Down ? 1 : -1);
-                return true;
-            case VirtualKey.PageUp:
-            case VirtualKey.PageDown:
-                _pcScrollList.ChangeView(null, _pcScrollList.VerticalOffset + (key == VirtualKey.PageDown ? 1 : -1) * _pcScrollList.ViewportHeight, null);
-                return true;
-            case VirtualKey.Left:
-            case VirtualKey.Right:
-                return true;
-            case VirtualKey.Enter:
-                int at = pc.Selected >= 0 ? pc.Selected : pc.Rows.FindIndex(r => r.Entry != null);
-                if (at >= 0 && at < pc.Rows.Count && pc.Rows[at].Entry is { } entry)
-                {
-                    if (ctrl)
-                    {
-                        Apps.ShowInFolder(entry.FullPath);
-                        Close(returnFocus: false);
-                    }
-                    else PcOpen(entry);
-                }
-                return true;
-            case VirtualKey.Back:
-                if (_search.Text.Length > 0) return false;
-                PcUp();
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>The next or previous item row (group lines are passed over), scrolled into view.</summary>
-    private void PcChoose(int step)
-    {
-        if (_pc is not { } pc || pc.Rows.Count == 0) return;
-        int at = pc.Selected;
-        do at += step;
-        while (at >= 0 && at < pc.Rows.Count && pc.Rows[at].Entry == null);
-        if (at < 0 || at >= pc.Rows.Count)
-        {
-            if (pc.Selected >= 0) return;
-            at = pc.Rows.FindIndex(r => r.Entry != null);
-            if (at < 0) return;
-        }
-        pc.Selected = at;
-        double rowH = PcRowH, top = at * rowH;
-        // The group line above the first item comes into view with it.
-        if (top - rowH < _pcScrollList.VerticalOffset) _pcScrollList.ChangeView(null, Math.Max(0, top - rowH), null, true);
-        else if (top + rowH > _pcScrollList.VerticalOffset + _pcScrollList.ViewportHeight) _pcScrollList.ChangeView(null, top + rowH - _pcScrollList.ViewportHeight, null, true);
-        foreach (PcListRow slot in _pcPool) slot.Highlight.Background = slot.Entry != null && slot.Index == at ? new SolidColorBrush(PadColors.Selected) : null;
+            List<(string, string, string)> read = paths.Select(p => (p, Icons.Dimensions(p) ?? "", Icons.Length(p) ?? "")).ToList();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                foreach ((string p, string d, string l) in read) _pcProps[p] = (d, l);
+                if (_pcProps.Count > 5000) _pcProps.Clear();
+                FillPcList();
+            });
+        });
     }
 
     /// <summary>
     /// The folder shown is watched while it is open, so a download that finishes or a file that goes shows
-    /// within a second (read again 0.4 s after the last change); nothing watches it once it is closed.
+    /// within a second (read again 0.4 s after a change, at most that often); nothing watches it once it is closed.
     /// </summary>
     private void PcWatch()
     {
         if (_pc is not { } pc) return;
         pc.Watcher?.Dispose();
         pc.Watcher = null;
+        if (pc.Path.Length == 0) return;
         try
         {
             FileSystemWatcher watcher = new(pc.Path)
@@ -842,18 +902,10 @@ internal sealed partial class PadWindow
             pc.Again = DispatcherQueue.CreateTimer();
             pc.Again.Interval = TimeSpan.FromMilliseconds(400);
             pc.Again.IsRepeating = false;
-            pc.Again.Tick += async (_, _) =>
+            pc.Again.Tick += (_, _) =>
             {
-                if (_pc != pc) return;
-                int version = ++pc.Version;
-                string path = pc.Path;
-                (List<PcEntry>? entries, Dictionary<string, string>? types, _) = await ReadPc(path);
-                if (_pc != pc || pc.Version != version || entries == null || !SamePath(pc.Path, path)) return;
-                pc.Entries = entries;
-                pc.Types = types!;
-                PcRows();
-                pc.Selected = Math.Min(pc.Selected, pc.Rows.Count - 1);
-                LayoutFolder();
+                // Not while a name is being typed: the rows would move under it.
+                if (_pc == pc && _pcRenameBox == null) PcRefresh();
             };
         }
         // At most every 0.4 s while a download keeps writing, not only once it stops.
@@ -864,18 +916,29 @@ internal sealed partial class PadWindow
     private void PcClosed()
     {
         if (_pc is not { } pc) return;
+        EndPcRename(save: true);
         pc.Watcher?.Dispose();
         pc.Again?.Stop();
         _pc = null;
+        _pcPreviewTimer?.Stop();
         lock (_iconsAsked) _listIconsWanted = new(StringComparer.OrdinalIgnoreCase);
         if (_search.Text.Length > 0) _search.Text = "";
     }
 
-    /// <summary>The mouse's back button over the panel goes up, as in Explorer.</summary>
+    /// <summary>The mouse's back and forward buttons over the panel, as in Explorer.</summary>
     private void OnPcBackButton(object sender, PointerRoutedEventArgs e)
     {
-        if (_pc == null || !e.GetCurrentPoint(_root).Properties.IsXButton1Pressed) return;
-        e.Handled = true;
-        PcUp();
+        if (_pc == null) return;
+        var props = e.GetCurrentPoint(_root).Properties;
+        if (props.IsXButton1Pressed)
+        {
+            e.Handled = true;
+            PcBack();
+        }
+        else if (props.IsXButton2Pressed)
+        {
+            e.Handled = true;
+            PcForward();
+        }
     }
 }

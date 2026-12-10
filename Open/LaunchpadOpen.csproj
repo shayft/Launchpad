@@ -17,6 +17,7 @@
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Speed</OptimizationPreference>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <!-- No debugging file next to it: it would add 9 MB to the app's folder. -->
@@ -26,6 +27,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="OpenProgram.cs" />
+    <Compile Include="ShellMenu.cs" />
     <Compile Include="..\Forwarding.cs" Link="Forwarding.cs" />
   </ItemGroup>
 </Project>

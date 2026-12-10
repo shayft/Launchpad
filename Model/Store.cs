@@ -21,6 +21,8 @@ public sealed class LayoutData
     public List<string> New { get; set; } = new();
     /// <summary>How each folder from the PC opened in Launchpad was last sorted, by its path in lower case: "name", "date", "type" or "size", with "-" for the other way ("date-").</summary>
     public Dictionary<string, string> Sorts { get; set; } = new();
+    /// <summary>What each such folder's rows were last grouped by, the same way: "date", "type", "size", "name" or "none".</summary>
+    public Dictionary<string, string> Groups { get; set; } = new();
     /// <summary>Only in an exported file: the icon editor's own pictures as text, by the name the layout gives them, so they come along to another PC.</summary>
     public Dictionary<string, string>? Pictures { get; set; }
 }
@@ -121,6 +123,19 @@ public sealed class Settings
     public bool StartMenuMade { get; set; }
     /// <summary>This PC's commands the user took off the taskbar icon's menu (Remove from this list), by key (see Setup.PcCommands): kept off.</summary>
     public List<string> JumpListRemoved { get; set; } = new();
+
+    // How folders from the PC are shown, as Explorer's View menu sets it (Gu, 10 Dec 2026).
+    /// <summary>Explorer's compact view: shorter rows.</summary>
+    public bool PcCompact { get; set; }
+    /// <summary>Hidden items shown.</summary>
+    public bool PcHidden { get; set; }
+    /// <summary>File name extensions: "explorer" (as Explorer has it), "show" or "hide".</summary>
+    public string PcExtensions { get; set; } = "explorer";
+    /// <summary>The navigation list on the left and the preview on the right.</summary>
+    public bool PcNavigation { get; set; } = true;
+    public bool PcPreview { get; set; }
+    /// <summary>The columns shown besides Name: "modified", "created", "type", "size", "dimensions", "length".</summary>
+    public List<string> PcColumns { get; set; } = new() { "modified", "type", "size" };
 }
 
 public sealed class HistoryEntry

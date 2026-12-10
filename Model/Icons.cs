@@ -291,6 +291,60 @@ internal static class Icons
         }
     }
 
+    /// <summary>Explorer's word for a drive's kind ("Local Disk", "USB Drive"), from the drive itself. Runs on the shell thread.</summary>
+    public static string DriveKind(string root)
+    {
+        ShFileInfo info = new();
+        // SHGFI_TYPENAME, for the drive as it is.
+        return SHGetFileInfo(root, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x400) != 0 && !string.IsNullOrEmpty(info.TypeName) ? info.TypeName : root;
+    }
+
+    /// <summary>A picture's or video's size as Explorer's Dimensions column writes it ("1920 x 1080"), or null. Runs on a shell thread.</summary>
+    public static string? Dimensions(string path) => ReadString(path, new Guid("6444048F-4C8B-11D1-8B70-080036B11A03"), 13);
+
+    /// <summary>A song's or video's length as Explorer's Length column writes it ("00:03:25"), or null. Runs on a shell thread.</summary>
+    public static string? Length(string path)
+    {
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is not (".mp3" or ".m4a" or ".wav" or ".flac" or ".wma" or ".aac" or ".ogg" or ".mp4" or ".mkv" or ".mov" or ".avi" or ".wmv" or ".webm" or ".m4v")) return null;
+        Guid iid = IidShellItem2;
+        if (SHCreateItemFromParsingName(path, 0, ref iid, out nint pointer) != 0) return null;
+        Native.IShellItem2 item = (Native.IShellItem2)Com.Wrap(pointer);
+        try
+        {
+            Native.PropertyKey key = new() { Fmtid = new Guid("64440490-4C8B-11D1-8B70-080036B11A03"), Pid = 3 };
+            if (item.GetUInt64(ref key, out ulong ticks) != 0 || ticks == 0) return null;
+            TimeSpan t = TimeSpan.FromTicks((long)ticks);
+            return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}";
+        }
+        finally
+        {
+            Com.Release(item);
+        }
+    }
+
+    private static string? ReadString(string path, Guid fmtid, uint pid)
+    {
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".heic" or ".webp" or ".ico" or ".mp4" or ".mkv" or ".mov" or ".avi" or ".wmv" or ".webm" or ".m4v")) return null;
+        Guid iid = IidShellItem2;
+        if (SHCreateItemFromParsingName(path, 0, ref iid, out nint pointer) != 0) return null;
+        Native.IShellItem2 item = (Native.IShellItem2)Com.Wrap(pointer);
+        try
+        {
+            Native.PropertyKey key = new() { Fmtid = fmtid, Pid = pid };
+            if (item.GetString(ref key, out nint p) != 0 || p == 0) return null;
+            string s = Marshal.PtrToStringUni(p) ?? "";
+            Marshal.FreeCoTaskMem(p);
+            // Explorer's own text has invisible direction marks around the numbers.
+            return new string(s.Where(c => c is not ('‎' or '‏' or '‪' or '‬')).ToArray());
+        }
+        finally
+        {
+            Com.Release(item);
+        }
+    }
+
     private static readonly Dictionary<string, string> TypeNames = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>

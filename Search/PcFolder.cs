@@ -2,14 +2,21 @@ using System.Runtime.InteropServices;
 
 namespace Launchpad.Search;
 
-/// <summary>One item of a folder from the PC, as Explorer's Details view lists it.</summary>
-internal sealed record PcEntry(string Name, string FullPath, bool IsFolder, DateTime Modified, long Size)
+/// <summary>
+/// One item of a folder from the PC, as Explorer's Details view lists it. A drive (This PC's list) has its free space
+/// in <see cref="Free"/> and Windows' word for its kind ("Local Disk") in <see cref="Kind"/>.
+/// </summary>
+internal sealed record PcEntry(string Name, string FullPath, bool IsFolder, DateTime Modified, long Size, DateTime Created = default, long Free = -1, string? Kind = null, bool Hidden = false)
 {
-    public string Folder => Path.GetDirectoryName(FullPath) ?? "";
+    public string Folder => Path.GetDirectoryName(FullPath.TrimEnd('\\')) ?? "";
+    public bool IsDrive => Free >= 0;
 }
 
 /// <summary>The column a PC folder's list is sorted by.</summary>
-internal enum PcSort { Name, Date, Type, Size }
+internal enum PcSort { Name, Date, Type, Size, Created }
+
+/// <summary>What a PC folder's rows are grouped by, as Explorer's Group by.</summary>
+internal enum PcGroup { None, Date, Type, Size, Name }
 
 /// <summary>A row of a PC folder's list: a date group's line, or an item.</summary>
 internal readonly record struct PcRowData(string? Group, PcEntry? Entry);
@@ -30,13 +37,14 @@ internal static partial class PcFolder
     /// <see cref="UnauthorizedAccessException"/> when the folder refuses, <see cref="DirectoryNotFoundException"/>
     /// when it is gone; an item that can't be read is left out.
     /// </summary>
-    public static List<PcEntry> Read(string folder, int most = Most)
+    public static List<PcEntry> Read(string folder, int most = Most, bool hidden = false)
     {
         EnumerationOptions options = new()
         {
             // Only the folder itself is read, so this is about it: a refusal is said, not hidden.
             IgnoreInaccessible = false,
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+            // Hidden items shown, as Explorer's switch does, still leave out Windows' own (hidden and system both).
+            AttributesToSkip = hidden ? FileAttributes.System : FileAttributes.Hidden | FileAttributes.System,
             RecurseSubdirectories = false,
             ReturnSpecialDirectories = false,
         };
@@ -45,7 +53,8 @@ internal static partial class PcFolder
         {
             try
             {
-                list.Add(new PcEntry(info.Name, info.FullName, info is DirectoryInfo, info.LastWriteTime, info is FileInfo file ? file.Length : 0));
+                list.Add(new PcEntry(info.Name, info.FullName, info is DirectoryInfo, info.LastWriteTime, info is FileInfo file ? file.Length : 0,
+                    info.CreationTime, Hidden: (info.Attributes & FileAttributes.Hidden) != 0));
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -58,6 +67,39 @@ internal static partial class PcFolder
     public static (PcSort By, bool Descending) Usual(string folder) =>
         IsDownloads(folder) ? (PcSort.Date, true) : (PcSort.Name, false);
 
+    /// <summary>Explorer's first grouping: Downloads by date, other folders none.</summary>
+    public static PcGroup UsualGroup(string folder) => IsDownloads(folder) ? PcGroup.Date : PcGroup.None;
+
+    /// <summary>
+    /// This PC's drives, as Explorer lists them: "Local Disk (C:)" (or the drive's own name), its kind, its size and
+    /// what is free. A drive that isn't ready (an empty card reader) is listed without sizes.
+    /// </summary>
+    public static List<PcEntry> Drives(Func<string, string> kindOf)
+    {
+        List<PcEntry> list = new();
+        foreach (DriveInfo d in DriveInfo.GetDrives())
+        {
+            try
+            {
+                string root = d.Name;
+                string letter = root.TrimEnd('\\');
+                string kind = kindOf(root);
+                bool ready = d.IsReady;
+                string label = ready && d.VolumeLabel.Length > 0 ? d.VolumeLabel : kind;
+                list.Add(new PcEntry($"{label} ({letter})", root, true, default, ready ? d.TotalSize : 0, Free: ready ? d.AvailableFreeSpace : 0, Kind: kind));
+            }
+            catch (Exception) { }
+        }
+        return list;
+    }
+
+    /// <summary>A size as Explorer writes a drive's ("476 GB").</summary>
+    public static unsafe string Bytes(long size)
+    {
+        char* buffer = stackalloc char[64];
+        return StrFormatByteSizeW(size, buffer, 64) != null ? new string(buffer) : $"{size / 1073741824.0:0.#} GB";
+    }
+
     public static bool IsDownloads(string folder) =>
         string.Equals(folder.TrimEnd('\\'), Ranker.DownloadsFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
@@ -65,24 +107,48 @@ internal static partial class PcFolder
     /// The rows in order. Folders come before files, as Explorer lists them. Sorted by date in Downloads,
     /// the items are in Explorer's date groups (Today, Yesterday, Earlier this week…), each with its line.
     /// </summary>
-    public static List<PcRowData> Rows(IEnumerable<PcEntry> entries, PcSort by, bool descending, Func<PcEntry, string> type, bool groups, DateTime now)
+    public static List<PcRowData> Rows(IEnumerable<PcEntry> entries, PcSort by, bool descending, Func<PcEntry, string> type, bool groups, DateTime now) =>
+        Rows(entries, by, descending, type, groups && by == PcSort.Date ? PcGroup.Date : PcGroup.None, now);
+
+    /// <summary>
+    /// The rows in order, folders before files as Explorer lists them, in groups when asked: by date (Today, Yesterday,
+    /// Earlier this week…), by type, by size (Tiny, Small, Medium…) or by name (A – H, I – P, Q – Z…), each with its line.
+    /// A group's place follows the order (newest first, the largest first…). Grouped by date, the rows are sorted by date
+    /// within their group only when sorted by date: as in Explorer, groups and order are chosen apart.
+    /// </summary>
+    public static List<PcRowData> Rows(IEnumerable<PcEntry> entries, PcSort by, bool descending, Func<PcEntry, string> type, PcGroup groupBy, DateTime now)
     {
         List<PcEntry> list = entries.ToList();
         Comparison<PcEntry> compare = by switch
         {
             PcSort.Date => (a, b) => a.Modified.CompareTo(b.Modified),
+            PcSort.Created => (a, b) => a.Created.CompareTo(b.Created),
             PcSort.Type => (a, b) => Then(Logical(type(a), type(b)), a, b),
             PcSort.Size => (a, b) => Then(a.Size.CompareTo(b.Size), a, b),
             _ => (a, b) => Logical(a.Name, b.Name),
         };
         DayOfWeek first = FirstDayOfWeek();
-        bool grouped = groups && by == PcSort.Date;
+        // Each item's group as a rank (its place among the groups) and a word key.
+        (int Rank, string Key) GroupOf(PcEntry e) => groupBy switch
+        {
+            PcGroup.Date => (GroupRank(e.Modified, now, first), Groups[GroupRank(e.Modified, now, first)]),
+            PcGroup.Size => SizeGroup(e),
+            PcGroup.Name => NameGroup(e.Name),
+            PcGroup.Type => (0, "=" + type(e)),
+            _ => (0, ""),
+        };
+        bool grouped = groupBy != PcGroup.None;
+        // A date group's rank counts from the newest; the others' from the smallest or A.
+        bool newestFirst = groupBy == PcGroup.Date;
         list.Sort((a, b) =>
         {
             if (grouped)
             {
-                int ga = GroupRank(a.Modified, now, first), gb = GroupRank(b.Modified, now, first);
-                if (ga != gb) return descending ? ga.CompareTo(gb) : gb.CompareTo(ga);
+                (int ra, string ka) = GroupOf(a);
+                (int rb, string kb) = GroupOf(b);
+                int g = groupBy == PcGroup.Type ? Logical(ka, kb) : ra.CompareTo(rb);
+                if (newestFirst) g = -g;
+                if (g != 0) return descending ? -g : g;
             }
             if (a.IsFolder != b.IsFolder) return a.IsFolder ? -1 : 1;
             return descending ? compare(b, a) : compare(a, b);
@@ -91,7 +157,7 @@ internal static partial class PcFolder
         string? group = null;
         foreach (PcEntry e in list)
         {
-            if (grouped && Group(e.Modified, now, first) is var g && g != group)
+            if (grouped && GroupOf(e).Key is var g && g != group)
             {
                 rows.Add(new PcRowData(g, null));
                 group = g;
@@ -101,6 +167,22 @@ internal static partial class PcFolder
         return rows;
 
         static int Then(int first, PcEntry a, PcEntry b) => first != 0 ? first : Logical(a.Name, b.Name);
+    }
+
+    /// <summary>Explorer's size groups: folders, Empty, Tiny (under 16 KB), Small (1 MB), Medium (128 MB), Large (1 GB), Huge (4 GB), Gigantic.</summary>
+    private static (int, string) SizeGroup(PcEntry e)
+    {
+        if (e.IsFolder) return (-1, "FolderColumn");
+        long s = e.Size;
+        return s == 0 ? (0, "SizeEmpty") : s < 16 << 10 ? (1, "SizeTiny") : s < 1 << 20 ? (2, "SizeSmall") : s < 128L << 20 ? (3, "SizeMedium")
+            : s < 1L << 30 ? (4, "SizeLarge") : s < 4L << 30 ? (5, "SizeHuge") : (6, "SizeGigantic");
+    }
+
+    /// <summary>Explorer's name groups: 0 – 9, A – H, I – P, Q – Z, and the rest (other scripts, Chinese) last.</summary>
+    private static (int, string) NameGroup(string name)
+    {
+        char c = name.Length > 0 ? char.ToUpperInvariant(name[0]) : ' ';
+        return c is >= '0' and <= '9' ? (0, "=0 – 9") : c is >= 'A' and <= 'H' ? (1, "=A – H") : c is >= 'I' and <= 'P' ? (2, "=I – P") : c is >= 'Q' and <= 'Z' ? (3, "=Q – Z") : (4, "NameOther");
     }
 
     /// <summary>Explorer's date groups, newest first, by the words' keys (see AppStrings).</summary>
@@ -212,6 +294,9 @@ internal static partial class PcFolder
 
     [LibraryImport("shlwapi.dll")]
     private static unsafe partial char* StrFormatKBSizeW(long size, char* buffer, uint length);
+
+    [LibraryImport("shlwapi.dll")]
+    private static unsafe partial char* StrFormatByteSizeW(long size, char* buffer, uint length);
 
     [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static unsafe partial int GetDateFormatEx(string? locale, uint flags, SystemTime* time, string? format, char* buffer, int length, string? calendar);

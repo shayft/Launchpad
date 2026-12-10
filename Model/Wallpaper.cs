@@ -57,6 +57,20 @@ internal static partial class Wallpaper
         return $"{file}|{stamp}|{position}|{color}|{monitor.Width}x{monitor.Height}";
     }
 
+    /// <summary>Set as desktop background, as Explorer's command does: on every monitor. Runs on the shell thread.</summary>
+    public static void Set(string file)
+    {
+        IDesktopWallpaper desktop = (IDesktopWallpaper)Com.Create(DesktopWallpaperClass, new Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"));
+        try
+        {
+            desktop.SetWallpaper(null, file);
+        }
+        finally
+        {
+            Com.Release(desktop);
+        }
+    }
+
     /// <summary>
     /// The wallpaper Windows shows on this monitor, or null when it couldn't be read. Windows also
     /// lists monitors that were connected once and aren't now; asking where one of those sits fails

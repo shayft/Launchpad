@@ -122,6 +122,7 @@ internal sealed partial class PadWindow : Window
             if (e.WindowActivationState != WindowActivationState.Deactivated)
             {
                 _hadFocus = true;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeyboardInside);
                 return;
             }
             // Its own menus, tooltips and the rename box stay inside the window; the file picker sets _keepOpen.
@@ -682,8 +683,33 @@ internal sealed partial class PadWindow : Window
         return new Releaser(() =>
         {
             _keepOpen--;
-            if (IsOpen) Activate();
+            // The front taken back as an open does: Windows' copy engine, run on its own thread, hands the front to
+            // the window behind when its hidden progress window goes (seen after a rename, 10 Dec 2026), and
+            // Activate alone left the Launchpad shown without the keyboard.
+            if (IsOpen)
+            {
+                Activate();
+                Native.SetForegroundWindow(Handle);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, KeyboardInside);
+            }
         });
+    }
+
+    /// <summary>
+    /// The keyboard inside the window, where its handlers hear it. Back in front after Windows' Open dialog (minimised
+    /// and restored meanwhile, 10 Dec 2026), Windows' keyboard focus stayed on the outer window, not WinUI's input
+    /// window inside it, so keys reached no handler and Esc did nothing; then the search field takes it, as at an open.
+    /// </summary>
+    private void KeyboardInside()
+    {
+        if (!IsOpen || _closing || Soaking || GetForegroundWindow() != Handle) return;
+        nint focus = Native.GetFocus();
+        if (focus != 0 && focus != Handle) return;
+        nint bridge = Native.FindWindowEx(Handle, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
+        nint input = bridge != 0 ? Native.FindWindowEx(bridge, 0, "InputSiteWindowClass", null) : 0;
+        if (input != 0 || bridge != 0) Native.SetFocus(input != 0 ? input : bridge);
+        if (_root.XamlRoot != null && FocusManager.GetFocusedElement(_root.XamlRoot) == null) FocusSearch();
+        else GiveSearchKeyboard();
     }
 
     private sealed class Releaser(Action release) : IDisposable
@@ -1367,7 +1393,7 @@ internal sealed partial class PadWindow : Window
 
     private void GiveSearchKeyboard()
     {
-        if (!IsOpen || _closing || _renameBox != null || EditNameFocused || _search.FocusState != FocusState.Unfocused) return;
+        if (!IsOpen || _closing || _renameBox != null || PcTypingBox || EditNameFocused || _search.FocusState != FocusState.Unfocused) return;
         if (VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Count > 0) return;
         FocusSearch();
     }
@@ -1385,7 +1411,7 @@ internal sealed partial class PadWindow : Window
             return;
         }
         MatchModifiers();
-        if (_renameBox != null) return;
+        if (_renameBox != null || PcTypingBox) return;
         if (EditNameFocused)
         {
             EditNameKey(e);
@@ -1393,7 +1419,7 @@ internal sealed partial class PadWindow : Window
         }
         bool ctrl = CtrlDown();
         // A folder from the PC: its own arrows, Enter and Backspace (Esc below clears, then closes, as for any folder).
-        if (_pc != null && !Editing && _drag == null && _openMenu == null && PcKey(e.Key, ctrl))
+        if (_pc != null && !Editing && _drag == null && _openMenu == null && PcKey(e))
         {
             e.Handled = true;
             return;
@@ -1411,6 +1437,8 @@ internal sealed partial class PadWindow : Window
                     _search.Text = "";
                     FocusSearch();
                 }
+                // In a PC folder, what is picked is let go first.
+                else if (_pc != null && _pc.Tab.Picked.Count > 0) PcPickNone();
                 else if (_openFolder != null) CloseFolder();
                 else Close();
                 break;

@@ -1,0 +1,1039 @@
+using Launchpad.Model;
+using Launchpad.Search;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using PersonalApps;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+
+namespace Launchpad.Pad;
+
+/// <summary>
+/// Explorer's commands in a folder from the PC (Gu, 10 Dec 2026: "all the functions that i can do in explorer"):
+/// picking (one click opens; Ctrl+click, Shift+click and Ctrl+A pick), the menus (an item's in Windows 11's shape,
+/// the empty space's, New, Sort, View, More), Explorer's keys, renaming in place, and each command. Copying, moving,
+/// deleting and renaming are Windows' own (see FileOps), run off the window thread with the Launchpad kept open for
+/// Windows' questions; Windows' complete menu and single commands run in the helper (see ShellCommands). A command
+/// that opens a window of another program (Properties, Open with, Share…) closes the Launchpad, as opening an app does.
+/// </summary>
+internal sealed partial class PadWindow
+{
+    private TextBox? _pcRenameBox;
+    private List<string> _pcRenamePaths = new();
+
+    /// <summary>A name or path is being typed in the panel: the keys are the box's.</summary>
+    private bool PcTypingBox => _pcRenameBox != null || _pcPathBox is { Visibility: Visibility.Visible, FocusState: not FocusState.Unfocused };
+
+    private static bool ShiftDown() =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    // Picking.
+
+    /// <summary>The items picked, in the rows' order; none picked, the one the keys are on.</summary>
+    private List<PcEntry> PcPicked()
+    {
+        if (_pc is not { } pc) return new();
+        List<PcEntry> picked = pc.Rows.Where(r => r.Entry != null && pc.Tab.Picked.Contains(r.Entry.FullPath)).Select(r => r.Entry!).ToList();
+        if (picked.Count == 0 && pc.Tab.Current >= 0 && pc.Tab.Current < pc.Rows.Count && pc.Rows[pc.Tab.Current].Entry is { } current) picked.Add(current);
+        return picked;
+    }
+
+    /// <summary>Something picked that can be cut, renamed or deleted: not This PC's drives.</summary>
+    private bool PcCanChange => _pc?.Path.Length > 0 && PcPicked() is { Count: > 0 } p && p.All(e => !e.IsDrive);
+
+    private bool PcCanMakeHere => _pc?.Path.Length > 0;
+
+    private void PcPickNone()
+    {
+        if (_pc is not { } pc) return;
+        pc.Tab.Picked.Clear();
+        pc.Tab.Current = -1;
+        PcHighlightAll();
+        PcPreviewSoon();
+    }
+
+    private void PcPick(int index, bool add, bool range)
+    {
+        if (_pc is not { } pc || index < 0 || index >= pc.Rows.Count || pc.Rows[index].Entry is not { } e) return;
+        PcTab tab = pc.Tab;
+        if (range && tab.Anchor >= 0)
+        {
+            if (!add) tab.Picked.Clear();
+            for (int i = Math.Min(tab.Anchor, index); i <= Math.Max(tab.Anchor, index); i++)
+                if (pc.Rows[i].Entry is { } r) tab.Picked.Add(r.FullPath);
+        }
+        else if (add)
+        {
+            if (!tab.Picked.Remove(e.FullPath)) tab.Picked.Add(e.FullPath);
+            tab.Anchor = index;
+        }
+        else
+        {
+            tab.Picked.Clear();
+            tab.Picked.Add(e.FullPath);
+            tab.Anchor = index;
+        }
+        tab.Current = index;
+        PcHighlightAll();
+        PcPreviewSoon();
+    }
+
+    private void PcPickAll(bool invert = false)
+    {
+        if (_pc is not { } pc) return;
+        HashSet<string> all = new(pc.Rows.Where(r => r.Entry != null).Select(r => r.Entry!.FullPath), StringComparer.OrdinalIgnoreCase);
+        if (invert) all.ExceptWith(pc.Tab.Picked);
+        pc.Tab.Picked.Clear();
+        pc.Tab.Picked.UnionWith(all);
+        PcHighlightAll();
+        PcPreviewSoon();
+    }
+
+    /// <summary>The keys' row moved: it is picked alone, or with Shift the range from where it started.</summary>
+    private void PcMove(int step, bool range)
+    {
+        if (_pc is not { } pc || pc.Rows.Count == 0) return;
+        PcTab tab = pc.Tab;
+        int at = tab.Current;
+        if (at < 0) at = step > 0 ? -1 : pc.Rows.Count;
+        int target = Math.Clamp(at + step, 0, pc.Rows.Count - 1);
+        // Group lines are passed over, in the way it moves.
+        int dir = step >= 0 ? 1 : -1;
+        while (target >= 0 && target < pc.Rows.Count && pc.Rows[target].Entry == null) target += dir;
+        if (target < 0 || target >= pc.Rows.Count)
+        {
+            target = Math.Clamp(at, 0, pc.Rows.Count - 1);
+            if (pc.Rows[target].Entry == null) return;
+        }
+        if (tab.Anchor < 0 || !range) tab.Anchor = target;
+        PcPick(target, add: false, range: range);
+        PcScrollTo(target);
+    }
+
+    /// <summary>
+    /// A row pressed: Ctrl and Shift pick, as in Explorer (a plain click opens, on letting go); the middle button
+    /// opens a folder in a new tab; a press may start a drag (see .PcDrag).
+    /// </summary>
+    private void PcRowPressed(PcListRow slot, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(slot.Row).Properties;
+        if (props.IsMiddleButtonPressed)
+        {
+            if (slot.Entry is { IsFolder: true } f) PcNewTab(f.FullPath, show: false);
+            return;
+        }
+        if (!props.IsLeftButtonPressed) return;
+        EndPcRename(save: true);
+        bool ctrl = CtrlDown(), shift = ShiftDown();
+        if (ctrl || shift) PcPick(slot.Index, add: ctrl, range: shift);
+        PcDragPressed(slot, e);
+    }
+
+    private void PcRowTapped(PcListRow slot, TappedRoutedEventArgs e)
+    {
+        if (CtrlDown() || ShiftDown() || PcDragging) return;
+        // The second click of a double-click, in the folder just opened by the first: nothing.
+        if (Environment.TickCount64 - _pcMovedMs < GetDoubleClickTime()) return;
+        if (slot.Entry is not { } entry) return;
+        // Several picked and one of them clicked: all open, as Enter opens them in Explorer.
+        List<PcEntry> picked = PcPicked();
+        PcOpen(picked.Count > 1 && picked.Contains(entry) ? picked : new() { entry });
+    }
+
+    /// <summary>Opens: a folder or drive in the panel (the first, if several), files with their usual apps, closing the Launchpad.</summary>
+    private void PcOpen(List<PcEntry> entries)
+    {
+        if (entries.Count == 0) return;
+        if (entries.FirstOrDefault(e => e.IsFolder) is { } folder && entries.All(e => e.IsFolder))
+        {
+            PcGo(folder.FullPath);
+            return;
+        }
+        Steps.Note("open a pc folder's file");
+        foreach (PcEntry e in entries.Where(e => !e.IsFolder).Take(15))
+        {
+            Apps.Launch("path:" + e.FullPath, null, admin: false);
+            Usage.Opened(e.FullPath, _search.Text);
+            Everything.CountRun(e.FullPath);
+        }
+        Close(returnFocus: false);
+    }
+
+    private void PcExplorer(string path)
+    {
+        Steps.Note("pc folder in explorer");
+        if (path.Length == 0) path = "shell:MyComputerFolder";
+        Apps.Launch("path:" + path, null, admin: false);
+        Close(returnFocus: false);
+    }
+
+    // Running a change off the window thread: Windows' copy engine may show its progress or ask, owned by the Launchpad.
+
+    private async Task<T?> PcRun<T>(Func<T> op)
+    {
+        IDisposable keep = KeepOpen();
+        try
+        {
+            TaskCompletionSource<T> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Thread thread = new(() =>
+            {
+                try
+                {
+                    done.SetResult(op());
+                }
+                catch (Exception e)
+                {
+                    done.SetException(e);
+                }
+            }) { IsBackground = true, Name = "file operation" };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return await done.Task;
+        }
+        catch (Exception e)
+        {
+            ThisApp.Log($"pc folder change: {e.Message}");
+            ShowToast(e.Message);
+            return default;
+        }
+        finally
+        {
+            keep.Dispose();
+        }
+    }
+
+    private List<string> PcPaths() => PcPicked().Select(e => e.FullPath).ToList();
+
+    // Cut, copy, paste, delete, undo.
+
+    private async void PcCopy(bool cut)
+    {
+        List<string> paths = PcPaths();
+        if (paths.Count == 0) return;
+        bool ok = await ShellThread.Run(() => FileOps.SetClipboardFiles(paths, cut));
+        _pcCut.Clear();
+        if (ok && cut) _pcCut.UnionWith(paths);
+        FillPcList();
+        PcCommandStates();
+    }
+
+    private async void PcPaste()
+    {
+        if (_pc is not { } pc || pc.Path.Length == 0) return;
+        string folder = pc.Path;
+        List<string>? made = await PcRun(() => FileOps.Paste(Handle, folder));
+        _pcCut.Clear();
+        if (made is { Count: > 0 }) await PcRefreshAsync(made);
+    }
+
+    private async void PcDelete(bool forGood)
+    {
+        if (!PcCanChange) return;
+        List<string> paths = PcPaths();
+        Steps.Note(forGood ? "pc delete for good" : "pc delete");
+        bool done = await PcRun(() => FileOps.Delete(Handle, paths, forGood));
+        await PcRefreshAsync(null);
+        if (done && !forGood) ShowToast(Strings.Get("Deleted"), Strings.Get("Undo"), PcUndo);
+    }
+
+    private async void PcUndo()
+    {
+        if (await PcRun(() => FileOps.Journal.Undo(Handle))) await PcRefreshAsync(null);
+    }
+
+    private async void PcRedo()
+    {
+        if (await PcRun(() => FileOps.Journal.Redo(Handle))) await PcRefreshAsync(null);
+    }
+
+    /// <summary>The folder read again with these items picked, and the first of them in view.</summary>
+    private async Task PcRefreshAsync(IEnumerable<string>? pick)
+    {
+        if (_pc is not { } pc) return;
+        PcTab tab = pc.Tab;
+        int version = ++pc.Version;
+        string path = tab.Path;
+        (List<PcEntry>? entries, Dictionary<string, string>? types, _) = await ReadPc(path, pc.Types);
+        if (_pc != pc || pc.Version != version || pc.Tab != tab || entries == null) return;
+        tab.Entries = entries;
+        pc.Types = types!;
+        if (pick != null)
+        {
+            tab.Picked.Clear();
+            foreach (string p in pick) tab.Picked.Add(p);
+        }
+        PcRows();
+        if (pick != null && tab.Current >= 0) PcScrollTo(tab.Current);
+        LayoutFolder();
+        PcPreviewSoon();
+    }
+
+    // Renaming in place, as Explorer's: the name without its extension chosen; several picked, they are numbered.
+
+    private void PcBeginRename()
+    {
+        if (_pc is not { } pc || !PcCanChange) return;
+        List<PcEntry> picked = PcPicked();
+        int index = pc.Rows.FindIndex(r => r.Entry == picked[0]);
+        if (index < 0) return;
+        PcScrollTo(index);
+        _pcScrollList.UpdateLayout();
+        FillPcList();
+        PcListRow? slot = _pcPool.FirstOrDefault(s => s.Index == index);
+        if (slot?.Name.Parent is not Grid cell) return;
+        EndPcRename(save: true);
+        _pcRenamePaths = picked.Select(e => e.FullPath).ToList();
+        TextBox box = new()
+        {
+            Text = picked[0].Name,
+            FontSize = 14,
+            Padding = new Thickness(4, 2, 4, 2),
+            Margin = new Thickness(-5, 0, 8, 0),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsSpellCheckEnabled = false,
+            Tag = picked[0].FullPath,
+        };
+        StyleText(box, Colors.Transparent);
+        box.Background = new SolidColorBrush(PadColors.NameFill);
+        box.BorderBrush = new SolidColorBrush(PadColors.Line(0.6));
+        box.BorderThickness = new Thickness(1);
+        box.SelectionHighlightColor = new SolidColorBrush(PadColors.TextSelection);
+        HideClearButton(box);
+        Grid.SetColumn(box, 1);
+        cell.Children.Add(box);
+        slot.Name.Opacity = 0;
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                e.Handled = true;
+                EndPcRename(save: true);
+            }
+            else if (e.Key == VirtualKey.Escape)
+            {
+                e.Handled = true;
+                EndPcRename(save: false);
+            }
+        };
+        box.LostFocus += (_, _) =>
+        {
+            if (_pcRenameBox == box) EndPcRename(save: true);
+        };
+        _pcRenameBox = box;
+        box.Loaded += (_, _) =>
+        {
+            box.Focus(FocusState.Programmatic);
+            // The name without its extension, as Explorer chooses it; a folder's all.
+            int dot = picked[0].IsFolder ? -1 : box.Text.LastIndexOf('.');
+            box.Select(0, dot > 0 ? dot : box.Text.Length);
+        };
+    }
+
+    /// <summary>The rows moved under the name being typed (a scroll): it is kept as typed.</summary>
+    private void PcRenameFollow()
+    {
+        if (_pcRenameBox is not { } box || box.Tag is not string path) return;
+        PcListRow? slot = _pcPool.FirstOrDefault(s => s.Name.Parent == box.Parent);
+        if (slot?.Entry == null || !SamePath(slot.Entry.FullPath, path)) EndPcRename(save: true);
+    }
+
+    private async void EndPcRename(bool save)
+    {
+        if (_pcRenameBox is not { } box) return;
+        _pcRenameBox = null;
+        string name = box.Text.Trim();
+        (box.Parent as Panel)?.Children.Remove(box);
+        foreach (PcListRow s in _pcPool) s.Name.Opacity = 1;
+        FillPcList();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, GiveSearchKeyboard);
+        List<string> paths = _pcRenamePaths;
+        if (!save || name.Length == 0 || paths.Count == 0) return;
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            ShowToast(Strings.Get("NameInvalid"));
+            return;
+        }
+        if (paths.Count == 1 && Path.GetFileName(paths[0]) == name) return;
+        Steps.Note("pc rename");
+        List<string> done = paths.Count == 1
+            ? (await PcRun(() => FileOps.Rename(Handle, paths[0], name)) ? new() { Path.Combine(Path.GetDirectoryName(paths[0]) ?? "", name) } : new())
+            : (await PcRun(() => FileOps.RenameAll(Handle, paths, name)) ?? new()).Select(p => p.To).ToList();
+        if (done.Count > 0) await PcRefreshAsync(done);
+    }
+
+    // New items, as Windows' New menu makes them, named in place.
+
+    private async void PcNewMenu(FrameworkElement at)
+    {
+        if (_pc is not { } pc || pc.Path.Length == 0) return;
+        MenuFlyout menu = new();
+        foreach (MenuFlyoutItemBase item in await PcNewItems()) menu.Items.Add(item);
+        ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    private async Task<List<MenuFlyoutItemBase>> PcNewItems()
+    {
+        List<FileOps.NewKind> kinds = await Task.Run(FileOps.NewKinds);
+        Dictionary<string, string> names = await ShellThread.Run(() => kinds.Where(k => !k.IsFolder).ToDictionary(k => k.Extension, k => Icons.TypeName(k.Extension, false), StringComparer.OrdinalIgnoreCase));
+        List<MenuFlyoutItemBase> items = new() { Entry("NewFolder", "", () => PcCreate(kinds[0], Strings.Get("NewFolder"))) };
+        items.Add(new MenuFlyoutSeparator());
+        foreach (FileOps.NewKind kind in kinds.Skip(1).OrderBy(k => names.GetValueOrDefault(k.Extension), StringComparer.CurrentCultureIgnoreCase))
+        {
+            string type = names.GetValueOrDefault(kind.Extension) ?? kind.Extension;
+            MenuFlyoutItem item = new() { Text = type, Icon = new FontIcon { Glyph = "" } };
+            item.Click += (_, _) => PcCreate(kind, string.Format(Strings.Get("NewItem"), type));
+            items.Add(item);
+        }
+        return items;
+    }
+
+    private async void PcCreate(FileOps.NewKind kind, string name)
+    {
+        if (_pc is not { } pc || pc.Path.Length == 0) return;
+        string folder = pc.Path;
+        Steps.Note("pc new item");
+        string? made = await PcRun(() => FileOps.Create(folder, kind, name));
+        if (made == null) return;
+        await PcRefreshAsync(new[] { made });
+        PcBeginRename();
+    }
+
+    // The rest of Explorer's commands.
+
+    private async void PcCompress()
+    {
+        if (_pc is not { } pc || !PcCanChange) return;
+        List<string> paths = PcPaths();
+        string folder = pc.Path;
+        ShowToast(Strings.Get("Working"));
+        string? zip = await PcRun(() => FileOps.Compress(paths, folder));
+        if (zip == null) return;
+        await PcRefreshAsync(new[] { zip });
+        PcBeginRename();
+    }
+
+    private async void PcExtract(string zip)
+    {
+        ShowToast(Strings.Get("Working"));
+        string? folder = await PcRun(() => FileOps.Extract(zip));
+        if (folder != null) await PcRefreshAsync(new[] { folder });
+    }
+
+    private async void PcShortcut()
+    {
+        List<string> paths = PcPaths();
+        if (paths.Count == 0) return;
+        List<string> made = new();
+        foreach (string p in paths) made.Add(await ShellThread.Run(() => FileOps.Shortcut(p)));
+        await PcRefreshAsync(made);
+        if (made.Count == 1) PcBeginRename();
+    }
+
+    private void PcCopyAsPath()
+    {
+        List<string> paths = PcPaths();
+        if (paths.Count == 0 && _pc?.Path.Length > 0) paths.Add(_pc.Path);
+        if (paths.Count == 0) return;
+        DataPackage data = new();
+        data.SetText(string.Join("\r\n", paths.Select(p => $"\"{p}\"")));
+        Clipboard.SetContent(data);
+        ShowToast(Strings.Get("Copied"));
+    }
+
+    /// <summary>Copy to… and Move to…: a folder picked in Windows' own dialog, then Windows' own copying.</summary>
+    private async void PcCopyMoveTo(bool move)
+    {
+        List<string> paths = PcPaths();
+        if (paths.Count == 0 || move && !PcCanChange) return;
+        string? to;
+        using (KeepOpen())
+        {
+            FolderPicker picker = new();
+            picker.FileTypeFilter.Add("*");
+            using FilePicker.Centred place = new(Handle);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, place.Handle);
+            to = (await picker.PickSingleFolderAsync())?.Path;
+        }
+        if (to == null) return;
+        if (move) await PcRun(() => FileOps.Move(Handle, paths, to));
+        else await PcRun(() => FileOps.Copy(Handle, paths, to));
+        await PcRefreshAsync(null);
+        ShowToast(Strings.Get(move ? "Moved" : "Copied"));
+    }
+
+    /// <summary>
+    /// One of Windows' commands, by its own name, run by the helper. One that opens another program's window closes
+    /// the Launchpad (Properties, Share, Print…); the others (pins, rotations) leave it open, the folder read again.
+    /// </summary>
+    private async void PcVerb(string verb, bool closes, string? toast = null)
+    {
+        if (_pc is not { } pc) return;
+        List<string> paths = PcPaths();
+        if (paths.Count == 0) return;
+        string folder = Path.GetDirectoryName(paths[0].TrimEnd('\\')) is { Length: > 0 } dir ? dir : pc.Path;
+        Steps.Note("pc verb " + verb);
+        if (closes) Close(returnFocus: false);
+        string? said = await ShellCommands.Verb(verb, folder, paths);
+        if (closes) return;
+        if (said == null) ShowToast(Strings.Get("CantFind"));
+        else if (toast != null) ShowToast(Strings.Get(toast));
+        await Task.Delay(500);
+        await PcRefreshAsync(paths);
+    }
+
+    /// <summary>Windows' own complete menu where the pointer is: for the picked items, or with none for the folder's empty space.</summary>
+    private async void PcShowMoreOptions(bool items)
+    {
+        if (_pc is not { } pc || pc.Path.Length == 0 && !items) return;
+        List<string> paths = items ? PcPaths() : new();
+        string folder = items && paths.Count > 0 && Path.GetDirectoryName(paths[0].TrimEnd('\\')) is { Length: > 0 } dir ? dir : pc.Path;
+        if (folder.Length == 0) return;
+        GetCursorPos(out Windows.Graphics.PointInt32 at);
+        Steps.Note("pc show more options");
+        string? said;
+        IDisposable keep = KeepOpen();
+        try
+        {
+            said = await ShellCommands.ShowMenu(at.X, at.Y, ShiftDown(), folder, paths);
+        }
+        finally
+        {
+            if (!IsOpen) keep.Dispose();
+        }
+        if (said == null || said.StartsWith("error"))
+        {
+            keep.Dispose();
+            if (said != null) ThisApp.Log("show more options: " + said);
+            return;
+        }
+        if (said == "rename")
+        {
+            keep.Dispose();
+            PcBeginRename();
+            return;
+        }
+        string verb = said.StartsWith("chose ") ? said[6..] : "";
+        string[] stays = { "copy", "cut", "copyaspath", "pintohome", "unpinfromhome", "pintostartscreen", "unpinfromstartscreen", "rotate90", "rotate270", "link", "Launchpad.Add" };
+        if (said == "cancelled" || stays.Contains(verb, StringComparer.OrdinalIgnoreCase))
+        {
+            keep.Dispose();
+            if (verb.Length > 0)
+            {
+                await Task.Delay(600);
+                await PcRefreshAsync(paths);
+            }
+            return;
+        }
+        // Anything else may open a window of its own: the Launchpad steps aside for it.
+        Close(returnFocus: false);
+        keep.Dispose();
+    }
+
+    /// <summary>The apps Windows recommends for this kind of file, read for Open with's list.</summary>
+    private async Task<List<ShellCommands.Handler>> PcHandlers(PcEntry e) =>
+        e.IsFolder ? new() : await ShellThread.Run(() => ShellCommands.Handlers(Path.GetExtension(e.Name)));
+
+    private async void PcOpenWith(ShellCommands.Handler handler, PcEntry first)
+    {
+        List<string> paths = PcPaths();
+        string ext = Path.GetExtension(first.Name);
+        Close(returnFocus: false);
+        await ShellThread.Run(() => ShellCommands.OpenWith(handler.Name, ext, paths));
+    }
+
+    private async void PcSetBackground(string path)
+    {
+        await ShellThread.Run(() =>
+        {
+            Wallpaper.Set(path);
+            return true;
+        });
+        ShowToast(Strings.Get("Done"));
+    }
+
+    // The menus.
+
+    private static readonly HashSet<string> PictureMenuKinds = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".jfif" };
+    private static readonly HashSet<string> ProgramKinds = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".bat", ".cmd", ".msi", ".com" };
+    private static readonly HashSet<string> EditKinds = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".bat", ".cmd", ".ps1", ".vbs", ".reg", ".html", ".htm", ".ini", ".log", ".js", ".css" };
+    private static readonly HashSet<string> PrintKinds = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".pdf", ".doc", ".docx", ".rtf", ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".xls", ".xlsx", ".ppt", ".pptx" };
+
+    /// <summary>
+    /// An item's menu, in Windows 11's shape: Cut, Copy, Rename, Share and Delete as a row of icons, then the commands
+    /// that fit what is picked, and Show more options for Windows' complete menu.
+    /// </summary>
+    private async void PcRowMenu(PcListRow slot, PcEntry entry, Point where)
+    {
+        if (_pc is not { } pc) return;
+        EndPcRename(save: true);
+        if (!pc.Tab.Picked.Contains(entry.FullPath)) PcPick(slot.Index, add: false, range: false);
+        List<PcEntry> picked = PcPicked();
+        bool one = picked.Count == 1, drives = picked.Any(e => e.IsDrive), folders = picked.All(e => e.IsFolder), files = picked.All(e => !e.IsFolder);
+        string ext = one && !entry.IsFolder ? Path.GetExtension(entry.Name) : "";
+        List<ShellCommands.Handler> handlers = one && files ? await PcHandlers(entry) : new();
+        if (_pc != pc) return;
+
+        CommandBarFlyout menu = new() { AlwaysExpanded = true };
+        void Primary(string glyph, string word, Action run, bool enabled)
+        {
+            AppBarButton b = new() { Icon = new FontIcon { Glyph = glyph }, Label = Strings.Get(word), IsEnabled = enabled };
+            ToolTipService.SetToolTip(b, Strings.Get(word));
+            b.Click += (_, _) =>
+            {
+                menu.Hide();
+                run();
+            };
+            menu.PrimaryCommands.Add(b);
+        }
+        void Secondary(string word, string glyph, Action run, MenuFlyout? sub = null)
+        {
+            AppBarButton b = new() { Icon = new FontIcon { Glyph = glyph }, Label = Strings.Get(word) };
+            if (sub != null) b.Flyout = sub;
+            else b.Click += (_, _) =>
+            {
+                menu.Hide();
+                run();
+            };
+            menu.SecondaryCommands.Add(b);
+        }
+        void Line() => menu.SecondaryCommands.Add(new AppBarSeparator());
+
+        bool canChange = !drives && pc.Path.Length > 0 || !drives && pc.Filter.Length > 0;
+        Primary("", "Cut", () => PcCopy(cut: true), canChange);
+        Primary(Glyphs.Copy, "Copy", () => PcCopy(cut: false), !drives);
+        Primary(Glyphs.Rename, "Rename", PcBeginRename, canChange);
+        Primary("", "Share", () => PcVerb("Windows.ModernShare", closes: true), files);
+        Primary(Glyphs.Delete, "Delete", () => PcDelete(forGood: ShiftDown()), canChange);
+
+        Secondary("Open", Glyphs.Open, () => PcOpen(picked));
+        if (folders && one) Secondary("OpenInNewTab", "", () => PcNewTab(entry.FullPath, show: true));
+        if (one && files)
+        {
+            MenuFlyout with = new();
+            foreach (ShellCommands.Handler h in handlers)
+            {
+                MenuFlyoutItem item = new() { Text = h.Shown };
+                item.Click += (_, _) => PcOpenWith(h, entry);
+                with.Items.Add(item);
+            }
+            if (handlers.Count > 0) with.Items.Add(new MenuFlyoutSeparator());
+            with.Items.Add(Entry("ChooseAnotherApp", null, () => PcVerb("openas", closes: true)));
+            Secondary("OpenWith", "", () => { }, with);
+        }
+        if (one && files && ProgramKinds.Contains(ext)) Secondary("RunAsAdmin", "", () =>
+        {
+            Apps.Launch("path:" + entry.FullPath, null, admin: true);
+            Close(returnFocus: false);
+        });
+        if (one && folders) Secondary("OpenInTerminal", "", () =>
+        {
+            ShellCommands.Terminal(entry.FullPath);
+            Close(returnFocus: false);
+        });
+        if (pc.Filter.Length > 0) Secondary("OpenLocation", "", () =>
+        {
+            Apps.ShowInFolder(entry.FullPath);
+            Close(returnFocus: false);
+        });
+        Line();
+        if (files && picked.All(e => PictureMenuKinds.Contains(Path.GetExtension(e.Name))))
+        {
+            Secondary("RotateRight", "", () => PcVerb("rotate90", closes: false));
+            Secondary("RotateLeft", "", () => PcVerb("rotate270", closes: false));
+            if (one) Secondary("SetAsBackground", "", () => PcSetBackground(entry.FullPath));
+        }
+        if (one && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)) Secondary("ExtractAll", "", () => PcExtract(entry.FullPath));
+        if (!drives) Secondary("CompressToZip", "", PcCompress);
+        Secondary("CopyAsPath", "", PcCopyAsPath);
+        Line();
+        if (one && folders && !drives) Secondary("PinToQuickAccess", Glyphs.Pin, () => PcVerb("pintohome", closes: false, toast: "Pinned"));
+        if (!drives) Secondary("AddToLaunchpad", Glyphs.Add, () =>
+        {
+            foreach (string p in PcPaths()) AddPath(p);
+            ShowToast(Strings.Get("AddedToLaunchpad"));
+        });
+        Secondary("Properties", "", () => PcVerb("properties", closes: true));
+        Line();
+        MenuFlyout more = new();
+        if (!drives)
+        {
+            more.Items.Add(Entry("CopyTo", Glyphs.Copy, () => PcCopyMoveTo(move: false)));
+            if (canChange) more.Items.Add(Entry("MoveTo", "", () => PcCopyMoveTo(move: true)));
+            more.Items.Add(Entry("CreateShortcut", "", PcShortcut));
+        }
+        if (one && (folders || ProgramKinds.Contains(ext) || ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))) more.Items.Add(Entry("PinToStart", Glyphs.Pin, () => PcVerb("PinToStartScreen", closes: false, toast: "Pinned")));
+        if (one && EditKinds.Contains(ext)) more.Items.Add(Entry("Edit", Glyphs.Edit, () => PcVerb("edit", closes: true)));
+        if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) more.Items.Add(Entry("Print", "", () => PcVerb("print", closes: true)));
+        if (!drives) more.Items.Add(Entry("PreviousVersions", "", () => PcVerb("PreviousVersions", closes: true)));
+        if (more.Items.Count > 0) Secondary("More", Glyphs.More, () => { }, more);
+        Secondary("ShowMoreOptions", "", () => PcShowMoreOptions(items: true));
+        ShowMenu(menu, _stage, where);
+    }
+
+    /// <summary>The empty space's menu: New, Paste, Undo; Sort by, Group by, View; Refresh, Select all; Terminal, Explorer, Properties; Windows' own.</summary>
+    private async void PcSpaceMenu(Point where)
+    {
+        if (_pc is not { } pc) return;
+        MenuFlyout menu = new();
+        bool here = pc.Path.Length > 0;
+        if (here)
+        {
+            MenuFlyoutSubItem make = new() { Text = Strings.Get("NewMenu"), Icon = new FontIcon { Glyph = Glyphs.Add } };
+            foreach (MenuFlyoutItemBase item in await PcNewItems()) make.Items.Add(item);
+            menu.Items.Add(make);
+            MenuFlyoutItem paste = Entry("Paste", Glyphs.Paste, PcPaste);
+            paste.IsEnabled = FileOps.CanPaste;
+            menu.Items.Add(paste);
+            PcUndoItems(menu);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        menu.Items.Add(PcSortItems());
+        if (here) menu.Items.Add(PcGroupItems());
+        menu.Items.Add(PcViewItems());
+        menu.Items.Add(Entry("Refresh", Glyphs.TryAgain, () => PcRefresh()));
+        menu.Items.Add(Entry("SelectAll", "", () => PcPickAll()));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        if (here)
+        {
+            menu.Items.Add(Entry("OpenInTerminal", "", () =>
+            {
+                ShellCommands.Terminal(pc.Path);
+                Close(returnFocus: false);
+            }));
+        }
+        menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(pc.Path)));
+        if (here)
+        {
+            menu.Items.Add(Entry("CopyAsPath", "", PcCopyAsPath));
+            menu.Items.Add(Entry("Properties", "", PcFolderProperties));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Entry("ShowMoreOptions", "", () => PcShowMoreOptions(items: false)));
+        }
+        ShowMenu(menu, _stage, where);
+    }
+
+    /// <summary>The folder shown's own Properties.</summary>
+    private async void PcFolderProperties()
+    {
+        if (_pc is not { } pc || pc.Path.Length == 0) return;
+        string path = pc.Path.TrimEnd('\\');
+        string parent = Path.GetDirectoryName(path) ?? path;
+        Close(returnFocus: false);
+        await ShellCommands.Verb("properties", parent, new[] { path.Length == 2 ? path + "\\" : path });
+    }
+
+    private void PcUndoItems(MenuFlyout menu)
+    {
+        if (FileOps.Journal.LastDone is { } done) menu.Items.Add(Entry("Undo", Glyphs.Undo, PcUndo));
+        if (FileOps.Journal.LastUndone is { } undone) menu.Items.Add(Entry("Redo", "", PcRedo));
+    }
+
+    private MenuFlyoutSubItem PcSortItems()
+    {
+        MenuFlyoutSubItem sort = new() { Text = Strings.Get("SortBy"), Icon = new FontIcon { Glyph = "" } };
+        if (_pc is not { } pc) return sort;
+        foreach ((PcSort by, string word) in new[] { (PcSort.Name, "Name"), (PcSort.Date, "DateModified"), (PcSort.Created, "DateCreated"), (PcSort.Type, "TypeColumn"), (PcSort.Size, "Size") })
+        {
+            RadioMenuFlyoutItem item = new() { Text = Strings.Get(word), GroupName = "sort", IsChecked = pc.Tab.By == by };
+            item.Click += (_, _) => PcSetSort(by, pc.Tab.By == by ? pc.Tab.Down : by is PcSort.Date or PcSort.Created);
+            sort.Items.Add(item);
+        }
+        sort.Items.Add(new MenuFlyoutSeparator());
+        foreach ((bool down, string word) in new[] { (false, "Ascending"), (true, "Descending") })
+        {
+            RadioMenuFlyoutItem item = new() { Text = Strings.Get(word), GroupName = "direction", IsChecked = pc.Tab.Down == down };
+            item.Click += (_, _) => PcSetSort(pc.Tab.By, down);
+            sort.Items.Add(item);
+        }
+        return sort;
+    }
+
+    private MenuFlyoutSubItem PcGroupItems()
+    {
+        MenuFlyoutSubItem group = new() { Text = Strings.Get("GroupBy"), Icon = new FontIcon { Glyph = "" } };
+        if (_pc is not { } pc) return group;
+        foreach ((PcGroup by, string word) in new[] { (PcGroup.Date, "DateModified"), (PcGroup.Type, "TypeColumn"), (PcGroup.Size, "Size"), (PcGroup.Name, "Name"), (PcGroup.None, "None") })
+        {
+            RadioMenuFlyoutItem item = new() { Text = Strings.Get(word), GroupName = "group", IsChecked = pc.Tab.GroupBy == by };
+            item.Click += (_, _) => PcSetGroup(by);
+            group.Items.Add(item);
+        }
+        return group;
+    }
+
+    /// <summary>Explorer's View menu: compact rows, hidden items, extensions, the two panes, the columns.</summary>
+    private MenuFlyoutSubItem PcViewItems()
+    {
+        MenuFlyoutSubItem view = new() { Text = Strings.Get("View"), Icon = new FontIcon { Glyph = "" } };
+        foreach (MenuFlyoutItemBase item in PcViewEntries()) view.Items.Add(item);
+        return view;
+    }
+
+    private List<MenuFlyoutItemBase> PcViewEntries()
+    {
+        Settings s = _board.Settings;
+        List<MenuFlyoutItemBase> items = new()
+        {
+            Toggle("CompactView", s.PcCompact, v => s.PcCompact = v),
+            Toggle("NavigationPane", s.PcNavigation, v => s.PcNavigation = v),
+            Toggle("PreviewPane", s.PcPreview, v => s.PcPreview = v),
+            new MenuFlyoutSeparator(),
+            Toggle("HiddenItems", s.PcHidden, v => s.PcHidden = v, reread: true),
+            Toggle("FileNameExtensions", !PcHideKnown, v => s.PcExtensions = v ? "show" : "hide"),
+        };
+        MenuFlyoutSubItem columns = new() { Text = Strings.Get("Columns") };
+        foreach (MenuFlyoutItemBase item in PcColumnEntries()) columns.Items.Add(item);
+        items.Add(columns);
+        return items;
+
+        ToggleMenuFlyoutItem Toggle(string word, bool on, Action<bool> set, bool reread = false)
+        {
+            ToggleMenuFlyoutItem item = new() { Text = Strings.Get(word), IsChecked = on };
+            item.Click += (_, _) =>
+            {
+                set(item.IsChecked);
+                Store.SaveSettings(s);
+                if (reread) PcRefresh();
+                else
+                {
+                    foreach (PcListRow slot in _pcPool) slot.Index = -1;
+                    LayoutFolder();
+                    PcPreviewSoon();
+                }
+            };
+            return item;
+        }
+    }
+
+    private List<MenuFlyoutItemBase> PcColumnEntries()
+    {
+        Settings s = _board.Settings;
+        List<MenuFlyoutItemBase> items = new();
+        foreach (string key in new[] { "modified", "created", "type", "size", "dimensions", "length" })
+        {
+            ToggleMenuFlyoutItem item = new() { Text = Strings.Get(PcColumnLooks[key].Word), IsChecked = s.PcColumns.Contains(key) };
+            item.Click += (_, _) =>
+            {
+                if (item.IsChecked && !s.PcColumns.Contains(key)) s.PcColumns.Add(key);
+                else if (!item.IsChecked) s.PcColumns.Remove(key);
+                Store.SaveSettings(s);
+                LayoutFolder();
+            };
+            items.Add(item);
+        }
+        return items;
+    }
+
+    /// <summary>The column heads' menu: which columns show.</summary>
+    private void PcColumnsMenu(Point where)
+    {
+        MenuFlyout menu = new();
+        foreach (MenuFlyoutItemBase item in PcColumnEntries()) menu.Items.Add(item);
+        ShowMenu(menu, _stage, where);
+    }
+
+    private void PcSortMenu(FrameworkElement at)
+    {
+        MenuFlyout menu = new();
+        MenuFlyoutSubItem sort = PcSortItems();
+        foreach (MenuFlyoutItemBase item in sort.Items.ToList())
+        {
+            sort.Items.Remove(item);
+            menu.Items.Add(item);
+        }
+        if (_pc?.Path.Length > 0)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(PcGroupItems());
+        }
+        ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    private void PcViewMenu(FrameworkElement at)
+    {
+        MenuFlyout menu = new();
+        foreach (MenuFlyoutItemBase item in PcViewEntries()) menu.Items.Add(item);
+        ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    /// <summary>The command bar's "…": picking, tabs, undo, Copy to and Move to, the folder's Properties and Windows' own menu.</summary>
+    private void PcMoreMenu(FrameworkElement at)
+    {
+        if (_pc is not { } pc) return;
+        MenuFlyout menu = new();
+        menu.Items.Add(Entry("SelectAll", "", () => PcPickAll()));
+        menu.Items.Add(Entry("SelectNone", "", PcPickNone));
+        menu.Items.Add(Entry("InvertSelection", "", () => PcPickAll(invert: true)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(Entry("NewTab", Glyphs.Add, () => PcNewTab(pc.Path)));
+        if (pc.Path.Length > 0) PcUndoItems(menu);
+        if (PcCanChange)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Entry("CopyTo", Glyphs.Copy, () => PcCopyMoveTo(move: false)));
+            menu.Items.Add(Entry("MoveTo", "", () => PcCopyMoveTo(move: true)));
+            menu.Items.Add(Entry("CompressToZip", "", PcCompress));
+            menu.Items.Add(Entry("CopyAsPath", "", PcCopyAsPath));
+        }
+        if (pc.Path.Length > 0)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(Entry("OpenInTerminal", "", () =>
+            {
+                ShellCommands.Terminal(pc.Path);
+                Close(returnFocus: false);
+            }));
+            menu.Items.Add(Entry("Properties", "", PcFolderProperties));
+        }
+        ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    /// <summary>A navigation pane item's menu.</summary>
+    private void PcNavMenu(string path, Point where)
+    {
+        MenuFlyout menu = new();
+        menu.Items.Add(Entry("Open", Glyphs.Open, () => PcGo(path)));
+        menu.Items.Add(Entry("OpenInNewTab", "", () => PcNewTab(path, show: true)));
+        menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(path)));
+        menu.Items.Add(Entry("Properties", "", async () =>
+        {
+            string parent = Path.GetDirectoryName(path.TrimEnd('\\')) is { Length: > 0 } dir ? dir : path;
+            Close(returnFocus: false);
+            await ShellCommands.Verb("properties", parent, new[] { path });
+        }));
+        ShowMenu(menu, _stage, where);
+    }
+
+    // Explorer's keys.
+
+    /// <summary>The keys while a PC folder is open, as Explorer's. True when used.</summary>
+    private bool PcKey(KeyRoutedEventArgs e)
+    {
+        if (_pc is not { } pc) return false;
+        bool ctrl = CtrlDown(), shift = ShiftDown(), alt = e.KeyStatus.IsMenuKeyDown;
+        bool typing = _search.Text.Length > 0;
+        int page = Math.Max(1, (int)(_pcScrollList.ViewportHeight / PcRowH) - 1);
+        switch (e.Key)
+        {
+            case VirtualKey.Up when alt:
+                PcUp();
+                return true;
+            case VirtualKey.Left when alt:
+                PcBack();
+                return true;
+            case VirtualKey.Right when alt:
+                PcForward();
+                return true;
+            case VirtualKey.Up:
+            case VirtualKey.Down:
+                PcMove(e.Key == VirtualKey.Down ? 1 : -1, shift);
+                return true;
+            case VirtualKey.PageUp:
+            case VirtualKey.PageDown:
+                PcMove(e.Key == VirtualKey.PageDown ? page : -page, shift);
+                return true;
+            case VirtualKey.Home when !typing:
+                PcMove(-pc.Rows.Count, shift);
+                return true;
+            case VirtualKey.End when !typing:
+                PcMove(pc.Rows.Count, shift);
+                return true;
+            case VirtualKey.Left:
+            case VirtualKey.Right:
+                return !typing;
+            case VirtualKey.Enter when alt:
+                PcVerb("properties", closes: true);
+                return true;
+            case VirtualKey.Enter when ctrl:
+                if (PcPicked() is [var one, ..])
+                {
+                    Apps.ShowInFolder(one.FullPath);
+                    Close(returnFocus: false);
+                }
+                return true;
+            case VirtualKey.Enter:
+                PcOpen(PcPicked());
+                return true;
+            case VirtualKey.Back when !typing:
+                PcBack();
+                return true;
+            case VirtualKey.Delete when !typing:
+                PcDelete(forGood: shift);
+                return true;
+            case VirtualKey.F2:
+                PcBeginRename();
+                return true;
+            case VirtualKey.F5:
+                PcRefresh();
+                return true;
+            case VirtualKey.F4:
+            case VirtualKey.L when ctrl:
+            case VirtualKey.D when alt:
+                PcEditPath();
+                return true;
+            case VirtualKey.P when alt:
+                PcTogglePreview();
+                return true;
+            case VirtualKey.Application:
+            case VirtualKey.F10 when shift:
+                PcKeysMenu();
+                return true;
+            case VirtualKey.Tab when ctrl:
+                PcSwitchTab((pc.TabIndex + (shift ? -1 : 1) + pc.Tabs.Count) % pc.Tabs.Count);
+                return true;
+            case VirtualKey.T when ctrl:
+                PcNewTab(pc.Path);
+                return true;
+            case VirtualKey.W when ctrl:
+                PcCloseTab(pc.TabIndex);
+                return true;
+            case VirtualKey.N when ctrl && shift:
+                if (PcCanMakeHere) PcCreate(FileOps.NewKinds()[0], Strings.Get("NewFolder"));
+                return true;
+            case VirtualKey.C when ctrl && shift:
+                PcCopyAsPath();
+                return true;
+        }
+        // With text typed, the text's own keys (Ctrl+A, C, X, V, Z) are the field's.
+        if (typing || !ctrl) return false;
+        switch (e.Key)
+        {
+            case VirtualKey.A:
+                PcPickAll();
+                return true;
+            case VirtualKey.C:
+                PcCopy(cut: false);
+                return true;
+            case VirtualKey.X:
+                if (PcCanChange) PcCopy(cut: true);
+                return true;
+            case VirtualKey.V:
+                PcPaste();
+                return true;
+            case VirtualKey.Z:
+                PcUndo();
+                return true;
+            case VirtualKey.Y:
+                PcRedo();
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>The menu key, or Shift+F10: the picked item's menu beside it, or the folder's.</summary>
+    private void PcKeysMenu()
+    {
+        if (_pc is not { } pc) return;
+        PcListRow? slot = _pcPool.FirstOrDefault(s => s.Index >= 0 && s.Index == pc.Tab.Current && s.Entry != null);
+        if (slot?.Entry is { } e) PcRowMenu(slot, e, slot.Row.TransformToVisual(_stage).TransformPoint(new Point(60, slot.Row.ActualHeight)));
+        else PcSpaceMenu(_pcScrollList.TransformToVisual(_stage).TransformPoint(new Point(60, 20)));
+    }
+}

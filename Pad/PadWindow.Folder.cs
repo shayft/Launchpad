@@ -99,8 +99,6 @@ internal sealed partial class PadWindow
         _folderPanel.BorderThickness = new Thickness(1);
         Grid name = _folderNameRow;
         name.Children.Add(_folderName);
-        name.Children.Add(_pcCrumbs);
-        name.Children.Add(_pcExplorer);
         name.PointerPressed += (_, e) =>
         {
             e.Handled = true;

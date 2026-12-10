@@ -3,6 +3,7 @@ using Launchpad.Search;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using PersonalApps;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
@@ -52,7 +53,7 @@ internal sealed partial class PadWindow
         return item;
     }
 
-    private void ShowMenu(MenuFlyout menu, FrameworkElement at, Point where)
+    private void ShowMenu(FlyoutBase menu, FrameworkElement at, Point where)
     {
         Steps.Note("menu");
         // The theme is applied only when it changed: switching it on every menu made WinUI prepare
@@ -64,6 +65,11 @@ internal sealed partial class PadWindow
         // to the arrow as soon as the menu is open, and again in case WinUI sets it a moment later.
         menu.Opened += (_, _) =>
         {
+            // A menu in Windows 11's shape (an item's in a PC folder) takes the window's own theme, not the Launchpad's, as
+            // MenuFlyout doesn't: its open popups are given the Launchpad's (10 Dec 2026).
+            if (menu is CommandBarFlyout)
+                foreach (Popup open in VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot))
+                    if (open.Child is FrameworkElement shown) shown.RequestedTheme = _stage.RequestedTheme;
             ResetWaitCursor();
             AfterFrames(2, ResetWaitCursor);
             After(300, ResetWaitCursor);
@@ -80,7 +86,7 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>The right-click menu showing, if one is.</summary>
-    private MenuFlyout? _openMenu;
+    private FlyoutBase? _openMenu;
 
     /// <summary>
     /// An item: Open, Run as admin (apps and .exe files), Open location, Rename, Edit icon, then Hide

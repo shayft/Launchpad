@@ -354,6 +354,22 @@ internal static partial class Setup
     private static IObjectCollection NewCollection() =>
         (IObjectCollection)Com.Create(new Guid("2d3468c1-36a7-43b6-ac24-d3f02fd9607a"), new Guid("5632B1A4-E38A-400A-928A-D4CD63230295"));
 
+    /// <summary>A shortcut to <paramref name="target"/> saved as <paramref name="file"/>, as Explorer's Create shortcut makes one. Runs on the shell thread.</summary>
+    internal static void MakeShortcut(string target, string file)
+    {
+        IShellLinkW link = NewLink();
+        try
+        {
+            link.SetPath(target);
+            if (Path.GetDirectoryName(target) is { Length: > 0 } dir) link.SetWorkingDirectory(dir);
+            ((IPersistFile)link).Save(file, true);
+        }
+        finally
+        {
+            Com.Release(link);
+        }
+    }
+
     private static IShellLinkW NewLink() => (IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
 
     private static ICustomDestinationList NewDestinationList() =>

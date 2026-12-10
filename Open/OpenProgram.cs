@@ -8,8 +8,11 @@ namespace Launchpad;
 /// </summary>
 public static class OpenProgram
 {
+    // A single-threaded apartment, which Windows' right-click menus want (see ShellMenu).
+    [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0].StartsWith("--shell-", StringComparison.Ordinal)) return ShellMenu.Run(args);
         if (Forwarding.TryForward(args)) return 0;
         ProcessStartInfo start = new(Path.Combine(AppContext.BaseDirectory, "Launchpad.exe")) { UseShellExecute = false };
         foreach (string arg in args) start.ArgumentList.Add(arg);

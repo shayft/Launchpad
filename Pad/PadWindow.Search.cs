@@ -49,6 +49,9 @@ internal sealed partial class PadWindow
     private HashSet<string> _iconsWanted = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The same for the rows of a PC folder's list in view.</summary>
     private HashSet<string> _listIconsWanted = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The same for a PC folder's navigation pane, tabs and preview, which keep theirs while the panel is open.</summary>
+    private readonly HashSet<string> _otherIconsWanted = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Image> _otherIconImages = new();
     private bool _showScores;
     private bool _resultsShown;
     private int _entryIndex = -1;
@@ -732,11 +735,12 @@ internal sealed partial class PadWindow
     /// </summary>
     private void LoadSmallIcon(Hit hit, Image image) => LoadFileIcon(hit.FullPath, hit.Name, hit.IsFolder, image);
 
-    private void LoadFileIcon(string path, string name, bool isFolder, Image image)
+    /// <param name="own">The item's own icon whatever it is (a drive, Downloads' arrow), not its kind's.</param>
+    private void LoadFileIcon(string path, string name, bool isFolder, Image image, bool own = false)
     {
         string ext = Path.GetExtension(name).ToLowerInvariant();
-        bool own = !isFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
-        string key = isFolder ? "<folder>" : own ? path : ext;
+        own |= !isFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
+        string key = own ? path : isFolder ? "<folder>" : ext;
         image.Tag = key;
         if (_smallIcons.TryGetValue(key, out ImageSource? known))
         {
@@ -755,9 +759,9 @@ internal sealed partial class PadWindow
         {
             Icons.Bgra? picture = null;
             bool wanted;
-            lock (_iconsAsked) wanted = _iconsWanted.Contains(key) || _listIconsWanted.Contains(key);
+            lock (_iconsAsked) wanted = _iconsWanted.Contains(key) || _listIconsWanted.Contains(key) || _otherIconsWanted.Contains(key);
             // Scrolled past or typed over since: not read from the disk.
-            if (wanted) picture = own ? Icons.Small(path, pixels) ?? Icons.ForType(ext, false) : Icons.ForType(ext, folder);
+            if (wanted) picture = own ? Icons.Small(path, pixels) ?? Icons.ForType(ext, folder) : Icons.ForType(ext, folder);
             lock (_iconsAsked) _iconsAsked.Remove(key);
             if (picture == null) return;
             DispatcherQueue.Post(() =>
@@ -772,6 +776,8 @@ internal sealed partial class PadWindow
                     if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
                 foreach (PcListRow slot in _pcPool)
                     if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
+                foreach (Image other in _otherIconImages)
+                    if (other.Tag as string == key) other.Source = bitmap;
             });
         });
     }

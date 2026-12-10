@@ -1607,6 +1607,24 @@ Test("a folder of 1,000 files is read and ordered in under 100 ms", () =>
     Is("item 999.txt", rows[^1].Entry!.Name, "999 last, as Explorer orders numbers");
     True(ms < 100, $"read and ordered in {ms:0} ms");
 });
+Test("grouped as Explorer's Group by: by size (Tiny, Small…), by name (A – H…), by type; the largest first when sorted down", () =>
+{
+    DateTime now = new(2026, 12, 10, 12, 0, 0);
+    List<PcEntry> items = new()
+    {
+        new("big.iso", @"C:\x\big.iso", false, now, 2L << 30),
+        new("note.txt", @"C:\x\note.txt", false, now, 2000),
+        new("Album", @"C:\x\Album", true, now, 0),
+        new("song.mp3", @"C:\x\song.mp3", false, now, 5L << 20),
+        new("empty.txt", @"C:\x\empty.txt", false, now, 0),
+        new("报告.docx", @"C:\x\报告.docx", false, now, 30000),
+    };
+    string Show(PcGroup g, bool down = false) => string.Join(" ", PcFolder.Rows(items, PcSort.Name, down, e => System.IO.Path.GetExtension(e.Name), g, now).Select(r => r.Group != null ? $"[{r.Group}]" : r.Entry!.Name));
+    Is("[FolderColumn] Album [SizeEmpty] empty.txt [SizeTiny] note.txt [SizeSmall] 报告.docx [SizeMedium] song.mp3 [SizeHuge] big.iso", Show(PcGroup.Size), "by size");
+    Is("[SizeHuge] big.iso [SizeMedium] song.mp3 [SizeSmall] 报告.docx [SizeTiny] note.txt [SizeEmpty] empty.txt [FolderColumn] Album", Show(PcGroup.Size, down: true), "by size, the largest first");
+    Is("[=A – H] Album big.iso empty.txt [=I – P] note.txt [=Q – Z] song.mp3 [NameOther] 报告.docx", Show(PcGroup.Name), "by name");
+    Is("[=] Album [=.docx] 报告.docx [=.iso] big.iso [=.mp3] song.mp3 [=.txt] empty.txt note.txt", Show(PcGroup.Type), "by type");
+});
 Test("names as Explorer shows them: a shortcut never with .lnk, a known kind without its extension when Explorer hides them", () =>
 {
     PcEntry E(string name, bool folder = false) => new(name, @"C:\x\" + name, folder, DateTime.Now, 1);
@@ -1654,6 +1672,89 @@ Test("Downloads' date groups, as Explorer's: Today, Yesterday, Earlier this week
     Is("[Today] Projects report.pdf holiday.jpg [Yesterday] tool.exe [LongAgo] music.mp3", shown, "rows");
     shown = string.Join(" ", PcFolder.Rows(items, PcSort.Name, false, _ => "", groups: true, thursday).Select(r => r.Group != null ? $"[{r.Group}]" : r.Entry!.Name));
     Is("Projects holiday.jpg music.mp3 report.pdf tool.exe", shown, "by name: no groups");
+});
+
+Console.WriteLine("Explorer's functions in PC folders: Windows' own copying, moving, deleting, the clipboard, undo");
+Test("copy, move and rename, each undone and done again; several renamed as Explorer numbers them", () =>
+{
+    string f = Path.Combine(dir, "ops"), sub = Path.Combine(f, "Sub");
+    Directory.CreateDirectory(sub);
+    string a = Path.Combine(f, "a.txt"), b = Path.Combine(f, "b.txt");
+    File.WriteAllText(a, "a");
+    File.WriteAllText(b, "b");
+    List<string>? copied = FileOps.Copy(0, new[] { a }, f);
+    Is("a - Copy.txt", string.Join(" ", copied!.Select(Path.GetFileName)), "a copy in its own folder, named as Explorer names it");
+    List<(string From, string To)>? moved = FileOps.Move(0, new[] { b }, sub);
+    True(moved!.Count == 1 && File.Exists(Path.Combine(sub, "b.txt")) && !File.Exists(b), "moved into the subfolder");
+    True(FileOps.Journal.Undo(0) && File.Exists(b) && !File.Exists(Path.Combine(sub, "b.txt")), "undo: moved back");
+    True(FileOps.Journal.Redo(0) && File.Exists(Path.Combine(sub, "b.txt")), "redo: moved again");
+    True(FileOps.Rename(0, a, "first.txt") && File.Exists(Path.Combine(f, "first.txt")), "renamed");
+    True(FileOps.Journal.Undo(0) && File.Exists(a), "undo: the old name");
+    string c = Path.Combine(f, "c.md");
+    File.WriteAllText(c, "c");
+    List<(string From, string To)> all = FileOps.RenameAll(0, new[] { a, c }, "Holiday.txt");
+    Is("Holiday.txt Holiday (2).md", string.Join(" ", all.Select(x => Path.GetFileName(x.To))), "several: the first takes the name, the others are counted, each keeps its extension");
+    Is(Path.Combine(f, "Holiday (2).txt"), FileOps.Unique(f, "Holiday.txt", false), "the next free name (Holiday (2).md is another name)");
+    True(FileOps.IsInside(sub, f) && !FileOps.IsInside(f, sub), "a folder never goes into itself");
+});
+Test("deleted to the Recycle Bin and put back from it, as Restore does", () =>
+{
+    string f = Path.Combine(dir, "ops bin");
+    Directory.CreateDirectory(Path.Combine(f, "inner"));
+    string file = Path.Combine(f, "gone 5c1e.txt"), folder = Path.Combine(f, "inner");
+    File.WriteAllText(file, "kept");
+    File.WriteAllText(Path.Combine(folder, "x.txt"), "x");
+    True(FileOps.Delete(0, new[] { file, folder }, forGood: false) && !File.Exists(file) && !Directory.Exists(folder), "both in the Recycle Bin");
+    True(FileOps.Journal.Undo(0) && File.ReadAllText(file) == "kept" && File.Exists(Path.Combine(folder, "x.txt")), "undo: both back, the folder with what it held");
+    True(FileOps.Delete(0, new[] { file }, forGood: true, ask: false) && !File.Exists(file), "deleted for good, not in the Recycle Bin");
+    True(!FileOps.Restore(file, DateTime.Now.AddMinutes(-1)), "so it can't be put back");
+});
+Test("New: Windows' own kinds, a folder first; compressed to ZIP and extracted; a shortcut beside its item", () =>
+{
+    string f = Path.Combine(dir, "ops new");
+    Directory.CreateDirectory(f);
+    List<FileOps.NewKind> kinds = FileOps.NewKinds();
+    // Which kinds depends on the programs installed (and a test's shell may see a copy of the registry): a folder and one more at least.
+    FileOps.NewKind file = kinds.FirstOrDefault(k => k.Extension == ".txt") ?? kinds.First(k => !k.IsFolder);
+    True(kinds[0].IsFolder && kinds.Count > 1, $"{kinds.Count} kinds: a folder first, then {string.Join(" ", kinds.Skip(1).Select(k => k.Extension))}");
+    string folder = FileOps.Create(f, kinds[0], "New folder");
+    string text = FileOps.Create(f, file, "New Text Document");
+    string again = FileOps.Create(f, kinds[0], "New folder");
+    Is($"New folder|New Text Document{file.Extension}|New folder (2)", string.Join("|", new[] { folder, text, again }.Select(Path.GetFileName)), "names");
+    File.WriteAllText(Path.Combine(folder, "in.txt"), "inside");
+    string zip = FileOps.Compress(new[] { folder, text }, f);
+    Is("New folder.zip", Path.GetFileName(zip), "the ZIP takes the first item's name");
+    string back = FileOps.Extract(zip);
+    True(File.ReadAllText(Path.Combine(back, "New folder", "in.txt")) == "inside" && File.Exists(Path.Combine(back, Path.GetFileName(text))), "extracted into a folder of its name, as it was");
+    string link = FileOps.Shortcut(text);
+    Is("New Text Document - Shortcut.lnk", Path.GetFileName(link), "a shortcut named as Explorer names it");
+    True(FileOps.Journal.Undo(0) && !File.Exists(link), "undo: the shortcut goes (to the Recycle Bin)");
+    True(FileOps.Journal.Redo(0) && File.Exists(link), "redo: back from it");
+});
+Test("files on the clipboard as Explorer puts them, cut or copied; pasted into a folder (the text that was there is put back)", () =>
+{
+    string? kept = ClipText();
+    try
+    {
+        string f = Path.Combine(dir, "ops clip"), to = Path.Combine(f, "to");
+        Directory.CreateDirectory(to);
+        string a = Path.Combine(f, "clip a.txt");
+        File.WriteAllText(a, "a");
+        True(FileOps.SetClipboardFiles(new[] { a }, cut: false) && FileOps.CanPaste, "copied");
+        Is($"{a} False", FileOps.ClipboardFiles() is { } c ? $"{string.Join(",", c.Paths)} {c.Cut}" : "none", "read back");
+        Is("clip a.txt", string.Join(" ", FileOps.Paste(0, to).Select(Path.GetFileName)), "pasted: a copy");
+        True(File.Exists(a), "the copied file stays");
+        // Into another folder: in "to" its copy would make Windows ask whether to replace it.
+        string to2 = Path.Combine(f, "to2");
+        Directory.CreateDirectory(to2);
+        FileOps.SetClipboardFiles(new[] { a }, cut: true);
+        FileOps.Paste(0, to2);
+        True(!File.Exists(a) && !FileOps.CanPaste, "cut and pasted: moved, and the clipboard emptied, as Explorer does");
+    }
+    finally
+    {
+        if (kept != null) SetClipText(kept);
+    }
 });
 
 Console.WriteLine("Websites in the search bar");
@@ -1775,3 +1876,46 @@ catch (IOException)
 }
 Console.WriteLine($"{passed} passed, {failed} failed, {clock.ElapsedMilliseconds} ms");
 return failed;
+
+// The clipboard's text, kept while a test puts files on it.
+static string? ClipText()
+{
+    if (!ClipNative.IsClipboardFormatAvailable(13) || !ClipNative.OpenClipboard(0)) return null;
+    try
+    {
+        nint h = ClipNative.GetClipboardData(13);
+        nint p = h == 0 ? 0 : ClipNative.GlobalLock(h);
+        if (p == 0) return null;
+        try { return System.Runtime.InteropServices.Marshal.PtrToStringUni(p); }
+        finally { ClipNative.GlobalUnlock(h); }
+    }
+    finally { ClipNative.CloseClipboard(); }
+}
+
+static void SetClipText(string text)
+{
+    if (!ClipNative.OpenClipboard(0)) return;
+    try
+    {
+        ClipNative.EmptyClipboard();
+        byte[] bytes = System.Text.Encoding.Unicode.GetBytes(text + "\0");
+        nint h = ClipNative.GlobalAlloc(2, (nuint)bytes.Length);
+        System.Runtime.InteropServices.Marshal.Copy(bytes, 0, ClipNative.GlobalLock(h), bytes.Length);
+        ClipNative.GlobalUnlock(h);
+        ClipNative.SetClipboardData(13, h);
+    }
+    finally { ClipNative.CloseClipboard(); }
+}
+
+static class ClipNative
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool OpenClipboard(nint owner);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool CloseClipboard();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EmptyClipboard();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern nint GetClipboardData(uint format);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern nint SetClipboardData(uint format, nint data);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern nint GlobalAlloc(uint flags, nuint bytes);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern nint GlobalLock(nint h);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GlobalUnlock(nint h);
+}
