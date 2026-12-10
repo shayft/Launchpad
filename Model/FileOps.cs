@@ -60,9 +60,48 @@ internal static partial class FileOps
     {
         List<string> moving = paths.Where(p => !SameFolder(Path.GetDirectoryName(p), folder) && !IsInside(folder, p)).ToList();
         if (moving.Count == 0) return new();
+        HashSet<string> before = Names(folder);
+        Dictionary<string, bool> wasFolder = moving.ToDictionary(p => p, p => Directory.Exists(p), StringComparer.OrdinalIgnoreCase);
         if (!Run(owner, FoMove, moving, folder, FofAllowUndo | FofNoConfirmMkdir)) return null;
-        List<(string From, string To)> moved = moving.Select(p => (From: p, To: Path.Combine(folder, Path.GetFileName(p)))).Where(m => Exists(m.To) && !Exists(m.From)).ToList();
-        if (moved.Count > 0) Journal.Add(new Change("move", null, moved));
+        List<(string From, string To)> moved = Landed(moving.Where(p => !Exists(p)).ToList(), folder, before, Names(folder), p => wasFolder.GetValueOrDefault(p), out List<(string, string)> undoable);
+        if (undoable.Count > 0) Journal.Add(new Change("move", null, undoable));
+        return moved;
+    }
+
+    /// <summary>
+    /// Where the items moved into <paramref name="folder"/> landed, from its names before and after: under their own
+    /// name (also when it replaced a file of that name), or under the one Windows gave when the name was taken and
+    /// "keep both" was chosen ("name (2).txt"). What can be moved back is in <paramref name="undoable"/>: a folder
+    /// merged into one already there is left out, as undoing it would carry back what that folder held before.
+    /// </summary>
+    internal static List<(string From, string To)> Landed(IReadOnlyList<string> gone, string folder, HashSet<string> before, HashSet<string> after, Func<string, bool> isFolder, out List<(string, string)> undoable)
+    {
+        List<(string, string)> moved = new();
+        undoable = new();
+        HashSet<string> fresh = new(after.Where(n => !before.Contains(n)), StringComparer.OrdinalIgnoreCase);
+        // Items whose own name was free first, so they don't take another item's renamed copy.
+        foreach (string from in gone.OrderBy(p => before.Contains(Path.GetFileName(p))))
+        {
+            string name = Path.GetFileName(from);
+            if (fresh.Remove(name))
+            {
+                moved.Add((from, Path.Combine(folder, name)));
+                undoable.Add((from, Path.Combine(folder, name)));
+                continue;
+            }
+            // Its name was free, yet it isn't there: nothing to say where it went.
+            if (!before.Contains(name)) continue;
+            // The name was taken: kept both (a numbered name new here), replaced, or (a folder) merged.
+            bool dir = isFolder(from);
+            string stem = dir ? name : Path.GetFileNameWithoutExtension(name), ext = dir ? "" : Path.GetExtension(name);
+            string? renamed = fresh.Where(n => n.Length > stem.Length + ext.Length + 3
+                && n.StartsWith(stem + " (", StringComparison.OrdinalIgnoreCase) && n.EndsWith(")" + ext, StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(n[(stem.Length + 2)..^(ext.Length + 1)], out _)).OrderBy(n => n.Length).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            string to = Path.Combine(folder, renamed ?? name);
+            if (renamed != null) fresh.Remove(renamed);
+            moved.Add((from, to));
+            if (renamed != null || !dir) undoable.Add((from, to));
+        }
         return moved;
     }
 
@@ -92,12 +131,16 @@ internal static partial class FileOps
 
     /// <summary>
     /// Several items given one name, as Explorer does it: the first takes it, the others "name (2)", "name (3)"…, each
-    /// keeping its own extension. The pairs renamed.
+    /// file keeping its own extension. The name is typed over the first item's whole name, so the first item's own
+    /// extension, if it is still there, is left off the shared part; anything else typed (a folder's "Vol.2026", a dot
+    /// in the middle) is kept. The pairs renamed.
     /// </summary>
     public static List<(string From, string To)> RenameAll(nint owner, IReadOnlyList<string> paths, string name)
     {
         List<(string, string)> done = new();
-        string stem = Path.GetFileNameWithoutExtension(name);
+        if (paths.Count == 0) return done;
+        string firstExt = Directory.Exists(paths[0]) ? "" : Path.GetExtension(paths[0]);
+        string stem = firstExt.Length > 0 && name.Length > firstExt.Length && name.EndsWith(firstExt, StringComparison.OrdinalIgnoreCase) ? name[..^firstExt.Length] : name;
         for (int i = 0; i < paths.Count; i++)
         {
             string path = paths[i];
@@ -475,8 +518,11 @@ internal static partial class FileOps
                 c = Undone[^1];
                 Undone.RemoveAt(Undone.Count - 1);
             }
+            // Noted before it is done, as Delete notes it: undoing a deletion again looks in the Recycle Bin only for
+            // what was deleted from then on, and a time taken after the deleting missed it (so Undo, Redo, Undo failed).
+            DateTime when = DateTime.Now.AddSeconds(-2);
             bool ok = Replay(owner, c, back: false);
-            if (ok) lock (Done) Done.Add(c with { When = DateTime.Now });
+            if (ok) lock (Done) Done.Add(c with { When = when });
             return ok;
         }
 

@@ -30,6 +30,9 @@ internal static unsafe partial class ShellMenu
 
     public static int Run(string[] args)
     {
+        // Per monitor, as Launchpad is: its pointer position is in the screen's own pixels. Unaware, this process read
+        // it as scaled, and at 175% the menu opened 1.75 times as far from the screen's corner as the pointer (10 Dec 2026).
+        SetProcessDpiAwarenessContext(-4);
         if (OleInitialize(0) < 0) return 1;
         try
         {
@@ -128,6 +131,14 @@ internal static unsafe partial class ShellMenu
         if (verb.Equals("rename", StringComparison.OrdinalIgnoreCase))
         {
             Say("rename");
+            return 0;
+        }
+        // Cut and Copy are left to Launchpad, which puts the files on the clipboard as plain data. Windows' own is
+        // served by this process and is cut down to the bare file list when it ends a second later, losing the "cut"
+        // mark, so a Cut pasted as a copy (10 Dec 2026).
+        if (items.Length > 0 && (verb.Equals("cut", StringComparison.OrdinalIgnoreCase) || verb.Equals("copy", StringComparison.OrdinalIgnoreCase)))
+        {
+            Say("chose " + verb.ToLowerInvariant());
             return 0;
         }
         Say("chose " + verb);
@@ -421,6 +432,7 @@ internal static unsafe partial class ShellMenu
     }
 
     [LibraryImport("ole32.dll")] private static partial int OleInitialize(nint reserved);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetProcessDpiAwarenessContext(nint context);
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int SHCreateItemFromParsingName(string path, nint pbc, ref Guid riid, out nint ppv);
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int SHParseDisplayName(string name, nint pbc, out nint pidl, uint sfgaoIn, out uint sfgaoOut);
     [LibraryImport("shell32.dll")] private static partial int SHCreateShellItemArrayFromIDLists(uint count, nint* lists, out nint array);

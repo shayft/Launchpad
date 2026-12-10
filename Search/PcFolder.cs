@@ -169,6 +169,28 @@ internal static partial class PcFolder
         static int Then(int first, PcEntry a, PcEntry b) => first != 0 ? first : Logical(a.Name, b.Name);
     }
 
+    /// <summary>
+    /// The row the keys move to from <paramref name="current"/> (-1: none yet) by <paramref name="step"/> rows (Up -1,
+    /// Page Down a page, Home minus all of them), passing over group lines in the way it moves. Past either end it
+    /// stops at the nearest item, so Home lands on the first item under the first group's line. -1 when no row is an item.
+    /// </summary>
+    public static int Step(IReadOnlyList<PcRowData> rows, int current, int step)
+    {
+        if (rows.Count == 0) return -1;
+        int at = current >= 0 && current < rows.Count ? current : step > 0 ? -1 : rows.Count;
+        int target = Math.Clamp(at + step, 0, rows.Count - 1);
+        int dir = step >= 0 ? 1 : -1;
+        int found = Scan(target, dir);
+        return found >= 0 ? found : Scan(target, -dir);
+
+        int Scan(int from, int way)
+        {
+            for (int i = from; i >= 0 && i < rows.Count; i += way)
+                if (rows[i].Entry != null) return i;
+            return -1;
+        }
+    }
+
     /// <summary>Explorer's size groups: folders, Empty, Tiny (under 16 KB), Small (1 MB), Medium (128 MB), Large (1 GB), Huge (4 GB), Gigantic.</summary>
     private static (int, string) SizeGroup(PcEntry e)
     {

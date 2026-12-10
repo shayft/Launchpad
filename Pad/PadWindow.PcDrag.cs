@@ -206,14 +206,16 @@ internal sealed partial class PadWindow
     {
         if (d.Ghost != null) _overlay.Children.Remove(d.Ghost);
         PcDragMark(d, false);
-        if (!drop || d.Target is not { } target) return;
+        if (!drop || d.Target is not { } target || _pc is not { } pc) return;
         List<string> paths = d.Items.Select(i => i.FullPath).ToList();
         bool copy = PcDropCopies(d, target);
         Steps.Note(copy ? "pc drop: copy" : "pc drop: move");
-        if (copy) await PcRun(() => FileOps.Copy(Handle, paths, target));
-        else await PcRun(() => FileOps.Move(Handle, paths, target));
+        int done = copy
+            ? (await PcRun(() => FileOps.Copy(Handle, paths, target)))?.Count ?? 0
+            : (await PcRun(() => FileOps.Move(Handle, paths, target)))?.Count ?? 0;
         await PcRefreshAsync(null);
-        ShowToast($"{Strings.Get(copy ? "Copied" : "Moved")}: {PcFolderName(_pc!, target)}");
+        // Nothing said when cancelled; the panel may have closed meanwhile (its name is from the one dropped in).
+        if (done > 0 && IsOpen) ShowToast($"{Strings.Get(copy ? "Copied" : "Moved")}: {PcFolderName(pc, target)}");
     }
 
     /// <summary>

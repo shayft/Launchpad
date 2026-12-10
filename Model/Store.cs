@@ -287,7 +287,15 @@ internal static class Store
             string? text;
             lock (PendingLock) text = _pendingLayout;
             if (text == null) return;
-            WriteLayout(text, forceBackup: false);
+            try
+            {
+                WriteLayout(text, forceBackup: false);
+            }
+            catch (Exception e)
+            {
+                // Escaping, it ended this writer with the text still pending, so no later save started one again.
+                PersonalApps.ThisApp.Log($"layout not saved: {e.Message}");
+            }
             lock (PendingLock)
             {
                 _savedLayout = text;
@@ -337,7 +345,7 @@ internal static class Store
                 File.Copy(LayoutFile, Path.Combine(BackupDir, $"layout-{DateTime.Now:yyyyMMdd-HHmmss}.json"), true);
                 foreach (string old in Backups().Skip(10)) File.Delete(old);
             }
-            catch (IOException e)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 PersonalApps.ThisApp.Log($"backup: {e.Message}");
             }
@@ -360,7 +368,7 @@ internal static class Store
         {
             return File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
         }

@@ -63,22 +63,23 @@ internal sealed partial class PadWindow
     {
         if (_pc is not { } pc || index < 0 || index >= pc.Rows.Count || pc.Rows[index].Entry is not { } e) return;
         PcTab tab = pc.Tab;
-        if (range && tab.Anchor >= 0)
+        int anchor = PcAnchorRow(pc);
+        if (range && anchor >= 0)
         {
             if (!add) tab.Picked.Clear();
-            for (int i = Math.Min(tab.Anchor, index); i <= Math.Max(tab.Anchor, index); i++)
+            for (int i = Math.Min(anchor, index); i <= Math.Max(anchor, index); i++)
                 if (pc.Rows[i].Entry is { } r) tab.Picked.Add(r.FullPath);
         }
         else if (add)
         {
             if (!tab.Picked.Remove(e.FullPath)) tab.Picked.Add(e.FullPath);
-            tab.Anchor = index;
+            tab.Anchor = e.FullPath;
         }
         else
         {
             tab.Picked.Clear();
             tab.Picked.Add(e.FullPath);
-            tab.Anchor = index;
+            tab.Anchor = e.FullPath;
         }
         tab.Current = index;
         PcHighlightAll();
@@ -96,23 +97,20 @@ internal sealed partial class PadWindow
         PcPreviewSoon();
     }
 
+    /// <summary>The row of the item a Shift range starts from, or -1 when it isn't listed (or there is none).</summary>
+    private static int PcAnchorRow(PcView pc) =>
+        pc.Tab.Anchor is { } anchor ? pc.Rows.FindIndex(r => r.Entry != null && SamePath(r.Entry.FullPath, anchor)) : -1;
+
     /// <summary>The keys' row moved: it is picked alone, or with Shift the range from where it started.</summary>
     private void PcMove(int step, bool range)
     {
-        if (_pc is not { } pc || pc.Rows.Count == 0) return;
+        if (_pc is not { } pc) return;
         PcTab tab = pc.Tab;
-        int at = tab.Current;
-        if (at < 0) at = step > 0 ? -1 : pc.Rows.Count;
-        int target = Math.Clamp(at + step, 0, pc.Rows.Count - 1);
-        // Group lines are passed over, in the way it moves.
-        int dir = step >= 0 ? 1 : -1;
-        while (target >= 0 && target < pc.Rows.Count && pc.Rows[target].Entry == null) target += dir;
-        if (target < 0 || target >= pc.Rows.Count)
-        {
-            target = Math.Clamp(at, 0, pc.Rows.Count - 1);
-            if (pc.Rows[target].Entry == null) return;
-        }
-        if (tab.Anchor < 0 || !range) tab.Anchor = target;
+        int target = PcFolder.Step(pc.Rows, tab.Current, step);
+        if (target < 0 || pc.Rows[target].Entry is not { } entry) return;
+        // Shift with no range started yet: it starts at the row the keys were on.
+        if (!range || PcAnchorRow(pc) < 0)
+            tab.Anchor = range && tab.Current >= 0 && tab.Current < pc.Rows.Count && pc.Rows[tab.Current].Entry is { } from ? from.FullPath : entry.FullPath;
         PcPick(target, add: false, range: range);
         PcScrollTo(target);
     }
@@ -462,11 +460,14 @@ internal sealed partial class PadWindow
             WinRT.Interop.InitializeWithWindow.Initialize(picker, place.Handle);
             to = (await picker.PickSingleFolderAsync())?.Path;
         }
-        if (to == null) return;
-        if (move) await PcRun(() => FileOps.Move(Handle, paths, to));
-        else await PcRun(() => FileOps.Copy(Handle, paths, to));
+        // A folder Windows' picker offers that isn't one on the disk (a library) has no path.
+        if (string.IsNullOrEmpty(to)) return;
+        int done = move
+            ? (await PcRun(() => FileOps.Move(Handle, paths, to)))?.Count ?? 0
+            : (await PcRun(() => FileOps.Copy(Handle, paths, to)))?.Count ?? 0;
         await PcRefreshAsync(null);
-        ShowToast(Strings.Get(move ? "Moved" : "Copied"));
+        // Nothing said when cancelled, or when Windows' question was answered with Skip.
+        if (done > 0 && IsOpen) ShowToast(Strings.Get(move ? "Moved" : "Copied"));
     }
 
     /// <summary>
@@ -521,7 +522,14 @@ internal sealed partial class PadWindow
             return;
         }
         string verb = said.StartsWith("chose ") ? said[6..] : "";
-        string[] stays = { "copy", "cut", "copyaspath", "pintohome", "unpinfromhome", "pintostartscreen", "unpinfromstartscreen", "rotate90", "rotate270", "link", "Launchpad.Add" };
+        // Cut and Copy: the helper left them to Launchpad, whose clipboard keeps the "cut" mark (see Open/ShellMenu.cs).
+        if (items && verb is "cut" or "copy")
+        {
+            keep.Dispose();
+            if (verb == "copy" || PcCanChange) PcCopy(cut: verb == "cut");
+            return;
+        }
+        string[] stays = { "copyaspath", "pintohome", "unpinfromhome", "pintostartscreen", "unpinfromstartscreen", "rotate90", "rotate270", "link", "Launchpad.Add" };
         if (said == "cancelled" || stays.Contains(verb, StringComparer.OrdinalIgnoreCase))
         {
             keep.Dispose();
@@ -784,7 +792,11 @@ internal sealed partial class PadWindow
         {
             Toggle("CompactView", s.PcCompact, v => s.PcCompact = v),
             Toggle("NavigationPane", s.PcNavigation, v => s.PcNavigation = v),
-            Toggle("PreviewPane", s.PcPreview, v => s.PcPreview = v),
+            Toggle("PreviewPane", s.PcPreview, v =>
+            {
+                s.PcPreview = v;
+                if (!v) _pcSizing?.Cancel();
+            }),
             new MenuFlyoutSeparator(),
             Toggle("HiddenItems", s.PcHidden, v => s.PcHidden = v, reread: true),
             Toggle("FileNameExtensions", !PcHideKnown, v => s.PcExtensions = v ? "show" : "hide"),

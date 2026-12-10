@@ -555,6 +555,7 @@ internal sealed partial class PadWindow
     private void PcTogglePreview()
     {
         _board.Settings.PcPreview = !_board.Settings.PcPreview;
+        if (!_board.Settings.PcPreview) _pcSizing?.Cancel();
         Store.SaveSettings(_board.Settings);
         LayoutFolder();
         PcPreviewSoon();

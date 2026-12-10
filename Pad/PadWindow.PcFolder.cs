@@ -30,8 +30,13 @@ internal sealed partial class PadWindow
         public readonly List<string> Back = new(), Forward = new();
         public List<PcEntry> Entries = new();
         public readonly HashSet<string> Picked = new(StringComparer.OrdinalIgnoreCase);
-        /// <summary>The row the keys are on, and where a Shift+click range starts; -1 for none.</summary>
-        public int Current = -1, Anchor = -1;
+        /// <summary>The row the keys are on; -1 for none.</summary>
+        public int Current = -1;
+        /// <summary>
+        /// The item a Shift+click range starts from, by its path, or null: kept as a row number it pointed past the end
+        /// of a shorter list after going into another folder or typing, and Shift+click failed.
+        /// </summary>
+        public string? Anchor;
         public PcSort By;
         public bool Down;
         public PcGroup GroupBy;
@@ -308,7 +313,25 @@ internal sealed partial class PadWindow
     private string TypeOf(PcEntry e) => e.Kind ?? _pc?.Types.GetValueOrDefault(TypeKey(e)) ?? "";
 
     /// <summary>Whether names lose a known extension: as Explorer has it, or as the View menu was set.</summary>
-    private bool PcHideKnown => _board.Settings.PcExtensions switch { "show" => false, "hide" => true, _ => PcFolder.HidesExtensions() };
+    private bool PcHideKnown => _board.Settings.PcExtensions switch { "show" => false, "hide" => true, _ => ExplorerHidesExtensions };
+
+    private bool _explorerHides;
+    private long _explorerHidesAt = long.MinValue / 2;
+
+    /// <summary>Explorer's own setting, read from the registry at most every 2 s: it was read for every row drawn while scrolling.</summary>
+    private bool ExplorerHidesExtensions
+    {
+        get
+        {
+            long now = Environment.TickCount64;
+            if (now - _explorerHidesAt > 2000)
+            {
+                _explorerHides = PcFolder.HidesExtensions();
+                _explorerHidesAt = now;
+            }
+            return _explorerHides;
+        }
+    }
 
     private string ShownName(PcEntry e) =>
         e.IsDrive || _pc is not { } pc ? e.Name : PcFolder.Shown(e, PcHideKnown, ext => pc.Types.GetValueOrDefault("?" + ext.ToLowerInvariant()) == "1");
@@ -647,10 +670,15 @@ internal sealed partial class PadWindow
         string came = tab.Path;
         tab.Path = path;
         tab.Entries = entries;
-        tab.Picked.Clear();
-        tab.Current = -1;
-        (tab.By, tab.Down) = PcSortOf(path);
-        tab.GroupBy = PcGroupOf(path);
+        // A tab come back to (Stay) keeps what was picked in it and its order, as Explorer's tabs do.
+        if (how != PcHow.Stay)
+        {
+            tab.Picked.Clear();
+            tab.Current = -1;
+            tab.Anchor = null;
+            (tab.By, tab.Down) = PcSortOf(path);
+            tab.GroupBy = PcGroupOf(path);
+        }
         pc.Types = types!;
         pc.Deep = new();
         _pcMovedMs = Environment.TickCount64;
@@ -690,7 +718,7 @@ internal sealed partial class PadWindow
         string to = pc.Tab.Forward[^1];
         pc.Tab.Forward.RemoveAt(pc.Tab.Forward.Count - 1);
         pc.Tab.Back.Add(pc.Tab.Path);
-        PcGo(to, PcHow.Back);
+        PcGo(to, PcHow.Forward);
     }
 
     /// <summary>Up one folder; from a drive's top to This PC.</summary>
@@ -921,6 +949,8 @@ internal sealed partial class PadWindow
         pc.Again?.Stop();
         _pc = null;
         _pcPreviewTimer?.Stop();
+        // A folder's size being counted for the preview stops too: it read the disk for up to 20 s after closing.
+        _pcSizing?.Cancel();
         lock (_iconsAsked) _listIconsWanted = new(StringComparer.OrdinalIgnoreCase);
         if (_search.Text.Length > 0) _search.Text = "";
     }

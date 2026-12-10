@@ -39,6 +39,12 @@ public static bool Shown(uint pid, string cls) { IntPtr w = Find(pid, cls); retu
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out RECT r);
 [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+[DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
+[DllImport("user32.dll")] public static extern bool GetMenuItemRect(IntPtr w, IntPtr m, uint item, out RECT r);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr m, uint item, System.Text.StringBuilder s, int n, uint flags);
+// An item's words in a menu of Windows' own, without its & and its shortcut.
+public static string MenuText(IntPtr m, int i) { var s = new System.Text.StringBuilder(260); GetMenuStringW(m, (uint)i, s, 260, 0x400); return s.ToString().Replace("&", "").Split('\t')[0]; }
 '@
 [void][CK.M]::SetThreadDpiAwarenessContext([IntPtr](-4))
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -702,7 +708,10 @@ try {
     # Below the column heads: the path above names folders too.
     $head = Find 'Date modified' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
     $below = if ($head) { $head.Y + $head.H } else { 0 }
-    @($all | Where-Object { $n = $_.Current.Name; $r = $_.Current.BoundingRectangle; -not $r.IsEmpty -and $r.Width -gt 0 -and $r.X -ge 0 -and $r.X -lt $sw -and $r.Y -gt $below -and $n -match '-777(\.\w+)?$' -and $n -ne 'pcfold-777' } |
+    # Above the status bar ("7 items"), the lowest of its words: a toast below ("Moved: Sub-777") is no row.
+    $status = @($all | Where-Object { $_.Current.Name -match '^\d+ items?\b' -and -not $_.Current.BoundingRectangle.IsEmpty } | ForEach-Object { $_.Current.BoundingRectangle.Y } | Sort-Object)
+    $above = if ($status.Count -gt 0) { $status[-1] } else { $sh }
+    @($all | Where-Object { $n = $_.Current.Name; $r = $_.Current.BoundingRectangle; -not $r.IsEmpty -and $r.Width -gt 0 -and $r.X -ge 0 -and $r.X -lt $sw -and $r.Y -gt $below -and $r.Y -lt $above -and $n -match '-777(\.\w+)?$' -and $n -ne 'pcfold-777' } |
       Sort-Object { $_.Current.BoundingRectangle.Y } | ForEach-Object { ($_.Current.Name -replace '\.\w+$', '') })
   }
   function PcRow([string]$stem) {
@@ -816,87 +825,122 @@ try {
     function Texts([string]$name) { @(Find $name | Where-Object Type -eq 'ControlType.Text').Count }
     # A click on the empty row below the last lets go of what is picked, as in Explorer (Esc with nothing picked closes the panel).
     function LetGo { $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; MouseTo ($l.X + 260) ($l.Y + ($l.Y - $p.Y)); Nap 250; Click; Nap 400 }
-    OpenPad; GoPage ($pages - 1); Side
-    $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300; Side; Shot 'pcf-open'
-    # New, New folder: named 4242 where it is.
-    $new = Find 'New' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-    ClickOn $new; Nap 900; MenuClick 'New folder'; Nap 1500; Shot 'pcf-new'
-    foreach ($k in 0x34, 0x32, 0x34, 0x32) { Key $k; Nap 80 }
-    Key 0x0D; Nap 1300
-    Check (Test-Path -LiteralPath (Join-Path $pcDir '4242')) "New folder, named in place: 4242"
-    LetGo
-    # Ctrl+click picks; Ctrl+C, Ctrl+V: a copy beside it, picked.
-    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; HeldClick 0x11; Nap 500
-    Chord @(0x11, 0x43); Nap 400; Chord @(0x11, 0x56); Nap 1800
-    $copy = Join-Path $pcDir 'b-777 - Copy.pdf'
-    Check (Test-Path -LiteralPath $copy) 'Ctrl+C, Ctrl+V: a copy beside it, "b-777 - Copy"'
-    # Delete: to the Recycle Bin; Undo in the toast: back.
-    Key 0x2E; Nap 1500; $gone = -not (Test-Path -LiteralPath $copy); Shot 'pcf-deleted'
-    UndoToast; Nap 800
-    Check ($gone -and (Test-Path -LiteralPath $copy)) "Delete: to the Recycle Bin ($gone); Undo: back ($(Test-Path -LiteralPath $copy))"
-    Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue; Nap 800
-    # Ctrl+click picks several, the status bar counting them; Esc lets them go.
-    LetGo
-    $a = PcRow 'file2-777'; MouseTo $a.X $a.Y; Nap 300; HeldClick 0x11; Nap 300
-    $b = PcRow 'file10-777'; MouseTo $b.X $b.Y; Nap 300; HeldClick 0x11; Nap 600
-    $two = Status
-    Key 0x1B; Nap 400
-    Check ($two -match '2 selected' -and (Status) -notmatch 'selected') "Ctrl+click: two picked ($two); Esc lets them go"
-    # A box drawn from the empty space below the rows, up over the last two.
-    $names = @(PcRows); $last = PcRow $names[-1]; $rh = $last.Y - (PcRow $names[-2]).Y; $x = $last.X + 260
-    MouseTo $x ($last.Y + $rh); Nap 300; Down; Nap 100; DragGlide $x ($last.Y + $rh) $x ($last.Y - $rh * 0.7) 8; Nap 300; Shot 'pcf-box'; Up; Nap 500
-    $boxed = Status
-    Key 0x1B; Nap 300
-    Check ($boxed -match '2 selected') "a box drawn from the empty space picks the rows it touches ($boxed)"
-    # Into Sub-777, then Alt+Left back and Alt+Right forward.
-    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1200
-    $in = @(PcRows) -join ' '
-    Chord @(0x12, 0x25); Nap 1100; $back = @(PcRows) -contains 'Sub-777'
-    Chord @(0x12, 0x27); Nap 1100; $fwd = @(PcRows) -join ' '
-    Check ($in -eq 'inner-4096-777' -and $back -and $fwd -eq 'inner-4096-777') "Alt+Left: back ($back); Alt+Right: forward ($fwd)"
-    Chord @(0x12, 0x25); Nap 1100
-    # Ctrl+T: a second tab; Ctrl+W closes it.
-    $before = Texts 'pcfold-777'
-    Chord @(0x11, 0x54); Nap 1300; $after = Texts 'pcfold-777'; Shot 'pcf-tabs'
-    Chord @(0x11, 0x57); Nap 1000; $closed = Texts 'pcfold-777'
-    Check ($after -eq $before + 2 -and $closed -eq $before) "Ctrl+T: a second tab ($before names, then $after); Ctrl+W closes it ($closed)"
-    # Dragged onto a folder: moved into it; Ctrl+Z: back.
-    $f = PcRow 'file2-777'; $to = PcRow 'Sub-777'
-    MouseTo $f.X $f.Y; Nap 300; Down; Nap 120; DragGlide $f.X $f.Y $to.X $to.Y 14; Nap 500; Shot 'pcf-drag'; Up; Nap 1800
-    $moved = Test-Path -LiteralPath (Join-Path $pcDir 'Sub-777\file2-777.txt')
-    Chord @(0x11, 0x5A); Nap 1600
-    Check ($moved -and (Test-Path -LiteralPath (Join-Path $pcDir 'file2-777.txt'))) "dragged onto a folder: moved into it ($moved); Ctrl+Z: moved back"
-    # Alt+P: the preview pane, with the picked file in it.
-    LetGo
-    Chord @(0x12, 0x50); Nap 700
-    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; HeldClick 0x11; Nap 1200; Shot 'pcf-preview'
-    $inPane = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))) | Where-Object { $_.Current.Name -like 'b-777*' -and -not $_.Current.BoundingRectangle.IsEmpty }).Count
-    Chord @(0x12, 0x50); Nap 700
-    Check ($inPane -ge 2) "Alt+P: the preview pane shows the picked file ($inPane names)"
-    LetGo
-    # Group by Size, from Sort by: Explorer's size groups; then none again.
-    $sort = Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-    ClickOn $sort; Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'Size'; Nap 1000; Shot 'pcf-groups'
-    $grouped = (Shown 'Tiny (0 – 16 KB)') -or (Shown 'Empty')
-    ClickOn (Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'None'; Nap 800
-    Check $grouped "Group by Size: Explorer's size groups"
-    # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
-    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
-    ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600; Shot 'pcf-windows-menu'
-    $helper = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
-    Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 1500
-    $left = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
-    Check ($helper -ge 1 -and $left -eq 0 -and (Ours)) "Show more options: Windows' own menu from the helper ($helper running), closed with Esc ($left left); the Launchpad stays: $(Ours)"
-    LetGo
-    # Dragged out of the panel: the Launchpad steps aside, and the file lands where it is let go (on the cover, here).
-    if ($script:canDrop) {
-      $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Down; Nap 120
-      DragGlide $r.X $r.Y 80 ($sh * 0.5) 24; Nap 900; DragGlide 80 ($sh * 0.5) 110 ($sh * 0.55) 6; Nap 600; Up; Nap 1800
-      $dropped = if (Test-Path $dropLog) { (Get-Content $dropLog -Raw).Trim() } else { '' }
-      Check ($dropped -match 'run-777' -and -not [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing')) "dragged out: the Launchpad stepped aside, and the file was dropped ($dropped)"
-    } else { Say '  (the cover takes no drops in this PowerShell: dragging out not checked)' }
-    ClosePad
-    Remove-Item -LiteralPath (Join-Path $pcDir '4242') -Recurse -Force -ErrorAction SilentlyContinue
+    # Ctrl+C and Cut below fill the clipboard: the text that was there is put back at the end.
+    $keptText = if ([System.Windows.Forms.Clipboard]::ContainsText()) { [System.Windows.Forms.Clipboard]::GetText() } else { $null }
+    try {
+      OpenPad; GoPage ($pages - 1); Side
+      $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300; Side; Shot 'pcf-open'
+      # New, New folder: named 4242 where it is.
+      $new = Find 'New' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+      ClickOn $new; Nap 900; MenuClick 'New folder'; Nap 1500; Shot 'pcf-new'
+      foreach ($k in 0x34, 0x32, 0x34, 0x32) { Key $k; Nap 80 }
+      Key 0x0D; Nap 1300
+      Check (Test-Path -LiteralPath (Join-Path $pcDir '4242')) "New folder, named in place: 4242"
+      LetGo
+      # Ctrl+click picks; Ctrl+C, Ctrl+V: a copy beside it, picked.
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; HeldClick 0x11; Nap 500
+      Chord @(0x11, 0x43); Nap 400; Chord @(0x11, 0x56); Nap 1800
+      $copy = Join-Path $pcDir 'b-777 - Copy.pdf'
+      Check (Test-Path -LiteralPath $copy) 'Ctrl+C, Ctrl+V: a copy beside it, "b-777 - Copy"'
+      # Delete: to the Recycle Bin; Undo in the toast: back.
+      Key 0x2E; Nap 1500; $gone = -not (Test-Path -LiteralPath $copy); Shot 'pcf-deleted'
+      UndoToast; Nap 800
+      Check ($gone -and (Test-Path -LiteralPath $copy)) "Delete: to the Recycle Bin ($gone); Undo: back ($(Test-Path -LiteralPath $copy))"
+      Remove-Item -LiteralPath $copy -ErrorAction SilentlyContinue; Nap 800
+      # Ctrl+click picks several, the status bar counting them; Esc lets them go.
+      LetGo
+      $a = PcRow 'file2-777'; MouseTo $a.X $a.Y; Nap 300; HeldClick 0x11; Nap 300
+      $b = PcRow 'file10-777'; MouseTo $b.X $b.Y; Nap 300; HeldClick 0x11; Nap 600
+      $two = Status
+      Key 0x1B; Nap 400
+      Check ($two -match '2 selected' -and (Status) -notmatch 'selected') "Ctrl+click: two picked ($two); Esc lets them go"
+      # A box drawn from the empty space below the rows, up over the last two.
+      $names = @(PcRows); $last = PcRow $names[-1]; $rh = $last.Y - (PcRow $names[-2]).Y; $x = $last.X + 260
+      MouseTo $x ($last.Y + $rh); Nap 300; Down; Nap 100; DragGlide $x ($last.Y + $rh) $x ($last.Y - $rh * 0.7) 8; Nap 300; Shot 'pcf-box'; Up; Nap 500
+      $boxed = Status
+      Key 0x1B; Nap 300
+      Check ($boxed -match '2 selected') "a box drawn from the empty space picks the rows it touches ($boxed)"
+      # Into Sub-777, then Alt+Left back and Alt+Right forward.
+      $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1200
+      $in = @(PcRows) -join ' '
+      Chord @(0x12, 0x25); Nap 1100; $back = @(PcRows) -contains 'Sub-777'
+      Chord @(0x12, 0x27); Nap 1100; $fwd = @(PcRows) -join ' '
+      Check ($in -eq 'inner-4096-777' -and $back -and $fwd -eq 'inner-4096-777') "Alt+Left: back ($back); Alt+Right: forward ($fwd)"
+      Chord @(0x12, 0x25); Nap 1100
+      # Ctrl+T: a second tab; Ctrl+W closes it.
+      $before = Texts 'pcfold-777'
+      Chord @(0x11, 0x54); Nap 1300; $after = Texts 'pcfold-777'; Shot 'pcf-tabs'
+      Chord @(0x11, 0x57); Nap 1000; $closed = Texts 'pcfold-777'
+      Check ($after -eq $before + 2 -and $closed -eq $before) "Ctrl+T: a second tab ($before names, then $after); Ctrl+W closes it ($closed)"
+      # Dragged onto a folder: moved into it; Ctrl+Z: back.
+      $f = PcRow 'file2-777'; $to = PcRow 'Sub-777'
+      MouseTo $f.X $f.Y; Nap 300; Down; Nap 120; DragGlide $f.X $f.Y $to.X $to.Y 14; Nap 500; Shot 'pcf-drag'; Up; Nap 1800
+      $moved = Test-Path -LiteralPath (Join-Path $pcDir 'Sub-777\file2-777.txt')
+      Chord @(0x11, 0x5A); Nap 1600
+      Check ($moved -and (Test-Path -LiteralPath (Join-Path $pcDir 'file2-777.txt'))) "dragged onto a folder: moved into it ($moved); Ctrl+Z: moved back"
+      # Alt+P: the preview pane, with the picked file in it.
+      LetGo
+      $before = Status
+      Chord @(0x12, 0x50); Nap 700
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; HeldClick 0x11; Nap 1200; Shot 'pcf-preview'
+      $inPane = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text))) | Where-Object { $_.Current.Name -like 'b-777*' -and -not $_.Current.BoundingRectangle.IsEmpty }).Count
+      Chord @(0x12, 0x50); Nap 700
+      Check ($inPane -ge 2) "Alt+P: the preview pane shows the picked file ($inPane names; before: $before; after: $(Status))"
+      LetGo
+      # Group by Size, from Sort by: Explorer's size groups; then none again.
+      $sort = Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+      ClickOn $sort; Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'Size'; Nap 1000; Shot 'pcf-groups'
+      $grouped = (Shown 'Tiny (0 – 16 KB)') -or (Shown 'Empty')
+      ClickOn (Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'None'; Nap 800
+      Check $grouped "Group by Size: Explorer's size groups"
+      # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600; Shot 'pcf-windows-menu'
+      $helper = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
+      Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 1500
+      $left = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
+      Check ($helper -ge 1 -and $left -eq 0 -and (Ours)) "Show more options: Windows' own menu from the helper ($helper running), closed with Esc ($left left); the Launchpad stays: $(Ours)"
+      # Its Cut, on the test file: still a cut (Preferred DropEffect 2) once the helper has ended; Windows' own lost the mark.
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600
+      Shot 'pcf-cut-menu'
+      # The menu is a window of the helper's own (#32768), whose items UI Automation doesn't see: they are read from Windows.
+      $cutItem = $null; $menuLeft = $null
+      $pointer = New-Object CK.M+POINT; [void][CK.M]::GetCursorPos([ref]$pointer)
+      foreach ($id in @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" } | ForEach-Object Id)) {
+        $w = [CK.M]::Find([uint32]$id, '#32768')
+        if ($w -eq [IntPtr]::Zero) { continue }
+        $menu = [CK.M]::SendMessageW($w, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)
+        for ($i = 0; $i -lt [CK.M]::GetMenuItemCount($menu); $i++) {
+          $rc = New-Object CK.M+RECT
+          if (-not [CK.M]::GetMenuItemRect([IntPtr]::Zero, $menu, [uint32]$i, [ref]$rc)) { continue }
+          if ($null -eq $menuLeft) { $menuLeft = $rc.L }
+          if ([CK.M]::MenuText($menu, $i) -eq 'Cut') { $cutItem = $rc }
+        }
+      }
+      # It opens where the pointer is (unaware of the screen's scaling, the helper opened it 1.75 times as far out).
+      Check ($null -ne $menuLeft -and [Math]::Abs($menuLeft - $pointer.X) -lt 20 * $scale) "Show more options: Windows' menu opens at the pointer (its left $menuLeft, the pointer $($pointer.X))"
+      if ($cutItem) { MouseTo (($cutItem.L + $cutItem.R) / 2) (($cutItem.T + $cutItem.B) / 2); Nap 300; Click }
+      else { Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero) }
+      Nap 4000
+      $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+      $files = if ($data -and $data.GetDataPresent('FileDrop')) { @($data.GetData('FileDrop')) -join ',' } else { 'none' }
+      $effect = if ($data -and $data.GetDataPresent('Preferred DropEffect')) { $data.GetData('Preferred DropEffect').ReadByte() } else { 'none' }
+      Check ($null -ne $cutItem -and $files -eq (Join-Path $pcDir 'b-777.pdf') -and $effect -eq 2 -and (Ours)) "Show more options, Cut: still a cut once the helper has ended (Cut found: $($null -ne $cutItem); $files, effect $effect); the Launchpad stays: $(Ours)"
+      LetGo
+      # Dragged out of the panel: the Launchpad steps aside, and the file lands where it is let go (on the cover, here).
+      if ($script:canDrop) {
+        $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Down; Nap 120
+        DragGlide $r.X $r.Y 80 ($sh * 0.5) 24; Nap 900; DragGlide 80 ($sh * 0.5) 110 ($sh * 0.55) 6; Nap 600; Up; Nap 1800
+        $dropped = if (Test-Path $dropLog) { (Get-Content $dropLog -Raw).Trim() } else { '' }
+        Check ($dropped -match 'run-777' -and -not [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing')) "dragged out: the Launchpad stepped aside, and the file was dropped ($dropped)"
+      } else { Say '  (the cover takes no drops in this PowerShell: dragging out not checked)' }
+      ClosePad
+      Remove-Item -LiteralPath (Join-Path $pcDir '4242') -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    finally {
+      if ($null -ne $keptText) { [System.Windows.Forms.Clipboard]::SetText($keptText) }
+    }
   }
 
   Part 'close' 'Closing: a click on empty space, Alt+F4' {

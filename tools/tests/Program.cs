@@ -1706,8 +1706,40 @@ Test("deleted to the Recycle Bin and put back from it, as Restore does", () =>
     File.WriteAllText(Path.Combine(folder, "x.txt"), "x");
     True(FileOps.Delete(0, new[] { file, folder }, forGood: false) && !File.Exists(file) && !Directory.Exists(folder), "both in the Recycle Bin");
     True(FileOps.Journal.Undo(0) && File.ReadAllText(file) == "kept" && File.Exists(Path.Combine(folder, "x.txt")), "undo: both back, the folder with what it held");
+    True(FileOps.Journal.Redo(0) && !File.Exists(file), "redo: deleted again");
+    True(FileOps.Journal.Undo(0) && File.ReadAllText(file) == "kept", "undo once more: back again (it stayed in the Recycle Bin)");
     True(FileOps.Delete(0, new[] { file }, forGood: true, ask: false) && !File.Exists(file), "deleted for good, not in the Recycle Bin");
     True(!FileOps.Restore(file, DateTime.Now.AddMinutes(-1)), "so it can't be put back");
+});
+Test("several folders renamed keep a dot typed in the name; a moved item's place is found after Windows renamed it", () =>
+{
+    string f = Path.Combine(dir, "ops names");
+    string one = Path.Combine(f, "Old.Project"), two = Path.Combine(f, "Other"), note = Path.Combine(f, "note.txt");
+    Directory.CreateDirectory(one);
+    Directory.CreateDirectory(two);
+    File.WriteAllText(note, "n");
+    Is("Vol.2026 Vol.2026 (2)", string.Join(" ", FileOps.RenameAll(0, new[] { one, two }, "Vol.2026").Select(x => Path.GetFileName(x.To))), "folders: the whole name");
+    Is("Notes Notes (2) Notes (3).txt", string.Join(" ", FileOps.RenameAll(0, new[] { Path.Combine(f, "Vol.2026"), Path.Combine(f, "Vol.2026 (2)"), note }, "Notes").Select(x => Path.GetFileName(x.To))), "a folder first, then a file keeping its extension");
+    // Moved into a folder that had a.txt and Sub already: kept both (a (2).txt), a folder merged, b.txt as it was, c.txt replaced.
+    HashSet<string> Set(params string[] names) => new(names, StringComparer.OrdinalIgnoreCase);
+    string[] gone = { @"C:\from\a.txt", @"C:\from\Sub", @"C:\from\b.txt", @"C:\from\c.txt" };
+    List<(string From, string To)> landed = FileOps.Landed(gone, @"C:\to", Set("a.txt", "Sub", "c.txt", "x.txt"), Set("a.txt", "a (2).txt", "Sub", "b.txt", "c.txt", "x.txt"), p => p.EndsWith("Sub"), out List<(string, string)> undoable);
+    Is(@"Sub>Sub a.txt>a (2).txt b.txt>b.txt c.txt>c.txt", string.Join(" ", landed.OrderBy(l => l.From, StringComparer.Ordinal).Select(l => $"{Path.GetFileName(l.From)}>{Path.GetFileName(l.To)}")), "where each landed");
+    Is("a.txt b.txt c.txt", string.Join(" ", undoable.Select(u => Path.GetFileName(u.Item1)).OrderBy(n => n, StringComparer.Ordinal)), "undo moves back all but the merged folder");
+});
+Test("the keys in a PC folder's list pass over group lines; Home and Page Up stop at the first item", () =>
+{
+    PcEntry E(string n) => new(n, @"C:\x\" + n, false, default, 1);
+    List<PcRowData> rows = new() { new("Today", null), new(null, E("a")), new(null, E("b")), new("Yesterday", null), new(null, E("c")), new(null, E("d")) };
+    Is(1, PcFolder.Step(rows, 5, -rows.Count), "Home from the last item");
+    Is(1, PcFolder.Step(rows, -1, -rows.Count), "Home with nothing chosen yet");
+    Is(5, PcFolder.Step(rows, -1, rows.Count), "End with nothing chosen yet");
+    Is(1, PcFolder.Step(rows, 4, -4), "Page Up near the top");
+    Is(1, PcFolder.Step(rows, 1, -1), "Up on the first item stays");
+    Is(4, PcFolder.Step(rows, 2, 1), "Down passes over Yesterday's line");
+    Is(2, PcFolder.Step(rows, 4, -1), "Up passes over it too");
+    Is(1, PcFolder.Step(rows, -1, 1), "Down with nothing chosen: the first item");
+    Is(-1, PcFolder.Step(new List<PcRowData> { new("Today", null) }, -1, 1), "no items");
 });
 Test("New: Windows' own kinds, a folder first; compressed to ZIP and extracted; a shortcut beside its item", () =>
 {

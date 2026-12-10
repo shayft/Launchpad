@@ -712,9 +712,19 @@ internal sealed partial class PadWindow : Window
         else GiveSearchKeyboard();
     }
 
+    /// <summary>
+    /// Releases once, however often it is disposed: Show more options let go of its KeepOpen twice when the Launchpad
+    /// closed while Windows' menu was up, the count went below 0, and from then on dialogs closed the Launchpad behind
+    /// them and it was never at rest (no memory given back, no quiet restart).
+    /// </summary>
     private sealed class Releaser(Action release) : IDisposable
     {
-        public void Dispose() => release();
+        private int _done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 0) release();
+        }
     }
 
     private void ResetState()
