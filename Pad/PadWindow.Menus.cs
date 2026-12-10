@@ -121,7 +121,7 @@ internal sealed partial class PadWindow
                 Close(returnFocus: false);
             }));
         }
-        if (item.Kind == ItemKind.Dir && item.Path != null) menu.Items.Add(Entry("OpenInExplorer", null, () => PcExplorer(item.Path)));
+        if (item.Kind == ItemKind.Dir && item.Path != null) menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(item.Path)));
         if (item.Path != null) menu.Items.Add(Entry("OpenLocation", "", () => OpenLocation(item)));
         menu.Items.Add(Entry("Rename", Glyphs.Rename, () => RenameFromMenu(tile, item)));
         menu.Items.Add(Entry("EditIcon", Glyphs.Edit, () => EditIcon(tile, item)));

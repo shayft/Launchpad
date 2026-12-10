@@ -86,6 +86,16 @@ internal sealed partial class PadWindow
     }
 
     private double PcRowH => Math.Round(32 * TextK);
+
+    /// <summary>File Explorer's own glyph, for Open in Explorer in the menus and the panel's corner.</summary>
+    private const string ExplorerGlyph = "";
+
+    /// <summary>
+    /// A column's text stands this far in from its edge, in the heads and in every row alike, so a head's
+    /// highlight, which fills its column, has the text inside it as Explorer's do (Gu, 10 Dec 2026: the
+    /// highlight began at the text, or far left of it for Name).
+    /// </summary>
+    private const double PcCellPad = 10;
     private double PcHeadH => Math.Round(34 * TextK);
     private const double PcCorner = 24, PcPadX = 12;
 
@@ -120,11 +130,11 @@ internal sealed partial class PadWindow
             if (e.Handled || _pc == null) return;
             e.Handled = true;
             MenuFlyout menu = new();
-            menu.Items.Add(Entry("OpenInExplorer", "", () => PcExplorer(_pc.Path)));
+            menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(_pc.Path)));
             ShowMenu(menu, _stage, e.GetPosition(_stage));
         };
         _pcExplorer.Background = new SolidColorBrush(Colors.Transparent);
-        _pcExplorer.Child = new FontIcon { Glyph = "", FontSize = 16, Foreground = new SolidColorBrush(PadColors.Text) };
+        _pcExplorer.Child = new FontIcon { Glyph = ExplorerGlyph, FontSize = 16, Foreground = new SolidColorBrush(PadColors.Text) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_pcExplorer, Strings.Get("OpenInExplorer"));
         ToolTipService.SetToolTip(_pcExplorer, Strings.Get("OpenInExplorer"));
         _pcExplorer.PointerEntered += (_, _) => _pcExplorer.Background = new SolidColorBrush(PadColors.Hover);
@@ -144,7 +154,7 @@ internal sealed partial class PadWindow
             StackPanel inside = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
             inside.Children.Add(text);
             inside.Children.Add(arrow);
-            Border cell = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", CornerRadius = new CornerRadius(6), Padding = new Thickness(column == 0 ? 10 + 16 * TextK + 10 : 0, 0, right ? 12 : 8, 0) };
+            Border cell = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), Margin = new Thickness(1, 3, 1, 3) };
             Grid.SetColumn(cell, column);
             if (by is { } sort)
             {
@@ -509,12 +519,13 @@ internal sealed partial class PadWindow
         Grid.SetColumnSpan(highlight, 5);
         row.Children.Add(highlight);
         double icon = Math.Round(16 * TextK);
-        Grid name = new() { ColumnSpacing = 10, Padding = new Thickness(10, 0, 8, 0) };
+        Grid name = new() { ColumnSpacing = 10, Padding = new Thickness(PcCellPad, 0, 8, 0) };
         name.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(icon) });
         name.ColumnDefinitions.Add(new ColumnDefinition());
         Image image = new() { Width = icon, Height = icon, VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(image);
         TextBlock title = Cell(14, PadColors.Text);
+        title.Margin = new Thickness(0, 0, 8, 0);
         Grid.SetColumn(title, 1);
         name.Children.Add(title);
         row.Children.Add(name);
@@ -530,10 +541,11 @@ internal sealed partial class PadWindow
         row.Children.Add(type);
         row.Children.Add(size);
         // A date group's line, as Explorer's: its name and a line across.
-        Grid group = new() { ColumnSpacing = 12, Padding = new Thickness(8, 0, 4, 0), Visibility = Visibility.Collapsed };
+        Grid group = new() { ColumnSpacing = 12, Padding = new Thickness(PcCellPad, 0, 4, 0), Visibility = Visibility.Collapsed };
         group.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         group.ColumnDefinitions.Add(new ColumnDefinition());
         TextBlock groupText = Cell(13, PadColors.Text);
+        groupText.Margin = new Thickness(0);
         group.Children.Add(groupText);
         Border groupLine = new() { Height = 1, Background = new SolidColorBrush(PadColors.Line(0.16)), VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(groupLine, 1);
@@ -573,7 +585,7 @@ internal sealed partial class PadWindow
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0),
+            Margin = new Thickness(PcCellPad, 0, 8, 0),
         };
     }
 
@@ -604,8 +616,8 @@ internal sealed partial class PadWindow
     {
         MenuFlyout menu = new();
         menu.Items.Add(Entry("Open", Glyphs.Open, () => PcOpen(e)));
-        if (e.IsFolder) menu.Items.Add(Entry("OpenInExplorer", "", () => PcExplorer(e.FullPath)));
-        else menu.Items.Add(Entry("OpenLocation", "", () =>
+        if (e.IsFolder) menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(e.FullPath)));
+        else menu.Items.Add(Entry("OpenLocation", "", () =>
         {
             Apps.ShowInFolder(e.FullPath);
             Close(returnFocus: false);

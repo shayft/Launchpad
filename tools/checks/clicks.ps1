@@ -708,7 +708,14 @@ try {
     $rows = PcRows
     Check (($rows -join ' ') -eq 'Many-777 Sub-777 b-777 file2-777 file10-777 run-777' -and (Shown 'Date modified')) "opened as a list by name, the folder first, 2 before 10, the hidden file left out: $($rows -join ' ')"
     $h = Find 'Date modified' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-    MouseTo ($h.X + $h.W / 2) ($h.Y + $h.H / 2); Nap 300; Click; Nap 900; Side; Shot 'pc-by-date'
+    # Each column's head and its values start at the same place, so the head's highlight holds its text (Gu, 10 Dec 2026).
+    $value = (PcRow 'b-777').Y; $dates = @(Find (Get-Item -LiteralPath (Join-Path $pcDir 'b-777.pdf')).LastWriteTime.ToString('yyyy/M/d H:mm') | Where-Object Type -eq 'ControlType.Text')
+    $typeHead = Find 'Type' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1; $types = @(Find 'File folder' | Where-Object Type -eq 'ControlType.Text')
+    if ($dates.Count -gt 0 -and $types.Count -gt 0) {
+      Check ([Math]::Abs($dates[0].X - $h.X) -le 2 -and [Math]::Abs($types[0].X - $typeHead.X) -le 2) "heads above their values: Date modified at $($h.X), a date at $($dates[0].X); Type at $($typeHead.X), File folder at $($types[0].X)"
+    } else { Say '  (the date is in another format here: the heads not compared with their values)' }
+    MouseTo ($h.X + $h.W / 2) ($h.Y + $h.H / 2); Nap 500; Shot 'pc-head-hover'
+    Click; Nap 900; Side; Shot 'pc-by-date'
     $rows = PcRows
     $kept = (Layout).sorts.PSObject.Properties | Where-Object { $_.Name -eq $pcDir.ToLowerInvariant() } | Select-Object -First 1
     Check (($rows -join ' ') -eq 'Sub-777 Many-777 run-777 file10-777 b-777 file2-777' -and $kept.Value -eq 'date-') "Date modified: newest first, kept for the folder ($($kept.Value)): $($rows -join ' ')"
