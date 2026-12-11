@@ -339,35 +339,13 @@ internal sealed partial class PadWindow : Window
     /// <summary>Watches the Windows key while the Launchpad is open (see WinKeyGuard); made on the first open.</summary>
     private WinKeyGuard? _winKeys;
 
-    /// <summary>Windows' own panels that stay above every app: Start and search, notifications and the calendar, Quick Settings.</summary>
-    private static readonly string[] ShellPanels = { "SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe", "ShellHost.exe" };
-
     /// <summary>While a panel of Windows' own is being closed for an open: a second open request waits for that one.</summary>
     private bool _dismissingPanel;
     private long _dismissedAt;
     /// <summary>The panel was sent Esc already: the open goes ahead even if it is still there.</summary>
     private bool _panelTried;
 
-    private static bool ShellPanelInFront()
-    {
-        nint front = GetForegroundWindow();
-        if (front == 0) return false;
-        GetWindowThreadProcessId(front, out uint pid);
-        nint process = OpenProcess(0x1000, false, pid);
-        if (process == 0) return false;
-        try
-        {
-            System.Text.StringBuilder path = new(512);
-            int size = path.Capacity;
-            if (!QueryFullProcessImageName(process, 0, path, ref size)) return false;
-            string file = System.IO.Path.GetFileName(path.ToString());
-            return ShellPanels.Any(name => name.Equals(file, StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            CloseHandle(process);
-        }
-    }
+    private static bool ShellPanelInFront() => Front.ShellPanelInFront();
 
     /// <summary>
     /// Esc to the panel in front, then the open once it has gone (checked every 15 ms, at most 0.6 s).
@@ -406,24 +384,10 @@ internal sealed partial class PadWindow : Window
         timer.Start();
     }
 
-    /// <summary>Ctrl, Shift, Alt or either Windows key down on the keyboard.</summary>
-    private static bool ModifierHeld() =>
-        new[] { 0x11, 0x10, 0x12, 0x5B, 0x5C }.Any(key => (GetAsyncKeyState(key) & 0x8000) != 0);
+    private static bool ModifierHeld() => Front.ModifierHeld();
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern nint OpenProcess(uint access, bool inherit, uint id);
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern bool QueryFullProcessImageName(nint process, int flags, System.Text.StringBuilder path, ref int size);
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool CloseHandle(nint handle);
 
     /// <summary>How much later than the fade's clock starting the window's first frame reaches the screen, on this laptop.</summary>
     private const int FirstFrameMs = 25;

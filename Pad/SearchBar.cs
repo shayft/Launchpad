@@ -174,7 +174,7 @@ internal sealed partial class SearchBar : Window
         Activated += (_, e) =>
         {
             // Clicked away. Not in its first moments: a window that couldn't come forward hears this at once.
-            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen && Environment.TickCount64 - _openedAt > 150)
+            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen && !_comingForward && Environment.TickCount64 - _openedAt > 150)
                 Close(returnFocus: false);
         };
     }
@@ -385,14 +385,64 @@ internal sealed partial class SearchBar : Window
         IsOpen = true;
         _openedAt = Environment.TickCount64;
         Activate();
-        if (!ComeForward())
+        if (Front.ShellPanelInFront() || !Front.Take(Handle)) KeepTrying();
+        else _query.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>True while the bar is shown and still trying to come forward: losing the keyboard then isn't a click away.</summary>
+    private bool _comingForward;
+
+    /// <summary>
+    /// Windows didn't let it come forward at once (Gu, 11 Dec 2026: "sometimes double click ctrl may stuck and can't
+    /// open the search box"; the log had three refusals in a row): one of Windows' own panels in front (Start, search,
+    /// notifications) is closed with Esc as by hand, once Ctrl, Shift, Alt and Win are up, and the bar tries again
+    /// every 60 ms for 0.7 s. Shown without the keyboard it couldn't be typed into, nor closed by a click elsewhere,
+    /// so after that it closes, and what was in front goes to the log.
+    /// </summary>
+    private void KeepTrying()
+    {
+        _comingForward = true;
+        long start = Environment.TickCount64, lastTry = start;
+        bool escSent = false;
+        Microsoft.UI.Dispatching.DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(15);
+        timer.Tick += (_, _) =>
         {
-            // Shown without the keyboard it couldn't be typed into, nor closed by a click elsewhere.
-            ThisApp.Log("search bar: Windows didn't let it come forward, so it closed again");
+            long now = Environment.TickCount64;
+            if (!IsOpen)
+            {
+                timer.Stop();
+                _comingForward = false;
+                return;
+            }
+            if (Front.ShellPanelInFront())
+            {
+                if (!escSent && !Front.ModifierHeld())
+                {
+                    keybd_event(0x1B, 0, 0, 0);
+                    keybd_event(0x1B, 0, 2, 0);
+                    escSent = true;
+                }
+            }
+            else if (now - lastTry >= 60)
+            {
+                lastTry = now;
+                if (Front.Take(Handle))
+                {
+                    timer.Stop();
+                    _comingForward = false;
+                    _openedAt = now;
+                    _query.Focus(FocusState.Programmatic);
+                    return;
+                }
+            }
+            if (now - start < 700) return;
+            timer.Stop();
+            _comingForward = false;
+            ThisApp.Log($"search bar: Windows didn't let it come forward in 0.7 s, so it closed again (in front: {Front.Describe()})");
             Close(returnFocus: false);
-            return;
-        }
-        _query.Focus(FocusState.Programmatic);
+        };
+        timer.Start();
     }
 
     /// <param name="returnFocus">False when what was opened comes forward itself, or something else was clicked.</param>
@@ -439,22 +489,6 @@ internal sealed partial class SearchBar : Window
     }
 
     private static bool IsCloaked(nint window) => DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
-
-    /// <summary>
-    /// A program in the background may not bring its window forward after a key it only watched
-    /// (Left Alt twice, unlike a shortcut Windows hands it): Windows allows it just after the program's
-    /// own input, so a mouse move of nothing goes first (the design system's starter, 3 Dec 2026).
-    /// </summary>
-    /// <returns>False when it still isn't in front.</returns>
-    private bool ComeForward()
-    {
-        nint me = Handle;
-        if (GetForegroundWindow() == me) return true;
-        Input[] move = { new() { Type = 0, Mouse = new MouseInput { Flags = 0x0001 } } };
-        SendInput(1, move, Marshal.SizeOf<Input>());
-        Native.SetForegroundWindow(me);
-        return GetForegroundWindow() == me;
-    }
 
     private void Cloak(bool on)
     {
@@ -1035,24 +1069,8 @@ internal sealed partial class SearchBar : Window
     /// </summary>
     public static bool FullScreenInFront() => SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4;
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MouseInput
-    {
-        public int Dx, Dy;
-        public uint Data, Flags, Time;
-        public nint Extra;
-    }
-
-    /// <summary>INPUT with the mouse member, its largest.</summary>
-    [StructLayout(LayoutKind.Explicit, Size = 40)]
-    private struct Input
-    {
-        [FieldOffset(0)] public uint Type;
-        [FieldOffset(8)] public MouseInput Mouse;
-    }
-
     [DllImport("user32.dll")]
-    private static extern uint SendInput(uint count, Input[] inputs, int size);
+    private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();

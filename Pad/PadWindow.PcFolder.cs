@@ -389,7 +389,9 @@ internal sealed partial class PadWindow
     /// <summary>A folder that refuses: "No access", with Open in Explorer (which may ask Windows for rights); one that is gone: as a faded item.</summary>
     private void PcRefused(Exception? error, string path, Item? item)
     {
-        ThisApp.Log($"pc folder: {error?.GetType().Name} {error?.Message}");
+        // A folder gone or refused is shown, not an error: only something unexpected goes to the log.
+        if (error is not (DirectoryNotFoundException or FileNotFoundException or UnauthorizedAccessException or null))
+            ThisApp.Log($"pc folder: {error.GetType().Name} {error.Message}");
         if (error is UnauthorizedAccessException) ShowToast(Strings.Get("NoAccess"), Strings.Get("OpenInExplorer"), () => PcExplorer(path));
         else if (item != null) NotThere(item);
         else ShowToast(Strings.Get("NotFound"));

@@ -1415,6 +1415,38 @@ try {
   # Every file the test copy has loaded by now, every screen having been shown, so the ones never loaded can be left
   # out of publishing (7 Dec 2026). In $Root\modules.txt.
   try { $script:proc.Refresh(); $script:proc.Modules | ForEach-Object FileName | Sort-Object | Set-Content (Join-Path $Root 'modules.txt') } catch { Say "  modules: $($_.Exception.Message)" }
+  # Gu, 11 Dec 2026: "sometimes double click ctrl may stuck and can't open the search box" (Windows refused the
+  # bar the front three times in a row). Over Start, which stays above every app, the bar closes it first.
+  Part 'barstart' "The search bar over Windows' Start menu: Start closes, the bar comes forward and takes the typing" {
+    function StartIn { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName -in 'StartMenuExperienceHost', 'SearchHost' }
+    function BarIn { (Ours) -and $UIA::FromHandle([CK.M]::GetForegroundWindow()).Current.Name -eq 'Launchpad search' }
+    $full = $shield.Bounds
+    try {
+      # A few pixels short of the screen, so the shield isn't a full-screen window the bar stays away from.
+      $shield.Bounds = New-Object System.Drawing.Rectangle 0, 0, $sw, ($sh - 6); $shield.Activate()
+      function ShieldIn { $p = [uint32]0; [void][CK.M]::GetWindowThreadProcessId([CK.M]::GetForegroundWindow(), [ref]$p); $p -eq $PID }
+      $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (ShieldIn) -and $t.ElapsedMilliseconds -lt 2000) { Nap 100; $shield.Activate() }
+      Nap 300
+      Guard; if (-not (ShieldIn)) { throw "the shield isn't in front: the Windows key not sent ($(Front))" }
+      [CK.M]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero)
+      $t = [Diagnostics.Stopwatch]::StartNew(); while (-not (StartIn) -and $t.ElapsedMilliseconds -lt 2500) { Nap 50 }
+      $start = StartIn; Nap 400; Shot 'barstart-start'
+      # Left Alt twice, only while Start is what is in front.
+      Guard; if (-not (StartIn)) { throw "Start isn't in front: Left Alt not sent ($(Front))" }
+      foreach ($i in 1, 2) { [CK.M]::keybd_event(0xA4, 0x38, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 50; [CK.M]::keybd_event(0xA4, 0x38, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+      $t.Restart(); while (-not (BarIn) -and $t.ElapsedMilliseconds -lt 2000) { Nap 20 }
+      $ms = $t.ElapsedMilliseconds; $in = BarIn; $typing = TypingIn; Shot 'barstart-bar'
+      Check ($start -and $in -and $typing.Seen -and -not (StartIn)) "Start open ($start), Left Alt twice: Start closes and the bar is in front ($in, $ms ms), typing into its field"
+      if (BarIn) { Key 0x1B; Nap 600 }
+      Check (-not (Ours) -and -not (StartIn)) "Esc closes the bar; Start stays closed"
+    }
+    finally {
+      # Start left open by a failure is closed as by hand.
+      if (StartIn) { [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 600 }
+      $shield.Bounds = $full; $shield.Activate(); Nap 300
+    }
+  }
+
   if (Wanted 'quit') {
     Say 'Quit while a name is being changed'
     # Its page from the layout: the parts before may have moved it.
