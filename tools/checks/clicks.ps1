@@ -756,12 +756,15 @@ try {
     $kept = (Layout).sorts.PSObject.Properties | Where-Object { $_.Name -eq $pcDir.ToLowerInvariant() } | Select-Object -First 1
     Check (($rows -join ' ') -eq 'Sub-777 Many-777 run-777 file10-777 b-777 file2-777' -and $kept.Value -eq 'date-') "Date modified: newest first, kept for the folder ($($kept.Value)): $($rows -join ' ')"
     $steps += ", sorted $(Mb)"
-    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1100; Side; Shot 'pc-sub'
+    # One click picks a row, as in Explorer; a double-click opens it (Gu, 11 Dec 2026).
+    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 900; $picked = Status
+    Check ((@(PcRows) -contains 'Sub-777') -and $picked -match '1 selected') "one click picks a folder and leaves it shown ($picked)"
+    DoubleClick 120; Nap 1100; Side; Shot 'pc-sub'
     $steps += ", subfolder $(Mb)"
     Check ((((PcRows) -join ' ') -eq 'inner-4096-777') -and (Shown 'Sub-777')) "into the subfolder, its name in the path above: $((PcRows) -join ' ')"
     Key 0x08; Nap 1000
     Check (@(PcRows) -contains 'Sub-777') 'Backspace: back up'
-    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1100
+    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1100
     # The mouse's back button (XBUTTON1).
     Guard; [CK.M]::mouse_event(0x80, 0, 0, 1, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x100, 0, 0, 1, [IntPtr]::Zero); Nap 1000
     Check (@(PcRows) -contains 'Sub-777') "the mouse's back button: back up"
@@ -792,7 +795,7 @@ try {
     # included), the end reached with the wheel, and the memory taken while open and after closing.
     Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
     $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300
-    $watch = [Diagnostics.Stopwatch]::StartNew(); Click
+    $watch = [Diagnostics.Stopwatch]::StartNew(); DoubleClick 120
     while ($watch.ElapsedMilliseconds -lt 3000 -and @(PcRows)[0] -ne 'many-0000-777') { Start-Sleep -Milliseconds 15 }
     $ms = $watch.ElapsedMilliseconds; Nap 500; Shot 'pc-many'
     MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
@@ -801,16 +804,18 @@ try {
     Key 0x1B; Nap 1500; $mem3 = Mb
     # The same again: what the first time took (WinUI's drawn text, This PC's first search) is taken once, not each time.
     Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
-    $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1200
+    $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1200
     MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
     Nap 900; Key 0x1B; Nap 1500; $mem4 = Mb
     Say "  memory (private): $mem0 MB before, $mem1 MB after the first folder, $mem2 MB with 1,000 rows, $mem3 MB once closed, $mem4 MB after the same again"
     Say "  step by step: $steps"
     Check ($mem4 - $mem3 -le 10) "the 1,000 files browsed again take no more memory ($($mem4 - $mem3) MB more)"
     Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
-    $n = Launches; $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1500
+    $n = Launches; $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 900
+    $one = (Launches) - $n; $stays = Ours
+    DoubleClick 120; Nap 1500
     # Closed: the solid window behind it is hidden (it stays the window in front until another takes it).
-    Check (((Launches) - $n) -eq 1 -and -not [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing')) "a shortcut in it opened once, and the Launchpad closed ($((Launches) - $n))"
+    Check ($one -eq 0 -and $stays -and ((Launches) - $n) -eq 1 -and -not [CK.M]::Shown([uint32]$script:proc.Id, 'Launchpad.Backing')) "a shortcut in it: one click opens nothing ($one, Launchpad in front: $stays); a double-click opened it once, and the Launchpad closed ($((Launches) - $n))"
     Remove-Item -LiteralPath (Join-Path $pcDir 'new-777.txt') -ErrorAction SilentlyContinue
   }
 
@@ -861,7 +866,7 @@ try {
       Key 0x1B; Nap 300
       Check ($boxed -match '2 selected') "a box drawn from the empty space picks the rows it touches ($boxed)"
       # Into Sub-777, then Alt+Left back and Alt+Right forward.
-      $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 1200
+      $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1200
       $in = @(PcRows) -join ' '
       Chord @(0x12, 0x25); Nap 1100; $back = @(PcRows) -contains 'Sub-777'
       Chord @(0x12, 0x27); Nap 1100; $fwd = @(PcRows) -join ' '
@@ -893,8 +898,18 @@ try {
       $grouped = (Shown 'Tiny (0 – 16 KB)') -or (Shown 'Empty')
       ClickOn (Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'None'; Nap 800
       Check $grouped "Group by Size: Explorer's size groups"
+      # Right-click on the empty space below the rows: the folder's own menu, with nothing picked (Gu, 11 Dec 2026).
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500
+      $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; MouseTo ($l.X + 260) ($l.Y + ($l.Y - $p.Y)); Nap 300; RightClick; Nap 900; Shot 'pcf-space-menu'
+      $spaceMenu = @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
+      $none = Status
+      Key 0x1B; Nap 600
+      Check ($spaceMenu -and $none -notmatch 'selected') "right-click on empty space: the folder's own menu (Select all, Refresh: $spaceMenu), nothing picked ($none)"
       # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
       $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      # Its More submenu, in the Launchpad's theme as the menu is: a picture to look at.
+      $more = Find 'More' | Where-Object { $_.Y -gt $r.Y } | Select-Object -First 1
+      if ($more) { MouseTo ($more.X + $more.W / 2) ($more.Y + $more.H / 2); Nap 900; Shot 'pcf-more-menu' }
       ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600; Shot 'pcf-windows-menu'
       $helper = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
       Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 1500

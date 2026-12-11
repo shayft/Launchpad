@@ -18,7 +18,7 @@ namespace Launchpad.Pad;
 /// what an Explorer window holds: tabs, an address bar with back, forward and up, a command bar, a navigation pane,
 /// the Details list (Windows' small icons, names, dates, types and sizes in its own words and formats), a preview
 /// pane and a status bar (see .PcChrome); and Explorer's commands, menus and keys (see .PcCommands) and dragging
-/// (see .PcDrag). One click opens, as everywhere in Launchpad; Ctrl and Shift pick several. Typing filters the folder,
+/// (see .PcDrag). One click picks and a double-click opens, as in Explorer (Gu, 11 Dec 2026); Ctrl and Shift pick several. Typing filters the folder,
 /// then its subfolders through Everything. The folder is read off the window thread and watched only while shown.
 /// </summary>
 internal sealed partial class PadWindow
@@ -80,8 +80,6 @@ internal sealed partial class PadWindow
     private readonly TextBlock _pcEmpty = new() { FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
     private readonly List<PcListRow> _pcPool = new();
     private readonly List<(Border Cell, TextBlock Text, FontIcon Arrow, string Key)> _pcHeads = new();
-    /// <summary>When the panel last went into another folder: a second click of a double-click there opens nothing.</summary>
-    private long _pcMovedMs;
     /// <summary>What was cut: shown faded until pasted, as Explorer shows it.</summary>
     private readonly HashSet<string> _pcCut = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Dimensions and lengths read so far, by path ("" while being read).</summary>
@@ -251,7 +249,6 @@ internal sealed partial class PadWindow
         tab.Entries = entries;
         pc.Tabs.Add(tab);
         _pc = pc;
-        _pcMovedMs = Environment.TickCount64;
         PcRows();
         _pcScrollList.ChangeView(null, 0, null, true);
         OpenFolder(item.Id);
@@ -594,7 +591,11 @@ internal sealed partial class PadWindow
             e.Handled = true;
             if (slot.Entry != null) PcRowTapped(slot, e);
         };
-        row.DoubleTapped += (_, e) => e.Handled = true;
+        row.DoubleTapped += (_, e) =>
+        {
+            e.Handled = true;
+            PcRowDoubleTapped(slot);
+        };
         row.RightTapped += (_, e) =>
         {
             e.Handled = true;
@@ -681,7 +682,6 @@ internal sealed partial class PadWindow
         }
         pc.Types = types!;
         pc.Deep = new();
-        _pcMovedMs = Environment.TickCount64;
         if (_search.Text.Length > 0) _search.Text = "";
         pc.Filter = "";
         PcRows();

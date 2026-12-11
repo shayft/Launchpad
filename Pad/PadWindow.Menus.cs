@@ -69,7 +69,11 @@ internal sealed partial class PadWindow
             // MenuFlyout doesn't: its open popups are given the Launchpad's (10 Dec 2026).
             if (menu is CommandBarFlyout)
                 foreach (Popup open in VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot))
-                    if (open.Child is FrameworkElement shown) shown.RequestedTheme = _stage.RequestedTheme;
+                    if (open.Child is FrameworkElement shown)
+                    {
+                        shown.RequestedTheme = _stage.RequestedTheme;
+                        if (!AppIcons.Dark) LightMenu(shown);
+                    }
             ResetWaitCursor();
             AfterFrames(2, ResetWaitCursor);
             After(300, ResetWaitCursor);
@@ -83,6 +87,49 @@ internal sealed partial class PadWindow
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, GiveSearchKeyboard);
         };
         menu.ShowAt(at, new FlyoutShowOptions { Position = where });
+    }
+
+    /// <summary>
+    /// A menu in Windows 11's shape draws its row of icons and its list on backdrops of Windows' own, which follow the
+    /// window's theme (its content root is always dark, see ApplyLook), not the menu's: in the light theme it showed
+    /// black words on dark glass (Gu, 11 Dec 2026: "your right click panel is dark and i can't see anything"). A backdrop
+    /// set on the menu itself changed nothing. In the light theme those parts are painted with Windows' own light Acrylic
+    /// for menus, and Windows' dark layer over each is hidden.
+    /// </summary>
+    private static void LightMenu(FrameworkElement shown, int tries = 0)
+    {
+        // The list's layer comes a frame or two after the menu has opened: looked for again, each frame, until it is there.
+        if (!LightMenuParts(shown) && tries < 60) AfterFrames(1, () => LightMenu(shown, tries + 1));
+    }
+
+    /// <summary>Paints the parts found; true when each one's backdrop layer was found and hidden.</summary>
+    private static bool LightMenuParts(FrameworkElement shown)
+    {
+        bool all = true;
+        Queue<DependencyObject> left = new();
+        left.Enqueue(shown);
+        while (left.Count > 0)
+        {
+            DependencyObject node = left.Dequeue();
+            if (node is Grid grid && grid.Name.EndsWith("SystemBackdropRoot", StringComparison.Ordinal))
+            {
+                grid.Background = new AcrylicBrush
+                {
+                    TintColor = Windows.UI.Color.FromArgb(255, 252, 252, 252),
+                    TintOpacity = 0,
+                    TintLuminosityOpacity = 0.85,
+                    FallbackColor = Windows.UI.Color.FromArgb(255, 249, 249, 249),
+                };
+                // Windows' backdrop is a layer of its own over the part's background: it goes.
+                Microsoft.UI.Composition.Visual? backdrop = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementChildVisual(grid);
+                if (backdrop != null) backdrop.IsVisible = false;
+                else all = false;
+            }
+            // The list is in a popup of the menu's own.
+            if (node is Popup { Child: { } inner }) left.Enqueue(inner);
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) left.Enqueue(VisualTreeHelper.GetChild(node, i));
+        }
+        return all;
     }
 
     /// <summary>The right-click menu showing, if one is.</summary>

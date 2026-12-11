@@ -17,7 +17,7 @@ namespace Launchpad.Pad;
 
 /// <summary>
 /// Explorer's commands in a folder from the PC (Gu, 10 Dec 2026: "all the functions that i can do in explorer"):
-/// picking (one click opens; Ctrl+click, Shift+click and Ctrl+A pick), the menus (an item's in Windows 11's shape,
+/// picking (one click picks, a double-click opens; Ctrl+click, Shift+click and Ctrl+A pick), the menus (an item's in Windows 11's shape,
 /// the empty space's, New, Sort, View, More), Explorer's keys, renaming in place, and each command. Copying, moving,
 /// deleting and renaming are Windows' own (see FileOps), run off the window thread with the Launchpad kept open for
 /// Windows' questions; Windows' complete menu and single commands run in the helper (see ShellCommands). A command
@@ -116,8 +116,10 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>
-    /// A row pressed: Ctrl and Shift pick, as in Explorer (a plain click opens, on letting go); the middle button
-    /// opens a folder in a new tab; a press may start a drag (see .PcDrag).
+    /// A row pressed, as in Explorer (Gu, 11 Dec 2026: "use double click to open files or folders"): it is picked at
+    /// once, Ctrl adding it and Shift picking the range; one already among several picked stays with them until the
+    /// button is let go, so they can all be dragged. The middle button opens a folder in a new tab; a press may start
+    /// a drag (see .PcDrag).
     /// </summary>
     private void PcRowPressed(PcListRow slot, PointerRoutedEventArgs e)
     {
@@ -127,22 +129,26 @@ internal sealed partial class PadWindow
             if (slot.Entry is { IsFolder: true } f) PcNewTab(f.FullPath, show: false);
             return;
         }
-        if (!props.IsLeftButtonPressed) return;
+        if (!props.IsLeftButtonPressed || _pc is not { } pc || slot.Entry is not { } entry) return;
         EndPcRename(save: true);
         bool ctrl = CtrlDown(), shift = ShiftDown();
         if (ctrl || shift) PcPick(slot.Index, add: ctrl, range: shift);
+        else if (!pc.Tab.Picked.Contains(entry.FullPath)) PcPick(slot.Index, add: false, range: false);
         PcDragPressed(slot, e);
     }
 
+    /// <summary>A plain click let go without a drag: the row is picked alone, as in Explorer (one of several picked too).</summary>
     private void PcRowTapped(PcListRow slot, TappedRoutedEventArgs e)
     {
-        if (CtrlDown() || ShiftDown() || PcDragging) return;
-        // The second click of a double-click, in the folder just opened by the first: nothing.
-        if (Environment.TickCount64 - _pcMovedMs < GetDoubleClickTime()) return;
-        if (slot.Entry is not { } entry) return;
-        // Several picked and one of them clicked: all open, as Enter opens them in Explorer.
-        List<PcEntry> picked = PcPicked();
-        PcOpen(picked.Count > 1 && picked.Contains(entry) ? picked : new() { entry });
+        if (CtrlDown() || ShiftDown() || PcDragging || slot.Entry == null) return;
+        PcPick(slot.Index, add: false, range: false);
+    }
+
+    /// <summary>A double-click opens the row's item: a folder in the panel, a file with its app (the Launchpad closes).</summary>
+    private void PcRowDoubleTapped(PcListRow slot)
+    {
+        if (CtrlDown() || ShiftDown() || PcDragging || slot.Entry is not { } entry) return;
+        PcOpen(new() { entry });
     }
 
     /// <summary>Opens: a folder or drive in the panel (the first, if several), files with their usual apps, closing the Launchpad.</summary>
