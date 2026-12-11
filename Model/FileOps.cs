@@ -540,9 +540,13 @@ internal static partial class FileOps
                         {
                             (string a, string b) = back ? (to, from) : (from, to);
                             if (!Exists(a) || Exists(b) && !string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) continue;
+                            // A move Windows renamed on landing ("keep both": a.txt became "a (2).txt") is given its
+                            // whole path, so it goes back under its own name and Redo finds it there; a move into the
+                            // folder alone would keep the new name.
+                            bool sameName = string.Equals(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase);
                             any |= c.Kind == "rename"
                                 ? Run(owner, FoRename, new[] { a }, b, FofAllowUndo)
-                                : Run(owner, FoMove, new[] { a }, Path.GetDirectoryName(b), FofAllowUndo | FofNoConfirmMkdir);
+                                : Run(owner, FoMove, new[] { a }, sameName ? Path.GetDirectoryName(b) : b, FofAllowUndo | FofNoConfirmMkdir);
                         }
                         return any;
                     case "new":

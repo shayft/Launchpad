@@ -409,7 +409,7 @@ internal sealed partial class PadWindow
             {
                 e.Handled = true;
                 if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcNewTab(path, show: false);
-                else if (!last && !SecondOfDoubleClick(e)) PcGo(path, PcHow.Back);
+                else if (!last && !SecondOfDoubleClick(e)) PcGo(path, PcHow.Up);
             };
             PcDropTarget(b, () => path);
             _pcCrumbs.Children.Add(b);

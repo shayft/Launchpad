@@ -1727,6 +1727,24 @@ Test("several folders renamed keep a dot typed in the name; a moved item's place
     Is(@"Sub>Sub a.txt>a (2).txt b.txt>b.txt c.txt>c.txt", string.Join(" ", landed.OrderBy(l => l.From, StringComparer.Ordinal).Select(l => $"{Path.GetFileName(l.From)}>{Path.GetFileName(l.To)}")), "where each landed");
     Is("a.txt b.txt c.txt", string.Join(" ", undoable.Select(u => Path.GetFileName(u.Item1)).OrderBy(n => n, StringComparer.Ordinal)), "undo moves back all but the merged folder");
 });
+Test("undoing a move Windows renamed (\"keep both\") brings the item back under its own name; redo and undo again", () =>
+{
+    string f = Path.Combine(dir, "ops keep both"), from = Path.Combine(f, "from"), to = Path.Combine(f, "to");
+    Directory.CreateDirectory(from);
+    Directory.CreateDirectory(to);
+    foreach ((string name, string renamed, bool folder) in new[] { ("a.txt", "a (2).txt", false), ("Pics", "Pics (2)", true) })
+    {
+        string mine = Path.Combine(from, name), landed = Path.Combine(to, renamed);
+        if (folder) Directory.CreateDirectory(Path.Combine(mine, "in")); else File.WriteAllText(mine, "mine");
+        if (folder) Directory.CreateDirectory(Path.Combine(to, name)); else File.WriteAllText(Path.Combine(to, name), "there");
+        // What Windows does when the name is taken and "keep both" is chosen, noted as FileOps.Move notes it (see Landed).
+        if (folder) Directory.Move(mine, landed); else File.Move(mine, landed);
+        FileOps.Journal.Add(new FileOps.Change("move", null, new() { (mine, landed) }));
+        True(FileOps.Journal.Undo(0) && Path.Exists(mine) && !Path.Exists(landed), $"{name}: undo: back as {name}");
+        True(FileOps.Journal.Redo(0) && Path.Exists(landed) && !Path.Exists(mine), $"{name}: redo: {renamed} again");
+        True(FileOps.Journal.Undo(0) && Path.Exists(mine) && (!folder || Directory.Exists(Path.Combine(mine, "in"))), $"{name}: undo again: back, with what it held");
+    }
+});
 Test("the keys in a PC folder's list pass over group lines; Home and Page Up stop at the first item", () =>
 {
     PcEntry E(string n) => new(n, @"C:\x\" + n, false, default, 1);
@@ -1763,7 +1781,9 @@ Test("New: Windows' own kinds, a folder first; compressed to ZIP and extracted; 
     True(FileOps.Journal.Undo(0) && !File.Exists(link), "undo: the shortcut goes (to the Recycle Bin)");
     True(FileOps.Journal.Redo(0) && File.Exists(link), "redo: back from it");
 });
-Test("files on the clipboard as Explorer puts them, cut or copied; pasted into a folder (the text that was there is put back)", () =>
+// Only text can be put back afterwards: a picture or files on the clipboard would be lost, so the test waits for another time.
+if (ClipHoldsMore()) Console.WriteLine("  skip  files on the clipboard: it holds more than text now (a picture, files), which this test would lose");
+else Test("files on the clipboard as Explorer puts them, cut or copied; pasted into a folder (the text that was there is put back)", () =>
 {
     string? kept = ClipText();
     try
@@ -1909,6 +1929,20 @@ catch (IOException)
 Console.WriteLine($"{passed} passed, {failed} failed, {clock.ElapsedMilliseconds} ms");
 return failed;
 
+// True when the clipboard holds something other than text (or can't be looked at), which ClipText can't keep.
+static bool ClipHoldsMore()
+{
+    if (!ClipNative.OpenClipboard(0)) return true;
+    try
+    {
+        // Text, its older forms Windows makes from it, and the locale that goes with them.
+        for (uint f = ClipNative.EnumClipboardFormats(0); f != 0; f = ClipNative.EnumClipboardFormats(f))
+            if (f is not (1 or 7 or 13 or 16)) return true;
+        return false;
+    }
+    finally { ClipNative.CloseClipboard(); }
+}
+
 // The clipboard's text, kept while a test puts files on it.
 static string? ClipText()
 {
@@ -1947,6 +1981,7 @@ static class ClipNative
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern nint GetClipboardData(uint format);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern nint SetClipboardData(uint format, nint data);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint EnumClipboardFormats(uint format);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern nint GlobalAlloc(uint flags, nuint bytes);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern nint GlobalLock(nint h);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern bool GlobalUnlock(nint h);

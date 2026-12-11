@@ -36,12 +36,22 @@ internal sealed partial class PadWindow
 
     // Picking.
 
-    /// <summary>The items picked, in the rows' order; none picked, the one the keys are on.</summary>
+    /// <summary>
+    /// The items picked, in the rows' order. Only what is picked: the row with the keys' outline alone (the folder come
+    /// back from, the first match while typing) isn't cut, copied, renamed or deleted, nor counted, as nothing is
+    /// shown picked (Gu, 11 Dec 2026). Enter opens it (<see cref="PcPickedOrKeys"/>).
+    /// </summary>
     private List<PcEntry> PcPicked()
     {
         if (_pc is not { } pc) return new();
-        List<PcEntry> picked = pc.Rows.Where(r => r.Entry != null && pc.Tab.Picked.Contains(r.Entry.FullPath)).Select(r => r.Entry!).ToList();
-        if (picked.Count == 0 && pc.Tab.Current >= 0 && pc.Tab.Current < pc.Rows.Count && pc.Rows[pc.Tab.Current].Entry is { } current) picked.Add(current);
+        return pc.Rows.Where(r => r.Entry != null && pc.Tab.Picked.Contains(r.Entry.FullPath)).Select(r => r.Entry!).ToList();
+    }
+
+    /// <summary>What Enter opens: the items picked, or with none the row the keys are on, so the keys still move through folders.</summary>
+    private List<PcEntry> PcPickedOrKeys()
+    {
+        List<PcEntry> picked = PcPicked();
+        if (picked.Count == 0 && _pc is { } pc && pc.Tab.Current >= 0 && pc.Tab.Current < pc.Rows.Count && pc.Rows[pc.Tab.Current].Entry is { } current) picked.Add(current);
         return picked;
     }
 
@@ -983,14 +993,14 @@ internal sealed partial class PadWindow
                 PcVerb("properties", closes: true);
                 return true;
             case VirtualKey.Enter when ctrl:
-                if (PcPicked() is [var one, ..])
+                if (PcPickedOrKeys() is [var one, ..])
                 {
                     Apps.ShowInFolder(one.FullPath);
                     Close(returnFocus: false);
                 }
                 return true;
             case VirtualKey.Enter:
-                PcOpen(PcPicked());
+                PcOpen(PcPickedOrKeys());
                 return true;
             case VirtualKey.Back when !typing:
                 PcBack();

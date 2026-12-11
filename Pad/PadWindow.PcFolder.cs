@@ -59,6 +59,8 @@ internal sealed partial class PadWindow
         public List<PcEntry> Deep = new();
         public Dictionary<string, string> Types = new(StringComparer.OrdinalIgnoreCase);
         public List<PcRowData> Rows = new();
+        /// <summary>The tab <see cref="Rows"/> were made for, so the keys' row can follow its item when they are made again.</summary>
+        public PcTab? RowsTab;
         public string Filter = "";
         /// <summary>Raised by each reading and each letter typed: an answer for an older one is dropped.</summary>
         public int Version, FilterVersion;
@@ -453,6 +455,8 @@ internal sealed partial class PadWindow
     {
         if (_pc is not { } pc) return;
         PcTab tab = pc.Tab;
+        // The item the keys' row is on, so a new order or a change on the disk doesn't move the outline to another one.
+        string? keys = pc.RowsTab == tab && tab.Current >= 0 && tab.Current < pc.Rows.Count ? pc.Rows[tab.Current].Entry?.FullPath : null;
         if (pc.Filter.Length == 0)
         {
             pc.Rows = PcFolder.Rows(pc.Entries, tab.By, tab.Down, TypeOf, pc.Path.Length == 0 ? PcGroup.None : tab.GroupBy, DateTime.Now);
@@ -468,7 +472,10 @@ internal sealed partial class PadWindow
         // What is picked stays picked where it still is; the keys' row follows its item.
         HashSet<string> there = new(pc.Rows.Where(r => r.Entry != null).Select(r => r.Entry!.FullPath), StringComparer.OrdinalIgnoreCase);
         tab.Picked.RemoveWhere(p => !there.Contains(p));
-        tab.Current = tab.Picked.Count > 0 ? pc.Rows.FindIndex(r => r.Entry != null && tab.Picked.Contains(r.Entry.FullPath)) : Math.Min(tab.Current, pc.Rows.Count - 1);
+        int kept = keys == null ? -1 : pc.Rows.FindIndex(r => r.Entry != null && SamePath(r.Entry.FullPath, keys));
+        tab.Current = tab.Picked.Count > 0 ? pc.Rows.FindIndex(r => r.Entry != null && tab.Picked.Contains(r.Entry.FullPath))
+            : kept >= 0 ? kept : Math.Min(tab.Current, pc.Rows.Count - 1);
+        pc.RowsTab = tab;
     }
 
     /// <summary>Puts the rows in view, and some above and below, into the rows made for them: a folder can list a thousand items.</summary>
@@ -688,7 +695,11 @@ internal sealed partial class PadWindow
 
     // Going places: into a folder, back, forward, up, to another tab.
 
-    private enum PcHow { Push, Back, Forward, Stay }
+    /// <summary>
+    /// How a folder is gone to: Push into it (Back can return), Back and Forward through the tab's history, Up to a
+    /// folder above it (Up or the path's names; history unchanged), Stay to read the shown one again.
+    /// </summary>
+    private enum PcHow { Push, Back, Forward, Up, Stay }
 
     /// <summary>
     /// Another folder in the current tab ("" for This PC): deeper slides in from the right, back and up from the left.
@@ -714,10 +725,22 @@ internal sealed partial class PadWindow
             return;
         }
         bool deeper = how == PcHow.Forward || how == PcHow.Push && path.Length > 0 && (tab.Path.Length == 0 || path.StartsWith(tab.Path.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+        // The history changes only once the folder has been read: changed before, a folder that couldn't be read
+        // (gone since) lost a step, and two quick Backs listed one place twice and dropped another.
         if (how == PcHow.Push && !SamePath(tab.Path, path))
         {
             tab.Back.Add(tab.Path);
             tab.Forward.Clear();
+        }
+        else if (how == PcHow.Back && tab.Back.Count > 0 && SamePath(tab.Back[^1], path))
+        {
+            tab.Back.RemoveAt(tab.Back.Count - 1);
+            tab.Forward.Add(tab.Path);
+        }
+        else if (how == PcHow.Forward && tab.Forward.Count > 0 && SamePath(tab.Forward[^1], path))
+        {
+            tab.Forward.RemoveAt(tab.Forward.Count - 1);
+            tab.Back.Add(tab.Path);
         }
         string came = tab.Path;
         tab.Path = path;
@@ -752,22 +775,17 @@ internal sealed partial class PadWindow
         PcPreviewSoon();
     }
 
+    /// <summary>Back one place in the tab's history; PcGo moves it there once the folder is read.</summary>
     private void PcBack()
     {
         if (_pc is not { } pc || pc.Tab.Back.Count == 0) return;
-        string to = pc.Tab.Back[^1];
-        pc.Tab.Back.RemoveAt(pc.Tab.Back.Count - 1);
-        pc.Tab.Forward.Add(pc.Tab.Path);
-        PcGo(to, PcHow.Back);
+        PcGo(pc.Tab.Back[^1], PcHow.Back);
     }
 
     private void PcForward()
     {
         if (_pc is not { } pc || pc.Tab.Forward.Count == 0) return;
-        string to = pc.Tab.Forward[^1];
-        pc.Tab.Forward.RemoveAt(pc.Tab.Forward.Count - 1);
-        pc.Tab.Back.Add(pc.Tab.Path);
-        PcGo(to, PcHow.Forward);
+        PcGo(pc.Tab.Forward[^1], PcHow.Forward);
     }
 
     /// <summary>Up one folder; from a drive's top to This PC.</summary>
@@ -775,7 +793,7 @@ internal sealed partial class PadWindow
     {
         if (_pc is not { } pc || pc.Path.Length == 0) return;
         string? up = System.IO.Path.GetDirectoryName(pc.Path.TrimEnd('\\'));
-        PcGo(string.IsNullOrEmpty(up) ? "" : up.Length == 2 ? up + "\\" : up, PcHow.Back);
+        PcGo(string.IsNullOrEmpty(up) ? "" : up.Length == 2 ? up + "\\" : up, PcHow.Up);
     }
 
     /// <summary>The folder read again, what is picked kept (F5, and after a change Launchpad made itself).</summary>
@@ -855,8 +873,13 @@ internal sealed partial class PadWindow
             CloseFolder();
             return;
         }
+        // A name being typed is kept first, while the tab it is in is still there: ending it later redrew the rows of a
+        // tab number past the end (the front tab was the last one, closed by its ×), and the panel stopped working.
+        EndPcRename(save: true);
+        int front = Math.Min(index <= pc.TabIndex ? Math.Max(0, pc.TabIndex - (index < pc.TabIndex ? 1 : 0)) : pc.TabIndex, pc.Tabs.Count - 2);
         pc.Tabs.RemoveAt(index);
-        PcSwitchTab(Math.Min(index <= pc.TabIndex ? Math.Max(0, pc.TabIndex - (index < pc.TabIndex ? 1 : 0)) : pc.TabIndex, pc.Tabs.Count - 1));
+        pc.TabIndex = front;
+        PcSwitchTab(front);
     }
 
     // Typing filters the folder, then its subfolders through Everything.

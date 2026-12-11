@@ -123,8 +123,20 @@ public sealed partial class ShortcutField : UserControl
             if (_recording && !IsInside(FocusManager.GetFocusedElement(XamlRoot) as DependencyObject)) Stop();
         };
         ActualThemeChanged += (_, _) => Show();
-        Strings.Changed += Show;
-        Unloaded += (_, _) => { if (_recording) Stop(); };
+        // The language is listened to only while the field is shown: Strings lasts as long as the app, so a field it
+        // still told of was never let go, and each settings page made again kept its old fields.
+        Loaded += (_, _) =>
+        {
+            Strings.Changed -= Show;
+            Strings.Changed += Show;
+            Show();
+        };
+        Unloaded += (_, _) =>
+        {
+            // WinUI can say Unloaded after Loaded when a field moves to another parent: it is still shown then.
+            if (!IsLoaded) Strings.Changed -= Show;
+            if (_recording) Stop();
+        };
         Show();
     }
 

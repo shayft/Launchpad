@@ -771,10 +771,36 @@ try {
     Check ((((PcRows) -join ' ') -eq 'inner-4096-777') -and (Shown 'Sub-777')) "into the subfolder, its name in the path above: $((PcRows) -join ' ')"
     Key 0x08; Nap 1000
     Check (@(PcRows) -contains 'Sub-777') 'Backspace: back up'
+    # Back up, the folder come from has only the keys' outline (11 Dec 2026): none picked, Delete leaves it, Enter opens it.
+    $outlined = Status
+    Key 0x2E; Nap 1200; $kept = Test-Path -LiteralPath (Join-Path $pcDir 'Sub-777')
+    Key 0x0D; Nap 1100; $into = ((PcRows) -join ' ') -eq 'inner-4096-777'
+    Check ($outlined -notmatch 'selected' -and $kept -and $into) "the folder come back from only outlined: none picked ($outlined), Delete leaves it ($kept), Enter opens it ($into)"
+    Key 0x08; Nap 1000
     $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1100
     # The mouse's back button (XBUTTON1).
     Guard; [CK.M]::mouse_event(0x80, 0, 0, 1, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x100, 0, 0, 1, [IntPtr]::Zero); Nap 1000
     Check (@(PcRows) -contains 'Sub-777') "the mouse's back button: back up"
+    # Forward to a folder gone since: the history keeps it, so Forward goes there once it is back (a failed read lost it, 11 Dec 2026).
+    Rename-Item -LiteralPath (Join-Path $pcDir 'Sub-777') 'Sub-777-away' -ErrorAction Stop; Nap 1200
+    Chord @(0x12, 0x27); Nap 1200; $stayed = ((PcRows) -join ' ') -ne 'inner-4096-777'
+    Rename-Item -LiteralPath (Join-Path $pcDir 'Sub-777-away') 'Sub-777' -ErrorAction Stop; Nap 1500
+    Chord @(0x12, 0x27); Nap 1200; $fwd = ((PcRows) -join ' ') -eq 'inner-4096-777'
+    Check ($stayed -and $fwd) "Alt+Right to a folder gone since: stays where it is ($stayed); once it is back, Alt+Right goes into it ($fwd)"
+    Key 0x08; Nap 1000
+    # A name being typed in a second tab, the tab closed by its ×: the panel goes on working (it stopped, 11 Dec 2026).
+    function Edits { @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit))) | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty }).Count }
+    $names0 = @(Find 'pcfold-777' | Where-Object Type -eq 'ControlType.Text').Count
+    Chord @(0x11, 0x54); Nap 1300
+    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500; $edits0 = Edits
+    Key 0x71; Nap 800; $renaming = (Edits) -gt $edits0; Shot 'pc-tab-rename'
+    # The tabs are the row with two of the folder's names; the front one, the new tab, is the right one, its × right of its name.
+    $tabs = @(Find 'pcfold-777' | Where-Object Type -eq 'ControlType.Text' | Group-Object { [Math]::Round($_.Y / 6) } | Where-Object Count -ge 2 | Select-Object -First 1 | ForEach-Object Group | Sort-Object X)
+    if ($tabs.Count -ge 2) { $n = $tabs[-1]; MouseTo ($n.X + $n.W + 18 * $scale) ($n.Y + $n.H / 2); Nap 400; Click; Nap 1100 }
+    $names1 = @(Find 'pcfold-777' | Where-Object Type -eq 'ControlType.Text').Count
+    Key 0x28; Nap 500; $works = (Status) -match '1 selected'; $rows = @(PcRows).Count
+    Check ($renaming -and $tabs.Count -ge 2 -and $names1 -eq $names0 -and $works -and $rows -eq 6) "renaming in the last tab, closed by its ×: renaming ($renaming), the tab gone ($names0 names, then $names1), the keys still pick ($works), $rows rows"
+    Key 0x1B; Nap 400
     # Digits, which no input method composes.
     Typed '10'; Nap 700; Shot 'pc-typed'
     $typed = @(PcRows)
