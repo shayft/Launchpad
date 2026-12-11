@@ -695,11 +695,31 @@ internal sealed class Board
     /// gone (Gu, 9 Dec 2026). The pages keep their number until the next <see cref="Normalize"/>, a page
     /// left empty included, so a page counted during a drag is still the same page.
     /// </summary>
-    public void Lift(string id)
+    public void Lift(string id) => CloseUpAfter(Pick(id));
+
+    /// <summary>
+    /// Picks an item up off its page for a drag, its place left open: nothing moves forward yet, so while it is
+    /// held over its own page the next page stays as it was (Gu, 11 Dec 2026). Returns which pages were full,
+    /// for <see cref="CloseUpAfter"/> once it leaves the page.
+    /// </summary>
+    public bool[] Pick(string id)
     {
         bool[] full = FullPages(Capacity);
         Take(id);
-        CloseUp(full);
+        return full;
+    }
+
+    /// <summary>The items after the place an item was picked up from move forward across the pages that were full (see <see cref="Lift"/>).</summary>
+    public void CloseUpAfter(bool[] wasFull) => CloseUp(wasFull);
+
+    /// <summary>A copy of the pages, to go back to during a drag.</summary>
+    public List<List<string>> CopyPages() => Layout.Pages.Select(page => new List<string>(page)).ToList();
+
+    /// <summary>The pages as copied, in the same list (the grid holds on to it).</summary>
+    public void SetPages(List<List<string>> pages)
+    {
+        Layout.Pages.Clear();
+        Layout.Pages.AddRange(pages.Select(page => new List<string>(page)));
     }
 
     /// <summary>A folder with nothing in it yet, at the end of a page, from the empty-space menu.</summary>

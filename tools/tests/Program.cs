@@ -358,6 +358,38 @@ Test("an app dragged and let go on its own page: every page as it was", () =>
     b.Insert(0, 5, Id("A05"));
     Is(before, string.Join(" | ", b.Layout.Pages.Select(Show)), "pages");
 });
+Test("an app picked up and held on its own page: nothing moves on the next page; let go there, every page as it was", () =>
+{
+    Board b = Fresh(Names("A", 100));
+    string before = string.Join(" | ", b.Layout.Pages.Select(Show));
+    bool[] full = b.Pick(Id("A05"));
+    Is("34 35 30", Counts(b), "while held on its own page");
+    Is(Id("A35"), b.Layout.Pages[1][0], "page 2's first stays first");
+    b.Insert(0, 20, Id("A05"));
+    Is("35 35 30", Counts(b), "let go");
+    Is(Id("A35"), b.Layout.Pages[1][0], "page 2's first never moved");
+    Is(Id("A05"), b.Layout.Pages[0][20], "where it was let go");
+    Board c = Fresh(Names("A", 100));
+    full = c.Pick(Id("A05"));
+    c.Insert(0, 5, Id("A05"));
+    Is(before, string.Join(" | ", c.Layout.Pages.Select(Show)), "let go where it was: as before");
+});
+Test("an app picked up, taken to the next page and back: the icons after it move forward, then back", () =>
+{
+    Board b = Fresh(Names("A", 100));
+    bool[] full = b.Pick(Id("A05"));
+    List<List<string>> open = b.CopyPages();
+    b.CloseUpAfter(full);
+    Is("35 35 29", Counts(b), "away from its page");
+    Is(Id("A35"), b.Layout.Pages[0][^1], "page 2's first, now last on page 1");
+    b.SetPages(open);
+    Is("34 35 30", Counts(b), "back on its page");
+    Is(Id("A35"), b.Layout.Pages[1][0], "page 2's first back in its place");
+    b.CloseUpAfter(full);
+    b.Insert(1, 10, Id("A05"));
+    Is("35 35 30", Counts(b), "let go on page 2");
+    Is(Id("A05"), b.Layout.Pages[1][10], "where it was let go");
+});
 Test("an app put into a folder: the icons after it move forward across pages", () =>
 {
     Board b = Fresh(Names("A", 40));

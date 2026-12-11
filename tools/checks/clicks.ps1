@@ -701,6 +701,39 @@ try {
     ClosePad
   }
 
+  # Gu, 11 Dec 2026: "when i drag one icon, even if i didn't move it to another page, the first icon on the next page
+  # seems to be prepared to move forward, and when i let go ... the other icon seems to fly".
+  Part 'samepage' "An icon dragged about its own full page and let go there: nothing comes in from under the grid, and the next page stays as it was" {
+    # A part of the screen, as a picture.
+    function Strip([int]$left, [int]$top, [int]$right, [int]$bottom) { $b = New-Object System.Drawing.Bitmap ($right - $left), ($bottom - $top); $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($left, $top, 0, 0, $b.Size); $g.Dispose(); $b }
+    # How many of the points 8 px apart differ clearly between two such pictures.
+    function Differ($x, $y) { $n = 0; for ($i = 0; $i -lt $x.Width; $i += 8) { for ($j = 0; $j -lt $x.Height; $j += 8) { $c = $x.GetPixel($i, $j); $d = $y.GetPixel($i, $j); if ([Math]::Abs($c.R - $d.R) + [Math]::Abs($c.G - $d.G) + [Math]::Abs($c.B - $d.B) -gt 60) { $n++ } } }; $n }
+    OpenPad; Side
+    $l = Layout; $p1 = @($l.pages[0]); $p2 = @($l.pages[1])
+    if ($p1.Count -ne 48) { throw "the first page holds $($p1.Count), not 48" }
+    $names = AppNames; $a = Tile $names[0]; $b = Tile $names[10]; $c = Tile $names[11]
+    # Where nothing else moves when it is let go: under the lowest name on the page, and right of the last column,
+    # which an icon flying off to the next page's first place crosses last, slowest (it starts under the screen's edge).
+    $labels = @($names | ForEach-Object { Find $_ | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1 })
+    $top = [int](($labels | ForEach-Object { $_.Y + $_.H } | Measure-Object -Maximum).Maximum + 10 * $scale)
+    $right = [int](($labels | ForEach-Object { $_.X + $_.W / 2 } | Measure-Object -Maximum).Maximum + ($c.X - $b.X) / 2 + 4)
+    # Held between two icons further on, so the others make room there, then let go.
+    $x = ($b.X + $c.X) / 2
+    MouseTo $a.X $a.Y; Nap 400; Down; Nap 150
+    Glide $a.X $a.Y ($a.X + 25) ($a.Y + 25) 4 20; Glide ($a.X + 25) ($a.Y + 25) $x $b.Y 14 25; Nap 900; Shot 'samepage-held'
+    Up
+    $under = @(); $side = @(); $t = [Diagnostics.Stopwatch]::StartNew()
+    while ($t.ElapsedMilliseconds -lt 600) { $under += Strip 0 $top $sw ($sh - 8); $side += Strip $right 0 ($sw - 4) $sh; Start-Sleep -Milliseconds 5 }
+    Nap 1300; Shot 'samepage-dropped'
+    $stillUnder = Strip 0 $top $sw ($sh - 8); $stillSide = Strip $right 0 ($sw - 4) $sh
+    $moved = [Math]::Max(($under | ForEach-Object { Differ $_ $stillUnder } | Measure-Object -Maximum).Maximum, ($side | ForEach-Object { Differ $_ $stillSide } | Measure-Object -Maximum).Maximum)
+    ($under + $side + $stillUnder + $stillSide) | ForEach-Object { $_.Dispose() }
+    Check ($moved -lt 12) "let go on its own page: nothing moves under the grid or right of it ($moved points differ at most, in $($under.Count) pictures of each, under y $top and right of x $right)"
+    $l = Layout; $n1 = @($l.pages[0]); $n2 = @($l.pages[1])
+    Check ($n1.Count -eq 48 -and ($n2 -join ',') -eq ($p2 -join ',') -and $n1[0] -ne $p1[0]) "page 1 holds $($n1.Count) in a new order, page 2 as it was"
+    ClosePad
+  }
+
   # Gu, 10 Dec 2026: a folder from the PC opens inside, as Explorer's Details list.
   # The test folder's rows in the panel, top first: names end in -777, the extension shown or not as Explorer has it.
   function PcRows {

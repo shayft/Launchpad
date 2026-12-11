@@ -43,6 +43,15 @@ internal sealed partial class PadWindow
         /// <summary>Still inside the open folder's panel: it reorders the folder.</summary>
         public bool InFolder;
         public int FolderInsert;
+        /// <summary>
+        /// Picked up from a page: that page, the pages with its place still open, and which pages were full. The
+        /// items after it move forward only once it has left that page (or gone into a folder), and back if it
+        /// returns; null when it came out of a folder.
+        /// </summary>
+        public int Source = -1;
+        public List<List<string>>? Open;
+        public bool[]? WasFull;
+        public bool ClosedUp;
     }
 
     private DragState? _drag;
@@ -190,12 +199,14 @@ internal sealed partial class PadWindow
         }
         else
         {
-            drag.Page = page;
+            drag.Page = drag.Source = page;
             drag.Insert = index;
             _drag = drag;
-            // Taken off the page, and the items after it move forward across full pages (the next page's first
-            // icon waits out of sight past this one); a gap stays where it was until the pointer moves somewhere else.
-            _board.Lift(item.Id);
+            // Taken off the page, its place left open: nothing moves until it is held somewhere else, and nothing on
+            // other pages while it stays on this one (Gu, 11 Dec 2026: the next page's first icon was moved over at
+            // once, and flew back when the icon was let go on its own page).
+            drag.WasFull = _board.Pick(item.Id);
+            drag.Open = _board.CopyPages();
             PlaceTiles(animate: false);
         }
     }
@@ -249,6 +260,19 @@ internal sealed partial class PadWindow
         ClearHover(d);
         int index = ids.FindIndex(x => string.Equals(x, over, StringComparison.OrdinalIgnoreCase));
         SetInsert(d, index + (p.X > cell.X + _m.CellW / 2 ? 1 : 0));
+    }
+
+    /// <summary>
+    /// Away from the page it was picked up from, the items after its place move forward across the pages that were
+    /// full, as if it had gone; back on that page, they are as they were. Called before its page changes or it goes
+    /// into a folder; places nothing.
+    /// </summary>
+    private void LeaveSource(DragState d, bool away)
+    {
+        if (d.Open == null || d.WasFull == null || away == d.ClosedUp) return;
+        if (away) _board.CloseUpAfter(d.WasFull);
+        else _board.SetPages(d.Open);
+        d.ClosedUp = away;
     }
 
     /// <summary>Where each item of a page is shown: in order, with a gap where a dragged item would go.</summary>
@@ -375,6 +399,7 @@ internal sealed partial class PadWindow
         }
         ClearHover(d);
         StayPut(d);
+        LeaveSource(d, away: next != d.Source);
         d.Page = next;
         d.Insert = next < real ? _board.Layout.Pages[next].Count : 0;
         PlaceTiles(animate: true);
@@ -407,6 +432,8 @@ internal sealed partial class PadWindow
         if (d.Target != null)
         {
             FindTile(d.Target)?.SetTarget(false);
+            // Into a folder: it has left its page.
+            LeaveSource(d, away: true);
             bool made = _board.Folder(d.Target) == null;
             string? folder = _board.Combine(d.Target, d.Id);
             if (folder == null) _board.Insert(d.Page, d.Insert, d.Id);

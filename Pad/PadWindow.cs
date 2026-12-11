@@ -1197,18 +1197,18 @@ internal sealed partial class PadWindow : Window
                 {
                     (tile.Parent as Panel)?.Children.Remove(tile);
                     _pages[p].Children.Add(tile);
-                    // Moved forward (or pushed on) across pages: from where it was on its old page.
-                    if (visible && pageOf.TryGetValue(tile, out int q))
-                        Motion2.SlideFrom(tile, new Vector2((float)((q - p) * _m.W + oldX - at.X), (float)(oldY - at.Y)), further: true);
+                    // Moved forward to fill a place, or pushed on, across pages: it doesn't fly across the screen from one
+                    // page to the other (Gu, 11 Dec 2026: an icon flew from under the grid to the top right corner). Onto
+                    // the page shown it fades in where it goes; leaving it, it is simply gone.
+                    if (animate && visible && p == _page && pageOf.ContainsKey(tile)) Motion2.Appear(tile);
                 }
                 else if (animate)
                 {
-                    // Past a full page, kept out of sight while a dragged icon's gap is on the page: it comes back
-                    // from the next page's first place, where it belongs, not from under the grid.
+                    // Past a full page, kept out of sight while a dragged icon's gap was on the page: back in view, it
+                    // fades in where it goes, not from under the grid.
                     if (visible && tile.Opacity == 0)
                     {
-                        Point next = _m.Cell(0);
-                        Motion2.SlideFrom(tile, new Vector2((float)(_m.W + next.X - at.X), (float)(next.Y - at.Y)));
+                        if (p == _page) Motion2.Appear(tile);
                     }
                     else if (oldX != at.X || oldY != at.Y) Motion2.SlideFrom(tile, new Vector2((float)(oldX - at.X), (float)(oldY - at.Y)), further: true);
                 }

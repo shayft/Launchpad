@@ -427,6 +427,7 @@ internal sealed partial class PadWindow
             _board.Lift(d.Id);
             CloseFolder();
             d.Page = Math.Min(_page, Math.Max(0, _board.Layout.Pages.Count - 1));
+            LeaveSource(d, away: d.Page != d.Source);
             d.Insert = d.Page < _board.Layout.Pages.Count ? _board.Layout.Pages[d.Page].Count : 0;
             PlaceTiles(animate: true);
             DragTo(p);
@@ -443,6 +444,8 @@ internal sealed partial class PadWindow
     private void FolderDrop(DragState d, Point ghostAt)
     {
         if (PanelData(_openFolder) is not { } folder) return;
+        // Into a folder: it has left the page it came from.
+        LeaveSource(d, away: true);
         folder.Items.RemoveAll(x => string.Equals(x, d.Id, StringComparison.OrdinalIgnoreCase));
         folder.Items.Insert(Math.Clamp(d.FolderInsert, 0, folder.Items.Count), d.Id);
         // It may have been its page's only item.

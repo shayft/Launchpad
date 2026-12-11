@@ -206,6 +206,18 @@ internal static class Motion2
     }
 
     /// <summary>
+    /// An icon that came over from another page: it fades in where it goes (200 ms) rather than flying across the
+    /// screen from one page to the other (Gu, 11 Dec 2026).
+    /// </summary>
+    public static void Appear(UIElement element)
+    {
+        if (!Enabled) return;
+        Visual visual = VisualOf(element);
+        Play(element, visual, What.Place, Vector3.Zero, Vector3.Zero, 0, Curve.Even);
+        Play(element, visual, What.Opacity, Vector3.Zero, Vector3.One, 200, Curve.Standard);
+    }
+
+    /// <summary>
     /// Fades from what is on screen. <paramref name="done"/> runs once the fade has finished, unless another
     /// took over. <paramref name="even"/> fades evenly, <paramref name="slowing"/> as folders open.
     /// </summary>
