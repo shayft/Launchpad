@@ -756,6 +756,13 @@ try {
     $kept = (Layout).sorts.PSObject.Properties | Where-Object { $_.Name -eq $pcDir.ToLowerInvariant() } | Select-Object -First 1
     Check (($rows -join ' ') -eq 'Sub-777 Many-777 run-777 file10-777 b-777 file2-777' -and $kept.Value -eq 'date-') "Date modified: newest first, kept for the folder ($($kept.Value)): $($rows -join ' ')"
     $steps += ", sorted $(Mb)"
+    # A right-click on a head opens the columns menu and leaves the order alone (it sorted too, 11 Dec 2026); a picture of the head's highlight.
+    $tHead = Find 'Type' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+    MouseTo ($tHead.X + $tHead.W / 2) ($tHead.Y + $tHead.H / 2); Nap 500; Shot 'pc-head-type'
+    RightClick; Nap 800; $colMenu = @(Find 'Date created').Count -gt 0
+    Key 0x1B; Nap 500; Side
+    $keptSort = ((Layout).sorts.PSObject.Properties | Where-Object { $_.Name -eq $pcDir.ToLowerInvariant() } | Select-Object -First 1).Value
+    Check ($colMenu -and ((PcRows) -join ' ') -eq 'Sub-777 Many-777 run-777 file10-777 b-777 file2-777' -and $keptSort -eq 'date-') "a right-click on a head: the columns menu ($colMenu), the order left alone ($keptSort)"
     # One click picks a row, as in Explorer; a double-click opens it (Gu, 11 Dec 2026).
     $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 900; $picked = Status
     Check ((@(PcRows) -contains 'Sub-777') -and $picked -match '1 selected') "one click picks a folder and leaves it shown ($picked)"
@@ -783,7 +790,13 @@ try {
     Set-Content -LiteralPath (Join-Path $pcDir 'new-777.txt') 'x'; Nap 1600; Shot 'pc-new'
     Check (@(PcRows) -contains 'new-777') 'a file made while it is open shows'
     $steps += ", Everything $(Mb), new file $(Mb)"
-    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 800; Shot 'pc-menu'
+    # A right-click with nothing picked: the folder's own menu, even on a row (Gu, 11 Dec 2026).
+    $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 800; Shot 'pc-folder-menu'
+    $folderMenu = (@(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0) -and -not (Find 'Add to Launchpad')
+    Key 0x1B; Nap 500
+    Check $folderMenu "a right-click on a row with nothing picked: the folder's own menu"
+    # Picked with one click, its own menu.
+    Click; Nap 400; RightClick; Nap 800; Shot 'pc-menu'
     $steps += ", menu $(Mb)"
     Check ((Find 'Add to Launchpad') -and (Find 'Show more options') -and (Find 'Cut')) "a row's menu, in Windows 11's shape: Cut among its icons, Add to Launchpad, Show more options"
     Key 0x1B; Nap 500; $menuGone = -not (Find 'Show more options'); Shot 'pc-esc1'
@@ -800,6 +813,14 @@ try {
     $ms = $watch.ElapsedMilliseconds; Nap 500; Shot 'pc-many'
     MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
     Nap 900; Shot 'pc-many-end'; $mem2 = Mb
+    # The scroll bar has room of its own, right of the sizes (it covered them, 11 Dec 2026).
+    $all = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+    $bars = @($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ScrollBar } | ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { -not $_.IsEmpty -and $_.Height -gt $_.Width * 3 })
+    $sizeRight = (@($all | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and $_.Current.Name -match '^[\d,]+ KB$' -and -not $_.Current.BoundingRectangle.IsEmpty } | ForEach-Object { $_.Current.BoundingRectangle.Right }) | Measure-Object -Maximum).Maximum
+    if ($bars.Count -gt 0 -and $sizeRight) {
+      $barLeft = ($bars | Sort-Object X | Select-Object -Last 1).X
+      Check ($sizeRight -le $barLeft) "the scroll bar has room of its own: the sizes end at $sizeRight, the bar starts at $barLeft"
+    } else { Say "  (no scroll bar or sizes found: its room not checked)" }
     Check (@(PcRows) -contains 'many-0999-777') "1,000 files: the first rows in $ms ms (with UI Automation's delay), the last reached with the wheel"
     Key 0x1B; Nap 1500; $mem3 = Mb
     # The same again: what the first time took (WinUI's drawn text, This PC's first search) is taken once, not each time.
@@ -898,15 +919,20 @@ try {
       $grouped = (Shown 'Tiny (0 – 16 KB)') -or (Shown 'Empty')
       ClickOn (Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'None'; Nap 800
       Check $grouped "Group by Size: Explorer's size groups"
-      # Right-click on the empty space below the rows: the folder's own menu, with nothing picked (Gu, 11 Dec 2026).
-      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500
-      $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; MouseTo ($l.X + 260) ($l.Y + ($l.Y - $p.Y)); Nap 300; RightClick; Nap 900; Shot 'pcf-space-menu'
+      # Right-click on the empty space below the rows (Gu, 11 Dec 2026): with nothing picked, the folder's own menu;
+      # with a row picked, that row's menu.
+      LetGo
+      $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; $below = @(($l.X + 260), ($l.Y + ($l.Y - $p.Y)))
+      MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900; Shot 'pcf-space-menu'
       $spaceMenu = @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
-      $none = Status
       Key 0x1B; Nap 600
-      Check ($spaceMenu -and $none -notmatch 'selected') "right-click on empty space: the folder's own menu (Select all, Refresh: $spaceMenu), nothing picked ($none)"
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500
+      MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900
+      $itemMenu = [bool](Find 'Add to Launchpad')
+      Key 0x1B; Nap 600
+      Check ($spaceMenu -and $itemMenu) "right-click on empty space: the folder's own menu with nothing picked ($spaceMenu), the picked row's menu with one ($itemMenu)"
       # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
-      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
       # Its More submenu, in the Launchpad's theme as the menu is: a picture to look at.
       $more = Find 'More' | Where-Object { $_.Y -gt $r.Y } | Select-Object -First 1
       if ($more) { MouseTo ($more.X + $more.W / 2) ($more.Y + $more.H / 2); Nap 900; Shot 'pcf-more-menu' }
@@ -916,7 +942,7 @@ try {
       $left = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
       Check ($helper -ge 1 -and $left -eq 0 -and (Ours)) "Show more options: Windows' own menu from the helper ($helper running), closed with Esc ($left left); the Launchpad stays: $(Ours)"
       # Its Cut, on the test file: still a cut (Preferred DropEffect 2) once the helper has ended; Windows' own lost the mark.
-      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
       ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600
       Shot 'pcf-cut-menu'
       # The menu is a window of the helper's own (#32768), whose items UI Automation doesn't see: they are read from Windows.

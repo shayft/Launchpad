@@ -240,6 +240,7 @@ internal sealed partial class PadWindow
             arrow.Visibility = sorted ? Visibility.Visible : Visibility.Collapsed;
             cell.Visibility = key == "name" || PcShows(key) ? Visibility.Visible : Visibility.Collapsed;
         }
+        PcFitColumns(pc);
         PcColumns(_pcListHead);
         foreach (PcListRow slot in _pcPool) PcColumns(slot.Row);
         _pcListHead.Height = PcHeadH;
@@ -258,6 +259,14 @@ internal sealed partial class PadWindow
         double content = Math.Clamp(listNeeded, Math.Min(most, 330 * k), most);
         _pcScrollList.Height = content - PcHeadH - 7;
         _pcRowsHost.MinHeight = _pcScrollList.Height;
+        // The scroll bar gets room of its own at the right, heads and rows alike, when there is something to scroll:
+        // over the rows, it covered the sizes (Gu, 11 Dec 2026).
+        double room = _pcRowsHost.Height > _pcScrollList.Height + 0.5 ? 16 : 0;
+        if (_pcRowsHost.Margin.Right != room)
+        {
+            _pcRowsHost.Margin = new Thickness(0, 0, room, 0);
+            _pcListHead.Margin = new Thickness(0, 0, room, 0);
+        }
         double panelHeight = chrome + content;
         double top = Math.Max(nameRow + _m.SearchTop + _m.SearchRow + 4, (_m.H - panelHeight + nameRow) / 2);
         _folderPanel.Margin = new Thickness((_m.W - width) / 2, top, 0, 0);

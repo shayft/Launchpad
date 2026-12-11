@@ -581,14 +581,26 @@ internal sealed partial class PadWindow
     private static readonly HashSet<string> PrintKinds = new(StringComparer.OrdinalIgnoreCase) { ".txt", ".pdf", ".doc", ".docx", ".rtf", ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".xls", ".xlsx", ".ppt", ".pptx" };
 
     /// <summary>
-    /// An item's menu, in Windows 11's shape: Cut, Copy, Rename, Share and Delete as a row of icons, then the commands
-    /// that fit what is picked, and Show more options for Windows' complete menu.
+    /// A right-click anywhere in the list, on a row or below them (Gu, 11 Dec 2026): the menu of what is picked, or with
+    /// nothing picked the folder's own menu, as for Explorer's empty space. An item's menu is had by picking it first.
     /// </summary>
-    private async void PcRowMenu(PcListRow slot, PcEntry entry, Point where)
+    private void PcRightClick(Point where)
     {
         if (_pc is not { } pc) return;
         EndPcRename(save: true);
-        if (!pc.Tab.Picked.Contains(entry.FullPath)) PcPick(slot.Index, add: false, range: false);
+        if (pc.Tab.Picked.Count > 0 && PcPicked() is [var first, ..]) PcRowMenu(first, where);
+        else PcSpaceMenu(where);
+    }
+
+    /// <summary>
+    /// The menu of what is picked, in Windows 11's shape: Cut, Copy, Rename, Share and Delete as a row of icons, then the
+    /// commands that fit it (<paramref name="entry"/>, the first picked, for those that take one), and Show more options
+    /// for Windows' complete menu.
+    /// </summary>
+    private async void PcRowMenu(PcEntry entry, Point where)
+    {
+        if (_pc is not { } pc) return;
+        EndPcRename(save: true);
         List<PcEntry> picked = PcPicked();
         bool one = picked.Count == 1, drives = picked.Any(e => e.IsDrive), folders = picked.All(e => e.IsFolder), files = picked.All(e => !e.IsFolder);
         string ext = one && !entry.IsFolder ? Path.GetExtension(entry.Name) : "";
@@ -1046,12 +1058,14 @@ internal sealed partial class PadWindow
         return false;
     }
 
-    /// <summary>The menu key, or Shift+F10: the picked item's menu beside it, or the folder's.</summary>
+    /// <summary>The menu key, or Shift+F10: the menu of what is picked, beside the keys' row, or the folder's.</summary>
     private void PcKeysMenu()
     {
         if (_pc is not { } pc) return;
         PcListRow? slot = _pcPool.FirstOrDefault(s => s.Index >= 0 && s.Index == pc.Tab.Current && s.Entry != null);
-        if (slot?.Entry is { } e) PcRowMenu(slot, e, slot.Row.TransformToVisual(_stage).TransformPoint(new Point(60, slot.Row.ActualHeight)));
-        else PcSpaceMenu(_pcScrollList.TransformToVisual(_stage).TransformPoint(new Point(60, 20)));
+        Point where = slot != null
+            ? slot.Row.TransformToVisual(_stage).TransformPoint(new Point(60, slot.Row.ActualHeight))
+            : _pcScrollList.TransformToVisual(_stage).TransformPoint(new Point(60, 20));
+        PcRightClick(where);
     }
 }

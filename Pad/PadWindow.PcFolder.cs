@@ -172,7 +172,8 @@ internal sealed partial class PadWindow
         // its menu is the folder's own.
         _pcRowsHost.PointerPressed += (_, e) =>
         {
-            if (e.Handled) return;
+            // Only the left button lets go of what is picked: a right-click acts on it (see PcRightClick).
+            if (e.Handled || !e.GetCurrentPoint(_pcRowsHost).Properties.IsLeftButtonPressed) return;
             e.Handled = true;
             if (!CtrlDown()) PcPickNone();
             PcStartBand(e);
@@ -181,8 +182,7 @@ internal sealed partial class PadWindow
         {
             if (e.Handled || _pc == null) return;
             e.Handled = true;
-            PcPickNone();
-            PcSpaceMenu(e.GetPosition(_stage));
+            PcRightClick(e.GetPosition(_stage));
         };
         HookPcDrag();
         _pcList = list;
@@ -205,6 +205,8 @@ internal sealed partial class PadWindow
                 cell.PointerExited += (_, _) => cell.Background = new SolidColorBrush(Colors.Transparent);
                 cell.PointerPressed += (_, e) =>
                 {
+                    // Only the left button sorts: a right-click opens the columns menu (it sorted too, 11 Dec 2026).
+                    if (!e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed) return;
                     e.Handled = true;
                     if (!SecondOfDoubleClick(e)) PcSortBy(by);
                 };
@@ -221,12 +223,61 @@ internal sealed partial class PadWindow
         while (grid.ColumnDefinitions.Count < PcColumnKeys.Length + 1) grid.ColumnDefinitions.Add(new ColumnDefinition());
         SetWidth(0, new GridLength(1, GridUnitType.Star));
         for (int i = 0; i < PcColumnKeys.Length; i++)
-            SetWidth(i + 1, new GridLength(PcShows(PcColumnKeys[i]) ? PcColumnLooks[PcColumnKeys[i]].Width * k : 0));
+            SetWidth(i + 1, new GridLength(PcShows(PcColumnKeys[i]) ? _pcWidths.GetValueOrDefault(PcColumnKeys[i], PcColumnLooks[PcColumnKeys[i]].Width * k) : 0));
 
         void SetWidth(int i, GridLength width)
         {
             if (grid.ColumnDefinitions[i].Width != width) grid.ColumnDefinitions[i].Width = width;
         }
+    }
+
+    /// <summary>Each column's width, from its head and its widest value (see PcFitColumns); a column not in it keeps its fixed width.</summary>
+    private readonly Dictionary<string, double> _pcWidths = new();
+    private readonly Dictionary<(string, double), double> _pcTextWidths = new();
+
+    /// <summary>
+    /// Each column as wide as its contents need, its head (with room for the sort arrow) or its widest value, so a
+    /// head's highlight, which fills its column, fits what is in it (Gu, 11 Dec 2026: Type's was wide and empty, Size's
+    /// reached far left of its sizes). From all the folder's items, not only those a filter leaves, so typing doesn't
+    /// move the columns. Dimensions and Length, read later, keep their fixed widths.
+    /// </summary>
+    private void PcFitColumns(PcView pc)
+    {
+        _pcWidths.Clear();
+        double k = TextK;
+        List<PcEntry> all = pc.Entries.Concat(pc.Deep).ToList();
+        List<PcEntry> files = all.Where(e => !e.IsFolder).ToList();
+        foreach (string key in PcColumnKeys)
+        {
+            if (!PcShows(key) || key is "dimensions" or "length") continue;
+            bool right = PcColumnLooks[key].Right;
+            IEnumerable<string> values = key switch
+            {
+                "folder" => all.Select(e => RelativeFolder(pc, e)).OrderByDescending(v => v.Length).Take(5),
+                "modified" when pc.Path.Length == 0 => all.Where(e => e.Size > 0).Select(e => PcFolder.Bytes(e.Free)),
+                "modified" => all.Take(20).Select(e => PcFolder.When(e.Modified)).Append(PcFolder.When(new DateTime(2026, 12, 28, 23, 58, 0))),
+                "created" => all.Take(20).Select(e => PcFolder.When(e.Created)).Append(PcFolder.When(new DateTime(2026, 12, 28, 23, 58, 0))),
+                "type" => all.Select(TypeOf).Distinct(),
+                "size" when pc.Path.Length == 0 => all.Where(e => e.Size > 0).Select(e => PcFolder.Bytes(e.Size)),
+                "size" => files.Count > 0 ? new[] { PcFolder.SizeText(files.MaxBy(e => e.Size)!) } : Array.Empty<string>(),
+                _ => Array.Empty<string>(),
+            };
+            // A head: its word, the arrow (8 and 6 apart) and its padding and margins (see AddHead); a value: its cell's margins (see NewPcListRow).
+            double head = PcTextWidth(PcHeadWord(key), 12.5) + 16 * k + 2 * PcCellPad + 4;
+            double value = values.Select(v => PcTextWidth(v, 13)).DefaultIfEmpty(0).Max() + (right ? PcCellPad + 12 : PcCellPad + 8);
+            _pcWidths[key] = Math.Ceiling(Math.Min(Math.Max(head, value), 320 * k));
+        }
+    }
+
+    /// <summary>How wide WinUI draws a text at a size (Windows' text size included), kept once measured.</summary>
+    private double PcTextWidth(string text, double size)
+    {
+        if (text.Length == 0) return 0;
+        if (_pcTextWidths.TryGetValue((text, size), out double width)) return width;
+        TextBlock measure = new() { Text = text, FontSize = size };
+        measure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        if (_pcTextWidths.Count > 4000) _pcTextWidths.Clear();
+        return _pcTextWidths[(text, size)] = measure.DesiredSize.Width;
     }
 
     /// <summary>A PC folder's tile was clicked: it is read, then opens in the panel; one that refuses or is gone says so.</summary>
@@ -599,7 +650,7 @@ internal sealed partial class PadWindow
         row.RightTapped += (_, e) =>
         {
             e.Handled = true;
-            if (slot.Entry is { } entry) PcRowMenu(slot, entry, e.GetPosition(_stage));
+            PcRightClick(e.GetPosition(_stage));
         };
         _pcRowsHost.Children.Add(row);
         _pcPool.Add(slot);
@@ -685,12 +736,10 @@ internal sealed partial class PadWindow
         if (_search.Text.Length > 0) _search.Text = "";
         pc.Filter = "";
         PcRows();
-        // Going up or back, the folder come from is picked, as Explorer shows where it was.
+        // Going up or back, the folder come from has the keys' outline, as Explorer shows where it was; it isn't picked,
+        // so a right-click still gives this folder's menu, as with nothing clicked (Gu, 11 Dec 2026).
         if (how != PcHow.Stay && !deeper && pc.Rows.FindIndex(r => r.Entry != null && SamePath(r.Entry.FullPath, came)) is var at && at >= 0)
-        {
-            tab.Picked.Add(pc.Rows[at].Entry!.FullPath);
             tab.Current = at;
-        }
         _pcScrollList.ChangeView(null, tab.Current > 0 ? Math.Max(0, tab.Current * PcRowH - _pcScrollList.ViewportHeight / 2) : 0, null, true);
         LayoutFolder();
         if (_pcList != null && how != PcHow.Stay)
