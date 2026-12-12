@@ -33,7 +33,7 @@ Settings opens on General, showing the shortcut that opens Launchpad: Ctrl+Alt+S
 
 ## This PC search
 
-With [Everything](https://www.voidtools.com/) installed, typing two letters also finds files and folders on your PC. Files you'd never open, in programs' and tools' own folders, are left out of the first rows unless you've opened them; Show more lists them after the rest. Launchpad starts Everything when it needs it. Turn it on or off in Settings → Search, and choose folders to put first or leave out.
+With [Everything](https://www.voidtools.com/) installed, typing two letters also finds files and folders on your PC; from three letters, also by the first letters of their words or by their words typed together ("wrd" or "weeklyreport" finds weekly_report_draft.docx). Files you'd never open, in programs' and tools' own folders, are left out of the first rows unless you've opened them; Show more lists them after the rest. Launchpad starts Everything when it needs it. Turn it on or off in Settings → Search, and choose folders to put first or leave out.
 
 ## Settings
 

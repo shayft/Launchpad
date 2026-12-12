@@ -361,8 +361,12 @@ internal static class Everything
         return DefWindowProc(window, message, wParam, lParam);
     }
 
+    /// <summary>How many Everything found in all for the last answer, more than it sent when they were over the most asked (for the tests).</summary>
+    public static int LastTotal { get; private set; }
+
     private static List<Hit> Parse(byte[] b)
     {
+        LastTotal = (int)BitConverter.ToUInt32(b, 0);
         uint count = BitConverter.ToUInt32(b, 4);
         uint flags = BitConverter.ToUInt32(b, 12);
         List<Hit> hits = new((int)count);

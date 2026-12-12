@@ -8,6 +8,8 @@ public sealed class NameKey
     public string Lower = "";
     public string Stem = "";
     public string[] Words = Array.Empty<string>();
+    /// <summary>Where each of <see cref="Words"/> starts in the name, so a word nearer the front counts a little more.</summary>
+    public int[] WordAt = Array.Empty<int>();
     public string Initials = "";
     public string? Pinyin;
     /// <summary>Where each character's pinyin starts in Pinyin, so "xin" in "weixin" counts as a word start.</summary>
@@ -170,7 +172,9 @@ public sealed class NameKey
             if (dot > 0) stem = name[..dot];
         }
         key.Stem = stem.ToLowerInvariant();
-        key.Words = SplitWords(stem).Select(w => w.ToLowerInvariant()).ToArray();
+        List<(int At, string Word)> words = SplitWords(stem).ToList();
+        key.Words = words.Select(w => w.Word.ToLowerInvariant()).ToArray();
+        key.WordAt = words.Select(w => w.At).ToArray();
         key.Initials = string.Concat(key.Words.Select(w => w[0]));
         if (pinyin && name.Any(IsChinese))
         {
@@ -211,32 +215,42 @@ public sealed class NameKey
 
     public static bool IsChinese(char c) => c is >= '㐀' and <= '鿿' or >= '豈' and <= '﫿';
 
-    /// <summary>Words split at spaces and punctuation, at a small letter followed by a capital, and between letters and digits.</summary>
-    private static IEnumerable<string> SplitWords(string text)
+    /// <summary>
+    /// Words, each with where it starts, split at spaces and punctuation, at a small letter followed by a capital,
+    /// and between letters and digits (so "2024" is a word of 年度报告2024, where Listary counts digits as part of
+    /// the word before).
+    /// </summary>
+    private static IEnumerable<(int At, string Word)> SplitWords(string text)
     {
         System.Text.StringBuilder word = new();
         char previous = ' ';
-        foreach (char c in text)
+        int at = 0;
+        for (int i = 0; i < text.Length; i++)
         {
+            char c = text[i];
             bool boundary = !char.IsLetterOrDigit(c)
                 || (char.IsUpper(c) && char.IsLower(previous))
                 || (char.IsDigit(c) != char.IsDigit(previous) && char.IsLetterOrDigit(previous));
             if (boundary && word.Length > 0)
             {
-                yield return word.ToString();
+                yield return (at, word.ToString());
                 word.Clear();
             }
-            if (char.IsLetterOrDigit(c)) word.Append(c);
+            if (char.IsLetterOrDigit(c))
+            {
+                if (word.Length == 0) at = i;
+                word.Append(c);
+            }
             previous = c;
         }
-        if (word.Length > 0) yield return word.ToString();
+        if (word.Length > 0) yield return (at, word.ToString());
     }
 }
 
 /// <summary>
 /// How well a name matches what was typed. Proper matches: exact 100, starts with 80 (spaces not counted
-/// too), a word in it starts with 65, initials or the starts of its words 50 ("vsc", "vscode"), anywhere
-/// inside 35, each with up to 10 more for a short name. Loose matches, from
+/// too), a word in it starts with 65 (up to 2 more the nearer the front), initials or the starts of its
+/// words 50 ("vsc", "vscode"), anywhere inside 35, each with up to 10 more for a short name. Loose matches, from
 /// <see cref="Loose"/>: the letters in order 15 to 30, one slip 12 to 14. Only in the folder path: 10
 /// (This PC). A loose match always comes after the proper ones, whatever the use (see
 /// <see cref="LocalSearch"/>): the steps of PowerToys' Command Palette, with the slips Windows' own search
@@ -419,7 +433,11 @@ public static class Match
     {
         if (k.Stem == q || k.Lower == q) return 100;
         if (k.Lower.StartsWith(q, StringComparison.Ordinal)) return 80;
-        foreach (string word in k.Words) if (word.StartsWith(q, StringComparison.Ordinal)) return 65;
+        // The first word that starts so, up to 2 more the nearer the front it is, a tenth less for each character before
+        // it (12 Dec 2026, from Listary's order): "report" finds weekly-report-draft before final-draft-report. Never
+        // under 65, which the search bar and other names take as a word's start, nor near the name's start (80).
+        for (int i = 0; i < k.Words.Length; i++)
+            if (k.Words[i].StartsWith(q, StringComparison.Ordinal)) return 65 + Math.Max(0, 2 - 0.1 * (i < k.WordAt.Length ? k.WordAt[i] : 0));
         if (q.Length >= 2 && k.Initials.StartsWith(q, StringComparison.Ordinal)) return 50;
         double best = k.Lower.Contains(q, StringComparison.Ordinal) ? 35 : 0;
         // Pinyin typed in the input method's Chinese mode can come with its syllable marks ("lan'ya").

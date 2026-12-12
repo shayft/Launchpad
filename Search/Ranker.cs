@@ -118,11 +118,16 @@ internal static class Usage
         return q.Length > 0 && _byKey.TryGetValue(key, out List<HistoryEntry>? entries) && entries.Any(e => e.Q.StartsWith(q, StringComparison.Ordinal));
     }
 
-    /// <summary>Files opened through Launchpad whose names match, so anything opened lately is always a candidate.</summary>
+    /// <summary>
+    /// Files opened through Launchpad whose names match (holding the text, or by their initials or words run
+    /// together, as <see cref="Match.Score"/> finds them), so anything opened lately is always a candidate.
+    /// </summary>
     public static IEnumerable<string> PathsMatching(string typed)
     {
         string q = typed.Trim();
-        return _byKey.Keys.Where(k => k.Length > 2 && k[1] == ':' && Path.GetFileName(k).Contains(q, StringComparison.OrdinalIgnoreCase));
+        if (q.Length == 0) return Array.Empty<string>();
+        return _byKey.Keys.Where(k => k.Length > 2 && k[1] == ':' && Path.GetFileName(k) is { Length: > 0 } name
+            && (name.Contains(q, StringComparison.OrdinalIgnoreCase) || Match.Score(q, NameKey.Of(name, true, pinyin: false)) >= Match.Proper));
     }
 
     public static bool IsRecent(string fileName)
@@ -193,14 +198,14 @@ internal static class Ranker
     public const int FirstRows = 15;
 
     /// <summary>
-    /// Asks Everything for candidates three ways, then scores them by how well the name matches and by
+    /// Asks Everything for candidates three ways, and a fourth when needed (see <see cref="Queries"/>), then scores them by how well the name matches and by
     /// how the files are used, best first: not hidden or system files, not ones that have gone
     /// (Everything's index can lag behind a deletion), and not the paths in <paramref name="shownAbove"/>
     /// (the Launchpad section shows them already). The best <see cref="FirstRows"/> and one more, so
     /// Show more knows there are more; or, for Show more, all of them, up to 2,000 from each query
     /// instead of 200 (Everything takes no longer over them). Null when Everything isn't running. The
-    /// queries take about 25 ms each and are given up when the text changes. Everything after the
-    /// queries runs off the window thread.
+    /// queries take 6 to 40 ms each, the one anywhere in the name the longest, as Everything reads every name for it
+    /// (12 Dec 2026), and are given up when the text changes. Everything after the queries runs off the window thread.
     /// </summary>
     /// <param name="skip">For the tests' --queries only: Everything's queries left out, one bit each, in the order below.</param>
     /// <param name="most">For the tests' --queries only: results asked of each query, instead of 200.</param>
@@ -208,28 +213,15 @@ internal static class Ranker
     public static async Task<List<Ranked>?> SearchAsync(string typed, Settings settings, Func<bool> stale, IReadOnlySet<string>? shownAbove = null, bool all = false, int skip = 0, int most = 0, bool bar = false)
     {
         int max = all ? 2000 : most > 0 ? most : 200;
-        string words = Clean(typed);
-        if (words.Length == 0) return new();
-        string first = words.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
-        // Each word in quotes, so it is only ever text to find: unquoted, "content:" made Everything read
-        // inside every file, and "size:", "dupe:" and the like started its other slow searches.
-        string quoted = string.Join(' ', words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => $"\"{w}\""));
-        string exclude = Exclusions(settings.Skip);
-        // Settings may change these lists while the ranking runs on another thread.
+        List<Query> queries = Queries(typed, settings);
+        if (queries.Count == 0) return new();
+        // Settings may change this list while the ranking runs on another thread.
         string[] boost = settings.Boost.ToArray();
-        string places = string.Join("|", new[] { Profile }.Concat(boost).Select(f => $"\"{f.TrimEnd('\\')}\\\""));
-        Task<List<Hit>?> Ask(int n, string query, int sort) =>
-            (skip & (1 << n)) != 0 ? Task.FromResult<List<Hit>?>(new()) : Everything.QueryAsync(query, sort, max, stale);
-        Task<List<Hit>?>[] asks =
-        {
-            Ask(0, $"startwith:\"{first}\" {exclude}", Everything.SortName),
-            Ask(1, $"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest),
-            Ask(2, $"{quoted} {exclude}", Everything.SortModifiedNewest),
-            // No fourth query for the most often opened (runcount:>0): left out, the first rows were the same in all
-            // 54 searches of the tests' --queries, and Everything did about 12% less work for each letter (7 Dec 2026).
-            // Files opened through Launchpad still come from its history, and every hit's run count still counts.
-        };
-        List<Hit>?[] answers = await Task.WhenAll(asks).ConfigureAwait(false);
+        Task<List<Hit>?> Ask(int n) =>
+            (skip & (1 << n)) != 0 ? Task.FromResult<List<Hit>?>(new()) : Everything.QueryAsync(queries[n].Text, queries[n].Sort, max, stale);
+        // The letters in order (the fourth) wait for the rest: see below.
+        int first = Math.Min(queries.Count, InOrderQuery);
+        List<Hit>?[] answers = await Task.WhenAll(Enumerable.Range(0, first).Select(Ask)).ConfigureAwait(false);
         if (answers.All(a => a == null)) return null;
         if (stale()) return new();
         Dictionary<string, Hit> pool = new(StringComparer.OrdinalIgnoreCase);
@@ -259,6 +251,21 @@ internal static class Ranker
             Ranked r = Score(hit, typed, boost);
             if (r.Match > 0 && !(bar && r.Never)) ranked.Add(r);
         }
+        // The letters in order only when the rest found no more than the first rows of names that start with the text
+        // or have a word that does: it brings names typed by their initials or words run together, which come below
+        // those (Match 50 to 60), and it changed the first rows of 1 in 20 everyday words, for 15 ms and 45 ms of
+        // Everything's processor time (12 Dec 2026). Files opened before come from the history whatever it finds.
+        if (queries.Count > InOrderQuery && (all || ranked.Count(r => r.Match >= 65 && !r.Clutter) <= FirstRows))
+        {
+            List<Hit>? more = await Ask(InOrderQuery).ConfigureAwait(false);
+            if (stale()) return new();
+            foreach (Hit hit in more ?? new())
+            {
+                if (!pool.TryAdd(hit.FullPath, hit)) continue;
+                Ranked r = Score(hit, typed, boost);
+                if (r.Match > 0 && !(bar && r.Never)) ranked.Add(r);
+            }
+        }
         // Ties go to the shorter path.
         ranked = ranked.OrderByDescending(r => r.Score).ThenBy(r => r.Hit.FullPath.Length).ToList();
         bool Keep(Ranked r)
@@ -279,6 +286,51 @@ internal static class Ranker
             return ranked.Where((_, i) => keep[i]).OrderBy(r => r.Clutter).ToList();
         }
         return FirstOf(ranked, Keep, stale);
+    }
+
+    /// <summary>One question to Everything: its name (for the tests), its text and its order.</summary>
+    internal readonly record struct Query(string Name, string Text, int Sort);
+
+    /// <summary>Where the letters-in-order query is among <see cref="Queries"/>, when there is one: asked last, and only when needed.</summary>
+    private const int InOrderQuery = 3;
+
+    /// <summary>The questions This PC asks Everything for what was typed, in order; none when nothing is left to find.</summary>
+    internal static List<Query> Queries(string typed, Settings settings)
+    {
+        string words = Clean(typed);
+        if (words.Length == 0) return new();
+        string first = words.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+        // Each word in quotes, so it is only ever text to find: unquoted, "content:" made Everything read
+        // inside every file, and "size:", "dupe:" and the like started its other slow searches.
+        string quoted = string.Join(' ', words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => $"\"{w}\""));
+        string exclude = Exclusions(settings.Skip);
+        string places = string.Join("|", new[] { Profile }.Concat(settings.Boost.ToArray()).Select(f => $"\"{f.TrimEnd('\\')}\\\""));
+        List<Query> queries = new()
+        {
+            new("starts, by name", $"startwith:\"{first}\" {exclude}", Everything.SortName),
+            new("starts, in Gu's folders, newest", $"startwith:\"{first}\" <{places}> {exclude}", Everything.SortModifiedNewest),
+            new("anywhere, newest", $"{quoted} {exclude}", Everything.SortModifiedNewest),
+            // No query for the most often opened (runcount:>0): left out, the first rows were the same in all 54
+            // searches of the tests' --queries, and Everything did about 12% less work for each letter (7 Dec 2026).
+            // Files opened through Launchpad still come from its history, and every hit's run count still counts.
+        };
+        if (InOrder(words) is { } pattern) queries.Add(new("letters in order from the start, newest", $"{pattern} {exclude}", Everything.SortModifiedNewest));
+        return queries;
+    }
+
+    /// <summary>
+    /// For one word of 3 or more Latin letters or digits, a letter among them, an Everything pattern for names that start with its first
+    /// letter and hold the rest in order ("w*r*d*"), for files typed by their initials or their words run together
+    /// ("wrd", "weeklyreport" for weekly_report_draft.txt; 12 Dec 2026, from Listary): the other queries only find
+    /// names holding the text as it is. Everything finds names by their first letters quickly (about 10 to 20 ms,
+    /// where a search anywhere in the name takes 30); <see cref="Match.Score"/> then keeps the names whose words
+    /// start so and drops the rest. Null otherwise: two letters would bring nearly any name, and Everything has no
+    /// pinyin (a pattern of the characters each letter may stand for took 140 to 270 ms).
+    /// </summary>
+    internal static string? InOrder(string words)
+    {
+        if (words.Length < 3 || !words.All(char.IsAsciiLetterOrDigit) || !words.Any(char.IsAsciiLetter)) return null;
+        return string.Join('*', words.ToLowerInvariant().ToCharArray()) + "*";
     }
 
     /// <summary>

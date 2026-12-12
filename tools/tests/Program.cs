@@ -150,6 +150,98 @@ if (args.Length == 2 && args[0] == "--files")
     return 0;
 }
 
+if (args.Length == 2 && args[0] == "--everything")
+{
+    // --everything asks.txt: raw questions to Everything, one a line ("name|query" or "date|query", {x} standing for
+    // This PC's exclusions), each timed as the middle of five tries after one, with how many results came (at most
+    // 200) and the first three names. For trying out a new kind of query. Prints to the console only.
+    if (!Everything.IsRunning)
+    {
+        Console.WriteLine("Everything isn't running");
+        return 1;
+    }
+    string exclude = Ranker.Exclusions(new Settings().Skip);
+    var lines = File.ReadAllLines(args[1]).Where(l => l.Contains('|')).Select(l => l.Split('|', 2))
+        .Select(f => (Shown: $"{f[0]}|{f[1]}", Query: f[1].Replace("{x}", exclude), Sort: f[0] == "date" ? Everything.SortModifiedNewest : Everything.SortName)).ToList();
+    int[] totals = new int[lines.Count];
+    List<Hit>?[] found = lines.Select((l, i) =>
+    {
+        List<Hit>? hits = Everything.QueryAsync(l.Query, l.Sort, 200).GetAwaiter().GetResult();
+        totals[i] = hits == null ? 0 : Everything.LastTotal;
+        return hits;
+    }).ToArray();
+    // Eleven rounds, the lines taking turns, so a slower minute for Everything weighs on each alike.
+    List<double>[] times = lines.Select(_ => new List<double>()).ToArray();
+    for (int round = 0; round < 11; round++)
+        for (int i = 0; i < lines.Count; i++)
+        {
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            Everything.QueryAsync(lines[i].Query, lines[i].Sort, 200).GetAwaiter().GetResult();
+            times[i].Add(watch.Elapsed.TotalMilliseconds);
+        }
+    for (int i = 0; i < lines.Count; i++)
+        Console.WriteLine($"{times[i].Order().ElementAt(5),6:0.0} ms {(found[i] == null ? "no answer" : $"{totals[i],7} found"),-13} {lines[i].Shown}   {string.Join(", ", (found[i] ?? new()).Take(3).Select(h => h.Name))}");
+    return 0;
+}
+
+if (args.Length == 2 && args[0] == "--timing")
+{
+    // --timing words.txt: how long This PC takes for each line, the whole search and each query to Everything alone,
+    // the middle of five tries after one to warm Everything's cache. Prints to the console only.
+    List<AppEntry> appsNow = new();
+    Thread scan = new(() => appsNow = Launchpad.Model.Apps.Scan());
+    scan.SetApartmentState(ApartmentState.STA);
+    scan.Start();
+    scan.Join();
+    Places.SetApps(appsNow);
+    Settings mine = new();
+    try
+    {
+        mine = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad", "settings.json")), StoreJson.Default.Settings) ?? new();
+    }
+    catch (Exception)
+    {
+    }
+    if (Ranker.SearchAsync("test", mine, () => false).GetAwaiter().GetResult() == null)
+    {
+        Console.WriteLine("Everything isn't running");
+        return 1;
+    }
+    static double Middle(Func<double> once)
+    {
+        once();
+        double[] tries = Enumerable.Range(0, 5).Select(_ => once()).OrderBy(t => t).ToArray();
+        return tries[2];
+    }
+    static double Ms(Func<Task> run)
+    {
+        System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        run().GetAwaiter().GetResult();
+        return watch.Elapsed.TotalMilliseconds;
+    }
+    Dictionary<string, List<double[]>> byKind = new();
+    foreach (string q in File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length > 0))
+    {
+        List<Ranker.Query> asks = Ranker.Queries(q, mine);
+        // Each query as asked, then each one sorted newest first again by name, to see what the date order costs.
+        asks.AddRange(asks.Where(a => a.Sort != Everything.SortName).Select(a => a with { Name = a.Name + ", by name instead", Sort = Everything.SortName }).ToList());
+        double whole = Middle(() => Ms(() => Ranker.SearchAsync(q, mine, () => false)));
+        double[] each = asks.Select(a => Middle(() => Ms(() => Everything.QueryAsync(a.Text, a.Sort, 200)))).ToArray();
+        // Launchpad's own part: scoring what the queries brought, alone.
+        List<Hit> pool = Ranker.Queries(q, mine).SelectMany(a => Everything.QueryAsync(a.Text, a.Sort, 200).GetAwaiter().GetResult() ?? new())
+            .DistinctBy(h => h.FullPath, StringComparer.OrdinalIgnoreCase).ToList();
+        double scoring = Middle(() => Ms(() => { foreach (Hit h in pool) Ranker.Score(h, q, mine); return Task.CompletedTask; }));
+        int[] counts = asks.Select(a => Everything.QueryAsync(a.Text, a.Sort, 200).GetAwaiter().GetResult()?.Count ?? -1).ToArray();
+        Console.WriteLine($"{q,-12} {whole,6:0.0} ms in all, scoring {pool.Count} {scoring:0.0}; {string.Join("; ", asks.Select((a, i) => $"{a.Name} {each[i]:0.0} ({counts[i]})"))}");
+        string kind = q.Any(NameKey.IsChinese) ? "Chinese" : q.Length <= 2 ? "two letters" : "three or more";
+        if (!byKind.TryGetValue(kind, out List<double[]>? list)) byKind[kind] = list = new();
+        list.Add(each.Prepend(whole).ToArray());
+    }
+    foreach ((string kind, List<double[]> rows) in byKind)
+        Console.WriteLine($"{kind} ({rows.Count}): {rows.Average(r => r[0]):0.0} ms in all, slowest {rows.Max(r => r[0]):0.0}; each query {string.Join(", ", Enumerable.Range(1, rows[0].Length - 1).Select(i => $"{rows.Average(r => r[i]):0.0}"))} ms");
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--queries")
 {
     // --queries words.txt: what each of This PC's three queries to Everything costs and brings (7 Dec 2026). For each
@@ -169,7 +261,9 @@ if (args.Length == 2 && args[0] == "--queries")
     catch (Exception)
     {
     }
-    System.Diagnostics.Process? everything = System.Diagnostics.Process.GetProcessesByName("Everything").FirstOrDefault();
+    // The search client in this session; Everything's service (session 0) can't be read and answers no queries.
+    int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+    System.Diagnostics.Process? everything = System.Diagnostics.Process.GetProcessesByName("Everything").Concat(System.Diagnostics.Process.GetProcessesByName("Everything64")).FirstOrDefault(p => p.SessionId == session);
     if (everything == null || Ranker.SearchAsync("test", mine, () => false).GetAwaiter().GetResult() == null)
     {
         Console.WriteLine("Everything isn't running");
@@ -180,9 +274,9 @@ if (args.Length == 2 && args[0] == "--queries")
         everything.Refresh();
         return everything.TotalProcessorTime.TotalMilliseconds;
     }
-    string[] names = { "starts, by name", "starts, in Gu's folders, newest", "anywhere, newest" };
-    double[] cpu = new double[3], wall = new double[3];
-    int[] changes = new int[3], lostFirst = new int[3];
+    // Each query by its name, as Ranker.Queries makes them (the fourth only for one word of 3 or more letters).
+    List<string> names = new();
+    Dictionary<string, (double Cpu, double Wall, int Asked, int Changes, int LostFirst)> by = new();
     string[] words = File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length >= 2).ToArray();
     List<string> Firsts(string q, int skip)
     {
@@ -195,25 +289,35 @@ if (args.Length == 2 && args[0] == "--queries")
         Firsts(q, 0);
         List<string> full = Firsts(q, 0);
         List<string> notes = new();
-        for (int k = 0; k < 3; k++)
+        List<Ranker.Query> asked = Ranker.Queries(q, mine);
+        int all = (1 << asked.Count) - 1;
+        for (int k = 0; k < asked.Count; k++)
         {
+            string name = asked[k].Name;
+            if (!names.Contains(name)) names.Add(name);
+            (double Cpu, double Wall, int Asked, int Changes, int LostFirst) s = by.GetValueOrDefault(name);
+            s.Asked++;
             List<string> without = Firsts(q, 1 << k);
             if (!without.SequenceEqual(full))
             {
-                changes[k]++;
-                if (without.FirstOrDefault() != full.FirstOrDefault()) lostFirst[k]++;
+                s.Changes++;
+                if (without.FirstOrDefault() != full.FirstOrDefault()) s.LostFirst++;
                 notes.Add($"without {k + 1}: {full.Except(without).Count()} of {full.Count} rows gone");
             }
             double before = Cpu();
             System.Diagnostics.Stopwatch t = System.Diagnostics.Stopwatch.StartNew();
-            Ranker.SearchAsync(q, mine, () => false, skip: 7 & ~(1 << k)).GetAwaiter().GetResult();
-            wall[k] += t.Elapsed.TotalMilliseconds;
-            cpu[k] += Cpu() - before;
+            Ranker.SearchAsync(q, mine, () => false, skip: all & ~(1 << k)).GetAwaiter().GetResult();
+            s.Wall += t.Elapsed.TotalMilliseconds;
+            s.Cpu += Cpu() - before;
+            by[name] = s;
         }
         Console.WriteLine($"{q,-10} {full.Count} first rows; {(notes.Count == 0 ? "each query can go alone" : string.Join("; ", notes))}");
     }
-    for (int k = 0; k < 3; k++)
-        Console.WriteLine($"query {k + 1} ({names[k]}): Everything {cpu[k] / words.Length:0.0} ms of processor time a search, {wall[k] / words.Length:0.0} ms to answer; left out, the first rows change in {changes[k]} of {words.Length} searches (the first row in {lostFirst[k]})");
+    foreach (string name in names)
+    {
+        var s = by[name];
+        Console.WriteLine($"query {names.IndexOf(name) + 1} ({name}): asked in {s.Asked} of {words.Length} searches; Everything {s.Cpu / s.Asked:0.0} ms of processor time a search, {s.Wall / s.Asked:0.0} ms to answer; left out, the first rows change in {s.Changes} (the first row in {s.LostFirst})");
+    }
     // Fewer results asked of each query: Everything's processor time, and how many searches' first rows change from 200
     // each. (A fourth query, for the most often opened, changed no first rows in 54 searches and went, 7 Dec 2026.)
     foreach (int most in new[] { 200, 100, 50 })
@@ -879,6 +983,54 @@ Test("a file by its name without the extension; a folder's path counts least", (
     True(Score("report", "report.docx", file: true) >= 100, "stem");
     Is(10.0, Score("docs", "a.txt", file: true, folder: @"D:\docs"), "path");
     Is(0.0, Score("", "anything"), "nothing typed");
+});
+
+Console.WriteLine("Files in the order wanted, from the Listary report (12 Dec 2026)");
+// File names from the report's test folders, each list best first as Launchpad should rank them by name alone. Where
+// Listary orders them otherwise, the comment says why Launchpad doesn't follow it.
+(string Typed, string[] Names)[] wanted =
+{
+    // A name starting with the text before one where a later word does (Gu: report-draft-final before draft-report);
+    // among later words, the earlier one first, as Listary does; inside a word last (Listary: at the bottom).
+    ("report", new[] { "report.txt", "report1.txt", "reporting.txt", "reportfinalfinal.txt", "report-draft-final.txt", "draft-report.txt", "WeeklyReportDraft.txt", "weekly-report-draft.txt", "final-draft-report.txt", "myreport.txt" }),
+    // The name is rep, whatever its extension (Listary puts "report" first, counting ".txt" as extra length).
+    ("rep", new[] { "rep.txt", "repo.txt", "report", "report-draft-final.txt", "draft-report.txt" }),
+    ("draft", new[] { "draft-report.txt", "final-draft-report.txt", "WeeklyReportDraft.txt" }),
+    // The extension isn't a word of the name (Listary ranks zzzz.abcd with the word starts).
+    ("abcd", new[] { "abcd.dat", "abcde", "abcdefgh.dat", "zzAbcdzz.dat", "zz-abcdzz.dat", "zzzz.abcd" }),
+    ("qzk", new[] { "qzk", "qzk.dat", "qzkw.dat", "qzkwwwwwwww.dat", "aaQzkbb.dat", "aa_qzkbb.dat" }),
+    // Initials and words run together: found, below the name's start and the words.
+    ("wrd", new[] { "WeeklyReportDraft.txt", "weekly_report_draft.txt" }),
+    ("weeklyreport", new[] { "WeeklyReportDraft.txt", "weekly-report-draft.txt" }),
+};
+foreach ((string typed, string[] names) in wanted)
+    Test($"\"{typed}\": {string.Join(" > ", names)}", () =>
+    {
+        double[] scores = names.Select(n => Score(typed, n, file: true)).ToArray();
+        True(scores.All(s => s > 0), $"all found: {string.Join(", ", scores.Select(s => s.ToString("0.##")))}");
+        for (int i = 1; i < names.Length; i++)
+            True(scores[i - 1] >= scores[i], $"{names[i - 1]} {scores[i - 1]:0.##} before {names[i]} {scores[i]:0.##}");
+    });
+Test("the report's rules Launchpad keeps its own way", () =>
+{
+    // Capitals typed don't matter (Listary finds nothing for "Kilo"); digits start a word (Listary: 2024 inside a word).
+    Is(Score("kilo", "kilo.txt", file: true), Score("Kilo", "kilo.txt", file: true), "capitals");
+    True(Score("2024", "年度报告2024.pdf", file: true) >= 65, "2024 starts a word");
+    True(Score("qzk", "123qzk.dat", file: true) >= 65, "after digits too");
+    // A word far in stays above the initials, whatever the name's length.
+    True(Score("zz", "aaaa bbbb cccc dddd eeee ffff gggg zz.txt", file: true) > Score("ab", "aaaa bbbb.txt", file: true), "word above initials");
+    True(Score("zz", "aaaa bbbb cccc dddd eeee ffff gggg zz.txt", file: true) >= 65, "still a word");
+});
+Test("This PC asks for letters in order from 3 letters of one word, not for two letters, words or Chinese", () =>
+{
+    Is("w*r*d*", Ranker.InOrder("wrd"), "wrd");
+    Is("w*e*e*k*l*y*r*e*p*o*r*t*", Ranker.InOrder("WeeklyReport"), "lower case");
+    Is<string?>(null, Ranker.InOrder("se"), "two letters");
+    Is<string?>(null, Ranker.InOrder("report draft"), "two words");
+    Is<string?>(null, Ranker.InOrder("报告书"), "Chinese");
+    Is<string?>(null, Ranker.InOrder("c++"), "marks");
+    Is<string?>(null, Ranker.InOrder("2026"), "digits alone");
+    Is("v*8*1*4*", Ranker.InOrder("v814"), "a letter and digits");
 });
 
 Console.WriteLine("Finding apps more easily (5 Dec 2026)");
