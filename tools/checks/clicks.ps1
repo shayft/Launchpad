@@ -1,4 +1,7 @@
-param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:TEMP 'launchpad-clicks'), [string[]]$Only = @())
+param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:TEMP 'launchpad-clicks'), [string[]]$Only = @(),
+  # The PC folder's test files, outside %TEMP%: Everything doesn't read Gu's Temp (since 12 Dec 2026), and typing in the
+  # folder finds its subfolders' files through Everything. Deleted at the end.
+  [string]$PcRoot = $(if (Test-Path 'D:\temp') { 'D:\temp\launchpad-clicks' } else { Join-Path $env:TEMP 'launchpad-clicks' }))
 # Clicks, keys, the wheel, Rename and This PC search in a test copy of Launchpad (its own data folder under %TEMP%, with
 # copies of the daily layout's items, settings, history and icons): one line per check, "ok" or "FAIL",
 # and pictures in $Root\shots. After a review's checks of 26 Nov 2026. Run it through tools\frames\waitidle.ps1:
@@ -185,7 +188,7 @@ if (Wanted 'gone') {
 }
 # A folder from the PC on the second page (10 Dec 2026): two files a day apart and one older, a subfolder, a
 # hidden file, and a shortcut to the logging command, the only item the check opens.
-$pcDir = Join-Path $Root 'pcfold-777'
+$pcDir = Join-Path $PcRoot 'pcfold-777'
 if ((Wanted 'pcfolder') -or (Wanted 'pcfiles') -or (Wanted 'pcprops') -or (Wanted 'pcfixes')) {
   Remove-Item $pcDir -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force (Join-Path $pcDir 'Sub-777') | Out-Null
@@ -1060,8 +1063,9 @@ try {
     $text = @(Find 'Text Document' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
     Key 0x1B; Nap 500
     Check $text 'New lists Text Document'
-    # The path: every part while there is room, no "…" (the test folder is seven parts down).
-    $whole = (Shown 'Users') -and (Shown 'AppData') -and (Shown 'launchpad-clicks') -and -not (Shown '…')
+    # The path: every part while there is room, no "…".
+    $up = Split-Path $pcDir
+    $whole = (Shown (Split-Path (Split-Path $up) -Leaf)) -and (Shown (Split-Path $up -Leaf)) -and -not (Shown '…')
     Check $whole "the path shows every part, with no …"
     # The left pane: the opened folder isn't in it unless pinned; This PC is marked for a folder on its drives (pictured).
     Check (-not (NavItem 'pcfold-777')) "the left pane doesn't list the opened folder"
@@ -1662,4 +1666,7 @@ finally {
   $err = Join-Path $data 'error.log'
   if (Test-Path $err) { Say '  the test copy''s error.log:'; Get-Content $err | Select-String -NotMatch '^\s+at ' | ForEach-Object { Say "    $_" } } else { Say '  the test copy logged nothing' }
   Say "  test copy still running: $([bool]($script:proc -and -not $script:proc.HasExited)); failed: $($script:failed)"
+  # The PC folder's test files go; their folder too, when it holds nothing else.
+  Remove-Item -LiteralPath $pcDir -Recurse -Force -ErrorAction SilentlyContinue
+  if ($PcRoot -ne $Root -and (Test-Path $PcRoot) -and -not (Get-ChildItem -LiteralPath $PcRoot -Force)) { Remove-Item -LiteralPath $PcRoot -Force }
 }
