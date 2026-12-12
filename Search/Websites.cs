@@ -188,17 +188,21 @@ internal static unsafe class Websites
     /// </summary>
     public static void Refresh(Action? done = null)
     {
-        string? profile = Profile();
-        if (profile == null) return;
-        string history = Path.Combine(profile, "History"), bookmarks = Path.Combine(profile, "Bookmarks");
-        DateTime h = File.Exists(history) ? File.GetLastWriteTimeUtc(history) : default, b = File.Exists(bookmarks) ? File.GetLastWriteTimeUtc(bookmarks) : default;
-        bool never = ReferenceEquals(_current, Known.None);
-        if (!never && (h == _historyTime && b == _bookmarksTime || Environment.TickCount64 - _readAt < 5 * 60_000)) return;
         if (Interlocked.Exchange(ref _reading, 1) == 1) return;
+        // All of it off the window thread, the profile too: Chrome's Local State, which names it, is read whole, and was
+        // read on the window thread at each opening of the bar.
         _ = Task.Run(() =>
         {
+            bool tried = false;
             try
             {
+                string? profile = Profile();
+                if (profile == null) return;
+                string history = Path.Combine(profile, "History"), bookmarks = Path.Combine(profile, "Bookmarks");
+                DateTime h = File.Exists(history) ? File.GetLastWriteTimeUtc(history) : default, b = File.Exists(bookmarks) ? File.GetLastWriteTimeUtc(bookmarks) : default;
+                bool never = ReferenceEquals(_current, Known.None);
+                if (!never && (h == _historyTime && b == _bookmarksTime || Environment.TickCount64 - _readAt < 5 * 60_000)) return;
+                tried = true;
                 Known read = Read(profile);
                 _current = read;
                 _historyTime = h;
@@ -209,10 +213,11 @@ internal static unsafe class Websites
             {
                 // How it went, never a site.
                 PersonalApps.ThisApp.Log($"websites: Chrome's history wasn't read ({e.GetType().Name})");
+                tried = true;
             }
             finally
             {
-                _readAt = Environment.TickCount64;
+                if (tried) _readAt = Environment.TickCount64;
                 Volatile.Write(ref _reading, 0);
             }
         });

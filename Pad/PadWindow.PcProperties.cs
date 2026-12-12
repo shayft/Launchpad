@@ -48,6 +48,8 @@ internal sealed partial class PadWindow
         public StackPanel? Details;
         public bool DetailsRead;
         public Button? Done;
+        /// <summary>Done is being carried out: a second Done or Enter meanwhile does nothing.</summary>
+        public bool Applying;
     }
 
     /// <summary>The layer the panel lives in: the Launchpad dimmed behind it, as behind a dialog; a click there closes it.</summary>
@@ -131,7 +133,9 @@ internal sealed partial class PadWindow
         }
         else
         {
-            string text = !one ? PropCounts(facts) : f.IsDrive ? (f.Name.Length > 0 ? $"{f.Name} ({f.Path.TrimEnd('\\')})" : f.Path.TrimEnd('\\')) : f.Name;
+            // Several drives by their letters ("C:, D:"); other things several by how many of each.
+            string text = !one ? (facts.All(x => x.IsDrive) ? string.Join(", ", facts.Select(x => x.Path.TrimEnd('\\'))) : PropCounts(facts))
+                : f.IsDrive ? (f.Name.Length > 0 ? $"{f.Name} ({f.Path.TrimEnd('\\')})" : f.Path.TrimEnd('\\')) : f.Name;
             title = new TextBlock { Text = text, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
         }
         Grid.SetColumn(title, 1);
@@ -163,7 +167,9 @@ internal sealed partial class PadWindow
             body.ChangeView(null, 0, null, true);
             if (pages[index].Page == props.Details && !props.DetailsRead) PropDetails(props, f.Path);
         }
-        int first = f.Shortcut != null ? 1 : 0;
+        // A shortcut's own tab first, as Windows shows it; only one item has that tab (several picked, the first being a
+        // shortcut, asked for a tab that wasn't there, and the panel failed to open).
+        int first = Math.Max(0, pages.FindIndex(p => p.Word == "ShortcutTab"));
         if (pages.Count > 1)
         {
             Segmented tabs = new() { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12) };
@@ -238,19 +244,23 @@ internal sealed partial class PadWindow
         List<ItemProperties.Facts> facts = props.Facts;
         ItemProperties.Facts f = facts[0];
         string bytes = Strings.Get("BytesCount");
-        if (facts.Count == 1 && f.IsDrive)
+        // A drive, or several (This PC's list): their space together, and no attributes (a drive's top isn't hidden or
+        // read-only). Several drives used to fall to the folders' branch and say "Calculating" for ever.
+        if (facts.All(x => x.IsDrive))
         {
-            page.Children.Add(PropRow("TypeColumn", f.Type));
-            page.Children.Add(PropRow("FileSystem", f.FileSystem ?? ""));
+            string Same(Func<ItemProperties.Facts, string> of, string several) => facts.Select(of).Distinct().Count() == 1 ? of(f) : several;
+            page.Children.Add(PropRow("TypeColumn", Same(x => x.Type, Strings.Get("MultipleTypes"))));
+            page.Children.Add(PropRow("FileSystem", Same(x => x.FileSystem ?? "", "")));
             page.Children.Add(PropLine());
-            long used = Math.Max(0, f.Capacity - f.Free);
+            long capacity = facts.Sum(x => x.Capacity), free = facts.Sum(x => x.Free);
+            long used = Math.Max(0, capacity - free);
             page.Children.Add(PropRow("UsedSpace", ItemProperties.LongBytes(used, bytes)));
-            page.Children.Add(PropRow("FreeSpace", ItemProperties.LongBytes(f.Free, bytes)));
+            page.Children.Add(PropRow("FreeSpace", ItemProperties.LongBytes(free, bytes)));
             page.Children.Add(PropLine());
-            page.Children.Add(PropRow("Capacity", ItemProperties.LongBytes(f.Capacity, bytes)));
+            page.Children.Add(PropRow("Capacity", ItemProperties.LongBytes(capacity, bytes)));
             // How full it is, as Windows' ring shows it: here a bar, as Explorer's This PC draws a drive.
             Grid bar = new() { Height = 8, Margin = new Thickness(0, 10, 0, 6), CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Plates.White(0.16)) };
-            double share = f.Capacity > 0 ? (double)used / f.Capacity : 0;
+            double share = capacity > 0 ? (double)used / capacity : 0;
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, share), GridUnitType.Star) });
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1 - share), GridUnitType.Star) });
             bar.Children.Add(new Border { CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(share > 0.9 ? Color.FromArgb(255, 0xE8, 0x4A, 0x4A) : Color.FromArgb(255, 0x4C, 0xA0, 0xFF)) });
@@ -429,7 +439,7 @@ internal sealed partial class PadWindow
     /// <summary>Done: the changes made in the panel are kept (attributes, Unblock, the shortcut's settings, then the name), and the panel closes.</summary>
     private async void ApplyPcProperties()
     {
-        if (_props is not { } props || _pc is not { } pc) return;
+        if (_props is not { } props || _pc is not { } pc || props.Applying) return;
         ItemProperties.Facts f = props.Facts[0];
         string name = props.Name?.Text.Trim() ?? "";
         bool rename = props.Name != null && name.Length > 0 && name != f.Name;
@@ -439,6 +449,9 @@ internal sealed partial class PadWindow
             props.Name?.Focus(FocusState.Programmatic);
             return;
         }
+        // A shortcut's settings are written before the panel closes: Done pressed twice meanwhile renamed twice, and
+        // Windows said the file couldn't be found.
+        props.Applying = true;
         bool changed = false;
         foreach (ItemProperties.Facts x in props.Facts)
         {

@@ -467,7 +467,16 @@ internal static class Store
             List<HistoryEntry>? history;
             lock (HistoryLock) history = _pendingHistory;
             if (history == null) return;
-            Write(HistoryFile, JsonSerializer.Serialize(history, StoreJson.Default.ListHistoryEntry));
+            try
+            {
+                Write(HistoryFile, JsonSerializer.Serialize(history, StoreJson.Default.ListHistoryEntry));
+            }
+            catch (Exception e)
+            {
+                // As for the layout: escaping, it would end this writer with the list still pending, and no later save
+                // would start one again.
+                PersonalApps.ThisApp.Log($"history not saved: {e.Message}");
+            }
             lock (HistoryLock)
             {
                 if (ReferenceEquals(_pendingHistory, history))

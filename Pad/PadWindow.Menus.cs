@@ -3,6 +3,7 @@ using Launchpad.Search;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PersonalApps;
 using Windows.ApplicationModel.DataTransfer;
@@ -56,6 +57,10 @@ internal sealed partial class PadWindow
     private void ShowMenu(FlyoutBase menu, FrameworkElement at, Point where)
     {
         Steps.Note("menu");
+        // Opened with the menu key or Shift+F10: the keyboard goes into it at once, as in Explorer.
+        bool fromKeys = Environment.TickCount64 - _menuFromKeysAt < 2000;
+        _menuFromKeysAt = long.MinValue / 2;
+        if (fromKeys) menu.Opened += (_, _) => AfterFrames(2, () => FocusMenu(last: false));
         // The theme is applied only when it changed: switching it on every menu made WinUI prepare
         // every element in the window again.
         ApplyLook();
@@ -134,6 +139,43 @@ internal sealed partial class PadWindow
 
     /// <summary>The right-click menu showing, if one is.</summary>
     private FlyoutBase? _openMenu;
+
+    /// <summary>When a menu was last asked for with the keyboard (the menu key, Shift+F10): its items take the keyboard as it opens.</summary>
+    private long _menuFromKeysAt = long.MinValue / 2;
+
+    /// <summary>Whether the keyboard is in an open menu (one of its items, or its own list in Windows 11's shape).</summary>
+    private bool FocusInMenu()
+    {
+        if (_root.XamlRoot == null || FocusManager.GetFocusedElement(_root.XamlRoot) is not DependencyObject focused) return false;
+        HashSet<DependencyObject> menus = new();
+        foreach (Popup open in VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot))
+            if (open.Child is { } child) menus.Add(child);
+        for (DependencyObject? node = focused; node != null; node = VisualTreeHelper.GetParent(node))
+            if (menus.Contains(node)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The keyboard into the open menu, on its first item or its last: from there the menu moves through its items with
+    /// the arrows, opens one with Enter and closes with Esc by itself. For a menu opened while the keyboard stayed
+    /// elsewhere (the search field), and for one opened with the menu key or Shift+F10.
+    /// </summary>
+    private void FocusMenu(bool last)
+    {
+        if (_root.XamlRoot == null) return;
+        List<Control> items = new();
+        void Walk(DependencyObject node)
+        {
+            if (node is UIElement { Visibility: Visibility.Collapsed }) return;
+            if (node is Control { IsEnabled: true } c && c is ButtonBase or MenuFlyoutItemBase && c is not MenuFlyoutSeparator) items.Add(c);
+            // A menu in Windows 11's shape keeps its list in a popup of its own.
+            if (node is Popup { Child: { } inner }) Walk(inner);
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) Walk(VisualTreeHelper.GetChild(node, i));
+        }
+        foreach (Popup open in VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot))
+            if (open.Child is { } child) Walk(child);
+        (last ? items.LastOrDefault() : items.FirstOrDefault())?.Focus(FocusState.Keyboard);
+    }
 
     /// <summary>
     /// An item: Open, Run as admin (apps and .exe files), Open location, Rename, Edit icon, then Hide

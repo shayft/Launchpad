@@ -428,14 +428,20 @@ internal sealed partial class PadWindow
 
     private async void PcCompress()
     {
-        if (_pc is not { } pc || !PcCanChange) return;
-        List<string> paths = PcPaths();
-        string folder = pc.Path;
+        if (_pc is not { } pc || PcPicked() is not { Count: > 0 } picked || picked.Any(e => e.IsDrive)) return;
+        List<string> paths = picked.Select(e => e.FullPath).ToList();
+        // Beside the first item, as Explorer puts it: a left-pane folder's ZIP went into the folder shown (or nowhere, in
+        // This PC), and a search result's too.
+        string folder = Path.GetDirectoryName(paths[0].TrimEnd('\\')) is { Length: > 0 } beside ? beside : pc.Path;
         ShowToast(Strings.Get("Working"));
         string? zip = await PcRun(() => FileOps.Compress(paths, folder));
         if (zip == null) return;
-        await PcRefreshAsync(new[] { zip });
-        PcBeginRename();
+        if (_pc == pc && SamePath(folder, pc.Path))
+        {
+            await PcRefreshAsync(new[] { zip });
+            PcBeginRename();
+        }
+        else if (IsOpen) ShowToast(Strings.Get("Done"));
     }
 
     private async void PcExtract(string zip)
@@ -449,10 +455,39 @@ internal sealed partial class PadWindow
     {
         List<string> paths = PcPaths();
         if (paths.Count == 0) return;
-        List<string> made = new();
-        foreach (string p in paths) made.Add(await ShellThread.Run(() => FileOps.Shortcut(p)));
-        await PcRefreshAsync(made);
-        if (made.Count == 1) PcBeginRename();
+        (List<string> made, List<string> refused) = await PcShortcuts(paths, null);
+        if (made.Count > 0)
+        {
+            await PcRefreshAsync(made);
+            if (made.Count == 1 && refused.Count == 0) PcBeginRename();
+        }
+        // A folder that can't be written to (Program Files, Windows): Explorer offers the Desktop instead, and so does this.
+        // Before, the error went unsaid and Launchpad started afresh later (a review's finding, 12 Dec 2026).
+        if (refused.Count > 0 && IsOpen) ShowToast(Strings.Get("ShortcutNotHere"), Strings.Get("Desktop"), async () =>
+        {
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            (List<string> onDesktop, _) = await PcShortcuts(refused, desktop);
+            if (IsOpen) ShowToast(Strings.Get(onDesktop.Count > 0 ? "Done" : "CantChange"));
+        });
+    }
+
+    /// <summary>Shortcuts to the items, beside each or in <paramref name="folder"/>: those made, and the items whose shortcut couldn't be.</summary>
+    private static async Task<(List<string> Made, List<string> Refused)> PcShortcuts(List<string> paths, string? folder)
+    {
+        List<string> made = new(), refused = new();
+        foreach (string p in paths)
+        {
+            try
+            {
+                made.Add(await ShellThread.Run(() => FileOps.Shortcut(p, folder)));
+            }
+            catch (Exception e)
+            {
+                ThisApp.Log($"pc shortcut: {e.GetType().Name} {e.Message}");
+                refused.Add(p);
+            }
+        }
+        return (made, refused);
     }
 
     private void PcCopyAsPath()
@@ -586,7 +621,7 @@ internal sealed partial class PadWindow
             };
             menu.PrimaryCommands.Add(b);
         }
-        void Secondary(string word, string glyph, Action run, MenuFlyout? sub = null, IconElement? icon = null)
+        AppBarButton Secondary(string word, string glyph, Action run, MenuFlyout? sub = null, IconElement? icon = null)
         {
             AppBarButton b = new() { Icon = icon ?? new FontIcon { Glyph = glyph }, Label = Strings.Get(word) };
             if (sub != null) b.Flyout = sub;
@@ -596,7 +631,11 @@ internal sealed partial class PadWindow
                 run();
             };
             menu.SecondaryCommands.Add(b);
+            return b;
         }
+        // Commands Windows has only for some kinds of file (Print, Edit in Notepad): dimmed once Windows' menu, read
+        // below, turns out not to have them for these. Chosen anyway, they closed the Launchpad and did nothing.
+        List<(AppBarButton Button, string Verb)> windowsOnly = new();
         void Line() => menu.SecondaryCommands.Add(new AppBarSeparator());
 
         bool canChange = !nav && (!drives && pc.Path.Length > 0 || !drives && pc.Filter.Length > 0);
@@ -645,8 +684,8 @@ internal sealed partial class PadWindow
             Apps.ShowInFolder(entry.FullPath);
             Close(returnFocus: false);
         });
-        if (one && files && NotepadThere) Secondary("EditInNotepad", "", () => PcVerb(NotepadVerb, closes: true), icon: PcProgramIcon(Path.Combine(Environment.SystemDirectory, "notepad.exe")));
-        if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) Secondary("Print", "", () => PcVerb("print", closes: true));
+        if (one && files && NotepadThere) windowsOnly.Add((Secondary("EditInNotepad", "", () => PcVerb(NotepadVerb, closes: true), icon: PcProgramIcon(Path.Combine(Environment.SystemDirectory, "notepad.exe"))), NotepadVerb));
+        if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) windowsOnly.Add((Secondary("Print", "", () => PcVerb("print", closes: true)), "print"));
         Line();
         if (one && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)) Secondary("ExtractAll", "", () => PcExtract(entry.FullPath));
         if (!drives) Secondary("CompressToZip", "", PcCompress);
@@ -675,7 +714,13 @@ internal sealed partial class PadWindow
             if (session != null)
             {
                 menu.Closed += (_, _) => session.Dispose();
-                _ = FillFromWindows(session, fromWindows, () => menu.Hide());
+                _ = FillFromWindows(session, fromWindows, () => menu.Hide(), entries =>
+                {
+                    // An empty list means Windows' menu couldn't be read: then nothing is dimmed.
+                    if (entries.Count == 0) return;
+                    foreach ((AppBarButton button, string verb) in windowsOnly)
+                        button.IsEnabled = entries.Any(e => e.Verb.Equals(verb, StringComparison.OrdinalIgnoreCase));
+                });
             }
         }
         ShowMenu(menu, _stage, where);
@@ -752,9 +797,10 @@ internal sealed partial class PadWindow
     /// Fills the submenus taken from Windows' menu once the helper has read it: each with the entries of the one it is,
     /// or "Not available" when Windows' menu has none such. A pick runs in the helper.
     /// </summary>
-    private async Task FillFromWindows(ShellCommands.MenuSession session, List<(MenuFlyout Sub, Func<ShellCommands.MenuEntry, bool> Is, Func<string, Task<IconElement?>> Icon)> wanted, Action hide)
+    private async Task FillFromWindows(ShellCommands.MenuSession session, List<(MenuFlyout Sub, Func<ShellCommands.MenuEntry, bool> Is, Func<string, Task<IconElement?>> Icon)> wanted, Action hide, Action<List<ShellCommands.MenuEntry>>? read = null)
     {
         List<ShellCommands.MenuEntry> entries = await session.Entries;
+        read?.Invoke(entries);
         foreach ((MenuFlyout sub, Func<ShellCommands.MenuEntry, bool> isIt, Func<string, Task<IconElement?>> iconFor) in wanted)
         {
             sub.Items.Clear();
@@ -1154,7 +1200,7 @@ internal sealed partial class PadWindow
                 PcCloseTab(pc.TabIndex);
                 return true;
             case VirtualKey.N when ctrl && shift:
-                if (PcCanMakeHere) PcCreate(FileOps.NewKinds()[0], Strings.Get("NewFolder"));
+                if (PcCanMakeHere) PcCreate(FileOps.Folder, Strings.Get("NewFolder"));
                 return true;
             case VirtualKey.C when ctrl && shift:
                 PcCopyAsPath();
@@ -1194,6 +1240,7 @@ internal sealed partial class PadWindow
         Point where = slot != null
             ? slot.Row.TransformToVisual(_stage).TransformPoint(new Point(60, slot.Row.ActualHeight))
             : _pcScrollList.TransformToVisual(_stage).TransformPoint(new Point(60, 20));
+        _menuFromKeysAt = Environment.TickCount64;
         PcRightClick(where);
     }
 }

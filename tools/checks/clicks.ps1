@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, admin, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, flow, pcfolder, pcfiles, pcprops, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
+# hide, newfolder, makefolder, flow, pcfolder, pcfiles, pcprops, pcfixes, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -186,7 +186,7 @@ if (Wanted 'gone') {
 # A folder from the PC on the second page (10 Dec 2026): two files a day apart and one older, a subfolder, a
 # hidden file, and a shortcut to the logging command, the only item the check opens.
 $pcDir = Join-Path $Root 'pcfold-777'
-if ((Wanted 'pcfolder') -or (Wanted 'pcfiles') -or (Wanted 'pcprops')) {
+if ((Wanted 'pcfolder') -or (Wanted 'pcfiles') -or (Wanted 'pcprops') -or (Wanted 'pcfixes')) {
   Remove-Item $pcDir -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force (Join-Path $pcDir 'Sub-777') | Out-Null
   foreach ($n in 'file2-777.txt', 'file10-777.txt', 'b-777.pdf', 'Sub-777\inner-4096-777.txt', 'hidden-777.txt') { Set-Content -LiteralPath (Join-Path $pcDir $n) 'x' }
@@ -1123,6 +1123,85 @@ try {
     Key 0x1B; Nap 600
     Check $own "Alt+Enter with nothing picked: the folder's own Properties"
     ClosePad
+  }
+
+  # A review's findings, 12 Dec 2026. Only the test folder's files change (a shortcut, an odd file, a folder and a ZIP are
+  # made in it and taken away again), and the test copy's own pins; This PC's drives are only read. Enter is pressed only
+  # on a path typed into the address bar.
+  Part 'pcfixes' "PC folder fixes: Properties with a shortcut picked first, several drives' Properties, the keys in a right-click menu, Edit in Notepad dimmed where Windows has none, a path typed from the folder shown, a left-pane folder's ZIP beside it" {
+    function NavItem([string]$name) { $h = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1; Find $name | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.X -lt $h.X - 10 } | Select-Object -First 1 }
+    function InMenu { $fe = $UIA::FocusedElement; if (-not $fe) { return '' }; $c = $fe.Current; if ($c.ControlType -in [System.Windows.Automation.ControlType]::Button, [System.Windows.Automation.ControlType]::MenuItem) { $c.Name } else { '' } }
+    $s = $ws.CreateShortcut((Join-Path $pcDir 'a-777.lnk')); $s.TargetPath = $env:ComSpec; $s.Save()
+    Set-Content -LiteralPath (Join-Path $pcDir 'odd-777.xyzq') 'x'
+    $rel = Join-Path $pcDir '7770'; New-Item -ItemType Directory -Force $rel | Out-Null
+    try {
+      OpenPad; GoPage ($pages - 1); Side
+      # Run alone, this is the first open since starting: its tiles may take a moment longer to be there.
+      $t = $null; for ($i = 0; $i -lt 4 -and -not $t; $i++) { try { $t = Tile 'pcfold-777' } catch { Nap 1200 } }
+      if (-not $t) { throw "'pcfold-777' not found" }
+      MouseTo $t.X $t.Y; Nap 450; Click; Nap 1500; Side
+      # Several picked, the first a shortcut: the panel opens (it failed to, asking for a Shortcut tab that wasn't there).
+      $r = PcRow 'a-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; HeldClick 0x11; Nap 400; RightClick; Nap 900
+      ClickOn (Find 'Properties' | Select-Object -First 1); Nap 1500; Shot 'fix-props-two'
+      $two = (Shown '2 files, 0 folders') -and (Shown 'Size on disk') -and (Ours)
+      Key 0x1B; Nap 700
+      Check $two "Properties of two items, a shortcut first: the panel opens (2 files, 0 folders)"
+      # The keys in a right-click menu. The folder's own (nothing picked) leaves the keyboard in the search field, so Esc
+      # reaches the Launchpad first: the arrows now take it into the menu (they moved what was behind it), and Esc
+      # closes it. (A picked item's menu, in Windows 11's shape, takes the keyboard itself as it opens.)
+      Key 0x1B; Nap 500
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 900
+      # UI Automation names the menu's first item as focused at once, though the keys still reach the Launchpad: what
+      # shows it is that a second Down then moves through the menu itself.
+      Key 0x28; Nap 500; $after = InMenu; Shot 'fix-menu-down'
+      Key 0x28; Nap 500; $next = InMenu
+      Key 0x1B; Nap 700
+      $gone = @(Find 'Open in Explorer' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and (Shown 'Date modified') -and (Ours)
+      Check ($after -ne '' -and $next -ne '' -and $next -ne $after -and $gone) "the folder's own menu: Down takes the keyboard into it (on '$after'), Down again moves on in it (to '$next'); Esc closes it, the folder stays ($gone)"
+      # Opened with Shift+F10, as Explorer's: the keyboard is in it at once.
+      Chord @(0x10, 0x79); Nap 1300; $keys = InMenu; Shot 'fix-menu-keys'
+      Key 0x1B; Nap 700
+      Check ($keys -ne '' -and @(Find 'Copy as path').Count -eq 0) "Shift+F10: the menu opens with the keyboard in it (on '$keys'), Esc closes it"
+      # Edit in Notepad: dimmed once Windows' own menu is read, for a kind Windows offers it for not at all.
+      $notepad = $null; $pdf = $null
+      $r = PcRow 'odd-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 2800
+      $e = Element 'Edit in Notepad'; if ($e) { $notepad = $e.Current.IsEnabled }; Shot 'fix-notepad-odd'
+      Key 0x1B; Nap 700
+      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 2800
+      $e = Element 'Edit in Notepad'; if ($e) { $pdf = $e.Current.IsEnabled }
+      Key 0x1B; Nap 700
+      if ($null -eq $notepad -and $null -eq $pdf) { Say '  (Edit in Notepad not offered here: Notepad from the Store is missing)' }
+      else { Check ($notepad -eq $false -and $pdf -eq $true) "Edit in Notepad dimmed for an odd kind ($notepad), not for a PDF ($pdf)" }
+      # Pinned to the left pane for the ZIP below, before leaving the folder.
+      $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
+      ClickOn (Find 'Pin to sidebar' | Select-Object -First 1); Nap 1500
+      # A path of its own, typed (digits, which no input method composes): from the folder shown, not Launchpad's own.
+      Chord @(0x11, 0x4C); Nap 600; Typed '7770'; Nap 300; Key 0x0D; Nap 1800; Shot 'fix-path'
+      $there = (Shown '7770') -and (Shown 'This folder is empty.')
+      Check $there "a path typed as '7770' opens the shown folder's 7770"
+      # A left-pane folder's Compress to ZIP: beside it, not in the folder shown.
+      $nav = NavItem 'Sub-777'; $zip = Join-Path $pcDir 'Sub-777.zip'; $made = $false; $notHere = $false
+      if ($nav) {
+        MouseTo ($nav.X + $nav.W / 2) ($nav.Y + $nav.H / 2); Nap 300; RightClick; Nap 1000
+        ClickOn (Find 'Compress to ZIP file' | Select-Object -First 1); Nap 2500; Shot 'fix-zip'
+        $made = Test-Path -LiteralPath $zip; $notHere = -not (Test-Path -LiteralPath (Join-Path $rel 'Sub-777.zip'))
+        $nav = NavItem 'Sub-777'
+        if ($nav) { MouseTo ($nav.X + $nav.W / 2) ($nav.Y + $nav.H / 2); Nap 300; RightClick; Nap 1000; ClickOn (Find 'Unpin from sidebar' | Select-Object -First 1); Nap 1200 }
+      }
+      Check ($made -and $notHere) "a left-pane folder's ZIP is made beside it ($made), not in the folder shown ($notHere)"
+      # Several drives' Properties: their space together, never "Calculating" for ever.
+      ClickOn (NavItem 'This PC'); Nap 1800
+      Chord @(0x11, 0x41); Nap 500; Chord @(0x12, 0x0D); Nap 2500; Shot 'fix-drives'
+      $drives = (Shown 'Capacity') -and (Shown 'Used space') -and -not (Shown 'Calculating…') -and -not (Shown 'Hidden')
+      Key 0x1B; Nap 700
+      Check $drives "This PC, every drive picked, Alt+Enter: their space together, nothing left calculating, no Hidden box"
+      ClosePad
+    }
+    finally {
+      Remove-Item -LiteralPath (Join-Path $pcDir 'a-777.lnk'), (Join-Path $pcDir 'odd-777.xyzq'), (Join-Path $pcDir 'Sub-777.zip') -Force -ErrorAction SilentlyContinue
+      Remove-Item -LiteralPath $rel -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 
   Part 'close' 'Closing: a click on empty space, Alt+F4' {

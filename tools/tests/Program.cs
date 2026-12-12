@@ -1223,6 +1223,28 @@ Test("Reset brings removed and hidden apps back, A to Z, with no folders", () =>
     True(b.Layout.Folders.Count == 0 && b.Layout.Hidden.Count == 0 && b.Layout.Removed.Count == 0, "no folders, hidden or removed");
     True(Store.Backups().Count >= 1, "the layout before was backed up");
 });
+Test("Reset changes only the places: added files and folders, names, icon changes and a PC folder's left pane and orders stay", () =>
+{
+    Store.Init(Path.Combine(dir, "reset keeps"));
+    Board b = Fresh(Names("A", 8));
+    string file = Path.Combine(dir, "reset keeps.txt");
+    File.WriteAllText(file, "x");
+    string added = b.Add(file);
+    b.SetName(Id("A05"), "Fifth");
+    b.SetLook(Id("A06"), new IconLook { Scale = 1.2 });
+    b.Layout.Sidebar = new() { @"D:\Projects" };
+    b.Layout.Sorts[@"d:\projects"] = "date-";
+    b.Layout.Groups[@"d:\projects"] = "type";
+    b.Combine(Id("A00"), Id("A01"));
+    b.Reset(Apps(Names("A", 8)));
+    // A to Z by the names shown: A05 is "Fifth" now.
+    Is("A00 A01 A02 A03 A04 A06 A07 A05 " + added, Show(b.Layout.Pages[0]), "the apps A to Z, then the added file");
+    Is("Fifth", b.Get(Id("A05"))?.Name ?? "(none)", "a name changed stays");
+    True(b.Look(Id("A06"))?.Scale == 1.2, "an icon change stays");
+    True(b.Layout.Sidebar?.Single() == @"D:\Projects" && b.Layout.Sorts[@"d:\projects"] == "date-" && b.Layout.Groups[@"d:\projects"] == "type", "the left pane and the folder's order and groups stay");
+    True(b.Get(added) is { Kind: ItemKind.File }, "the file's item is there");
+    True(b.Layout.Folders.Count == 0, "no folders");
+});
 Test("a file removed and added again is there once", () =>
 {
     Board b = Fresh("A");
@@ -1813,6 +1835,43 @@ Test("New: Windows' own kinds, a folder first; compressed to ZIP and extracted; 
     Is("New Text Document - Shortcut.lnk", Path.GetFileName(link), "a shortcut named as Explorer names it");
     True(FileOps.Journal.Undo(0) && !File.Exists(link), "undo: the shortcut goes (to the Recycle Bin)");
     True(FileOps.Journal.Redo(0) && File.Exists(link), "redo: back from it");
+    string elsewhere = Path.Combine(f, "elsewhere");
+    Directory.CreateDirectory(elsewhere);
+    string there = FileOps.Shortcut(text, elsewhere);
+    True(Path.GetDirectoryName(there) == elsewhere && File.Exists(there), "a shortcut in another folder (the Desktop, where the item's own can't be written to)");
+});
+Test("a ZIP that can't be finished (a file in use) is taken away again, as is a damaged ZIP's folder", () =>
+{
+    string f = Path.Combine(dir, "ops zip fails");
+    Directory.CreateDirectory(f);
+    string locked = Path.Combine(f, "locked.txt");
+    File.WriteAllText(locked, "in use");
+    using (FileStream hold = new(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+    {
+        bool threw = false;
+        try
+        {
+            FileOps.Compress(new[] { locked }, f);
+        }
+        catch (IOException)
+        {
+            threw = true;
+        }
+        True(threw, "the error is still said (as a toast in the Launchpad)");
+    }
+    True(!File.Exists(Path.Combine(f, "locked.zip")), "no half-made ZIP left");
+    string bad = Path.Combine(f, "damaged.zip");
+    File.WriteAllText(bad, "not a zip");
+    bool failed = false;
+    try
+    {
+        FileOps.Extract(bad);
+    }
+    catch (InvalidDataException)
+    {
+        failed = true;
+    }
+    True(failed && !Directory.Exists(Path.Combine(f, "damaged")), "no folder left from a damaged ZIP");
 });
 // Only text can be put back afterwards: a picture or files on the clipboard would be lost, so the test waits for another time.
 if (ClipHoldsMore()) Console.WriteLine("  skip  files on the clipboard: it holds more than text now (a picture, files), which this test would lose");

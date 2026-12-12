@@ -1393,6 +1393,17 @@ internal sealed partial class PadWindow : Window
             PropsKey(e);
             return;
         }
+        // A menu is open: its keys pass through here on their way to it (a menu's events go through the element it opened
+        // on), and were taken for what was behind it, so the arrows moved the choice there, Enter opened it, and the menu
+        // couldn't be used with the keyboard (a review's finding, 12 Dec 2026). With the keyboard in the menu they are the
+        // menu's; without it, the arrows take it there and Enter or Space does nothing. Esc is still the Launchpad's, below.
+        if (_openMenu != null && e.Key is VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right or VirtualKey.Home or VirtualKey.End or VirtualKey.Enter or VirtualKey.Space)
+        {
+            if (FocusInMenu()) return;
+            e.Handled = true;
+            if (e.Key is not (VirtualKey.Enter or VirtualKey.Space)) FocusMenu(last: e.Key is VirtualKey.Up or VirtualKey.End);
+            return;
+        }
         if (_renameBox != null || PcTypingBox) return;
         if (EditNameFocused)
         {

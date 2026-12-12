@@ -917,14 +917,30 @@ internal sealed class Board
         while (pages.Count - start < runPages) pages.Add(new List<string>());
     }
 
-    /// <summary>Every app A to Z again, with no folders and nothing hidden.</summary>
+    /// <summary>
+    /// Every app A to Z again, with no folders and nothing hidden or removed. Only the places go (Gu, 12 Dec 2026): the
+    /// files, folders and links added by hand stay, after the apps in the order they had; names and icons changed in the
+    /// icon editor stay, and so do a PC folder's pinned left pane and each folder's order and groups. Before, Reset took
+    /// all of that too, though it said only folders and order would go.
+    /// </summary>
     public void Reset(List<AppEntry> apps)
     {
         Store.SaveLayout(Layout, forceBackup: true);
-        string grid = Layout.Grid;
-        Layout = new LayoutData { Grid = grid };
+        LayoutData before = Layout;
+        List<string> added = AllPlacedIds().Where(id => !id.StartsWith("app:", StringComparison.Ordinal) && !id.StartsWith("folder:", StringComparison.Ordinal)).ToList();
+        Layout = new LayoutData { Grid = before.Grid, Custom = before.Custom, Sidebar = before.Sidebar, Sorts = before.Sorts, Groups = before.Groups };
         Items.Clear();
         Merge(apps, sortAll: true);
+        foreach (string id in added)
+        {
+            if (Make(id) is not { } item) continue;
+            Items[id] = item;
+            Rename(item);
+            Append(id);
+        }
+        Normalize();
+        DoneNaming();
+        if (added.Count > 0) Changed?.Invoke();
     }
 
     public string Snapshot() => JsonSerializer.Serialize(Layout, StoreJson.Default.LayoutData);

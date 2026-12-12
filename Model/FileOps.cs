@@ -313,13 +313,26 @@ internal static partial class FileOps
             if (!Directory.Exists(bin) || Exists(original)) return false;
             foreach (string info in Directory.EnumerateFiles(bin, "$I*").OrderByDescending(File.GetLastWriteTime))
             {
-                byte[] bytes = File.ReadAllBytes(info);
-                if (bytes.Length < 28) continue;
-                long version = BitConverter.ToInt64(bytes, 0);
-                DateTime deleted = DateTime.FromFileTime(BitConverter.ToInt64(bytes, 16));
-                string path = version >= 2
-                    ? Encoding.Unicode.GetString(bytes, 28, Math.Max(0, BitConverter.ToInt32(bytes, 24) - 1) * 2)
-                    : Encoding.Unicode.GetString(bytes, 24, Math.Min(520, bytes.Length - 24)).TrimEnd('\0');
+                // One record that can't be read (cut short, in use, a date out of range) is passed over: it ended the search,
+                // and the item meant, further on, wasn't put back.
+                string path;
+                DateTime deleted;
+                try
+                {
+                    byte[] bytes = File.ReadAllBytes(info);
+                    if (bytes.Length < 28) continue;
+                    long version = BitConverter.ToInt64(bytes, 0);
+                    deleted = DateTime.FromFileTime(BitConverter.ToInt64(bytes, 16));
+                    int length = version >= 2 ? Math.Max(0, BitConverter.ToInt32(bytes, 24) - 1) : 0;
+                    if (version >= 2 && 28 + length * 2L > bytes.Length) continue;
+                    path = version >= 2
+                        ? Encoding.Unicode.GetString(bytes, 28, length * 2)
+                        : Encoding.Unicode.GetString(bytes, 24, Math.Min(520, bytes.Length - 24)).TrimEnd('\0');
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    continue;
+                }
                 if (!string.Equals(path, original, StringComparison.OrdinalIgnoreCase) || deleted < since) continue;
                 string item = Path.Combine(bin, "$R" + Path.GetFileName(info)[2..]);
                 if (Directory.Exists(item)) Directory.Move(item, original);
@@ -348,11 +361,14 @@ internal static partial class FileOps
 
     private static List<NewKind>? _newKinds;
 
+    /// <summary>A new folder: the first of <see cref="NewKinds"/>, and Ctrl+Shift+N's, which needs no reading of the list.</summary>
+    public static readonly NewKind Folder = new("", null, null);
+
     /// <summary>Windows' New menu's kinds, a folder first; read once (about a tenth of a second), off the window thread.</summary>
     public static List<NewKind> NewKinds()
     {
         if (_newKinds != null) return _newKinds;
-        List<NewKind> kinds = new() { new NewKind("", null, null) };
+        List<NewKind> kinds = new() { Folder };
         // Windows' own key, shared: not closed here.
         Microsoft.Win32.RegistryKey root = Microsoft.Win32.Registry.ClassesRoot;
         foreach (string ext in root.GetSubKeyNames().Where(n => n.StartsWith('.') && n.Length > 1))
@@ -413,8 +429,9 @@ internal static partial class FileOps
     {
         string first = paths[0];
         string zip = Unique(folder, (Directory.Exists(first) ? Path.GetFileName(first.TrimEnd('\\')) : Path.GetFileNameWithoutExtension(first)) + ".zip", false);
-        using (ZipArchive archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        try
         {
+            using ZipArchive archive = ZipFile.Open(zip, ZipArchiveMode.Create);
             foreach (string path in paths)
             {
                 if (File.Exists(path))
@@ -430,6 +447,12 @@ internal static partial class FileOps
                     if (!Directory.EnumerateFileSystemEntries(dir).Any()) archive.CreateEntry(Path.GetRelativePath(top, dir).Replace('\\', '/') + "/");
             }
         }
+        catch
+        {
+            // A file that couldn't be read (in use, no access): the half-made ZIP, made just now, goes; it was left behind.
+            if (File.Exists(zip)) TryDelete(() => File.Delete(zip));
+            throw;
+        }
         Journal.Add(new Change("new", new() { zip }, null));
         return zip;
     }
@@ -438,15 +461,40 @@ internal static partial class FileOps
     public static string Extract(string zip)
     {
         string folder = Unique(Path.GetDirectoryName(zip) ?? "", Path.GetFileNameWithoutExtension(zip), true);
-        ZipFile.ExtractToDirectory(zip, folder);
+        try
+        {
+            ZipFile.ExtractToDirectory(zip, folder);
+        }
+        catch
+        {
+            // A damaged ZIP: the folder begun just now, and what was taken out so far, go.
+            if (Directory.Exists(folder)) TryDelete(() => Directory.Delete(folder, recursive: true));
+            throw;
+        }
         Journal.Add(new Change("new", new() { folder }, null));
         return folder;
     }
 
-    /// <summary>Create shortcut: "name - Shortcut" beside the item, as Explorer names it. Runs on the shell thread.</summary>
-    public static string Shortcut(string target)
+    /// <summary>Takes away what a failed command made itself; an error then is only logged.</summary>
+    private static void TryDelete(Action delete)
     {
-        string folder = Path.GetDirectoryName(target.TrimEnd('\\')) ?? "";
+        try
+        {
+            delete();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            PersonalApps.ThisApp.Log($"half-made item not removed: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Create shortcut: "name - Shortcut" beside the item, as Explorer names it, or in <paramref name="folder"/> (the
+    /// Desktop, where the item's own folder can't be written to). Throws when it can't be made. Runs on the shell thread.
+    /// </summary>
+    public static string Shortcut(string target, string? folder = null)
+    {
+        folder ??= Path.GetDirectoryName(target.TrimEnd('\\')) ?? "";
         string name = Path.GetFileName(target.TrimEnd('\\'));
         string link = Unique(folder, (Directory.Exists(target) ? name : Path.GetFileNameWithoutExtension(name)) + " - Shortcut.lnk", false);
         Setup.MakeShortcut(target, link);

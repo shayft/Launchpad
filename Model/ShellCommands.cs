@@ -118,6 +118,12 @@ internal static partial class ShellCommands
                 PersonalApps.ThisApp.Log($"shell menu: {e.Message}");
                 return null;
             }
+            finally
+            {
+                // Picked, the session is done with the helper, which goes on by itself while its window is open; Dispose,
+                // which comes as the menu closes, then does nothing, so the handle was kept until .NET collected it.
+                _process.Dispose();
+            }
         }
 
         public void Dispose()

@@ -501,6 +501,25 @@ internal sealed partial class PadWindow
             return;
         }
         if (path.Length == 2 && path[1] == ':') path += "\\";
+        // A path of its own is from the folder shown ("Projects", "..\Music"), as in Explorer: it was looked for in
+        // Launchpad's own folder, whose files could then open.
+        if (!Path.IsPathRooted(path))
+        {
+            if (_pc is not { } pc || pc.Path.Length == 0)
+            {
+                ShowToast(Strings.Get("CantFind"));
+                return;
+            }
+            try
+            {
+                path = Path.GetFullPath(Path.Combine(pc.Path, path));
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                ShowToast(Strings.Get("CantFind"));
+                return;
+            }
+        }
         if (Directory.Exists(path)) PcGo(Path.GetFullPath(path));
         else if (File.Exists(path))
         {

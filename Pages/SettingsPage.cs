@@ -347,8 +347,19 @@ public sealed partial class SettingsPage : UserControl
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
                 StorageFile? file = await picker.PickSaveFileAsync();
                 if (file == null) return;
-                await File.WriteAllTextAsync(file.Path, App.ExportLayout());
-                _window.ShowToast(Strings.Get("Exported"));
+                // A place with no path of its own (a phone, a library), a full disk or no access: said, rather than an
+                // error that went unsaid and made Launchpad start afresh later.
+                try
+                {
+                    if (string.IsNullOrEmpty(file.Path)) throw new IOException("no path");
+                    await File.WriteAllTextAsync(file.Path, App.ExportLayout());
+                    _window.ShowToast(Strings.Get("Exported"));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    ThisApp.Log($"export: {e.Message}");
+                    _window.ShowToast(Strings.Get("NotSaved"));
+                }
             })),
             Row(Strings.Get("Import"), null, ActionButton("Import", async () =>
             {
@@ -357,7 +368,19 @@ public sealed partial class SettingsPage : UserControl
                 WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
                 StorageFile? file = await picker.PickSingleFileAsync();
                 if (file == null) return;
-                Replace(await File.ReadAllTextAsync(file.Path), "Imported");
+                string text;
+                try
+                {
+                    if (string.IsNullOrEmpty(file.Path)) throw new IOException("no path");
+                    text = await File.ReadAllTextAsync(file.Path);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    ThisApp.Log($"import: {e.Message}");
+                    _window.ShowToast(Strings.Get("NotRead"));
+                    return;
+                }
+                Replace(text, "Imported");
             })));
 
         List<FrameworkElement> rows = new();
@@ -367,14 +390,17 @@ public sealed partial class SettingsPage : UserControl
             StackPanel buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
             buttons.Children.Add(ActionButton("Restore", () =>
             {
+                string text;
                 try
                 {
-                    Replace(File.ReadAllText(file), "Restored");
+                    text = File.ReadAllText(file);
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     _window.ShowToast(Strings.Get("NotRead"));
+                    return;
                 }
+                Replace(text, "Restored");
             }));
             buttons.Children.Add(IconButton(Glyphs.Delete, "Delete", () => DeleteBackup(file)));
             rows.Add(Row(BackupName(file), null, buttons));
