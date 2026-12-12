@@ -198,7 +198,14 @@ internal static unsafe partial class ShellMenu
                 if (id == 0xFFFFFFFF)
                 {
                     text.AppendLine($"{indent}{name} >");
-                    if (GetSubMenu(menu, i) is var sub && sub != 0) Walk(sub, indent + "  ");
+                    if (GetSubMenu(menu, i) is var sub && sub != 0)
+                    {
+                        // Filled only as it opens (an archiver's, Give access to, Open with): told it is opening, as Windows does.
+                        const uint InitMenuPopup = 0x0117;
+                        if (_menu is IContextMenu3 three) three.HandleMenuMsg2(InitMenuPopup, sub, i, out _);
+                        else if (_menu is IContextMenu2 two) two.HandleMenuMsg(InitMenuPopup, sub, i);
+                        Walk(sub, indent + "  ");
+                    }
                 }
                 else if (id != 0) text.AppendLine($"{indent}{name}\t{(id >= First && id <= Last ? Verb(_menu!, id - First) : "")}");
             }

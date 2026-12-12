@@ -764,6 +764,8 @@ try {
   function HeldClick([byte]$key) { Guard; [CK.M]::keybd_event($key, 0, 0, [IntPtr]::Zero); Nap 40; Click; Nap 40; [CK.M]::keybd_event($key, 0, 2, [IntPtr]::Zero) }
   # A glide that keeps the cover window answering, as a drop onto it needs.
   function DragGlide($x0, $y0, $x1, $y1, [int]$steps) { for ($i = 1; $i -le $steps; $i++) { MouseTo ($x0 + ($x1 - $x0) * $i / $steps) ($y0 + ($y1 - $y0) * $i / $steps); Nap 25 } }
+  # The status line's top edge: where the panel ends, whatever it shows.
+  function StatusTop { $e = @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text)))) | Where-Object { $_.Current.Name -match '^\d+ items?\b|^1 item' } | Select-Object -First 1; if ($e) { [int]$e.Current.BoundingRectangle.Y } else { -1 } }
   function Status { (@($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Text)))) | Where-Object { $_.Current.Name -match 'items?\b' } | Select-Object -First 1).Current.Name }
   Part 'pcfolder' "A folder from the PC opens inside, as Explorer's Details list: order, sorting, a subfolder and back, typing, a new file, a row's menu, a shortcut opened" {
     OpenPad; GoPage ($pages - 1); Side
@@ -824,7 +826,12 @@ try {
     # A name being typed in a second tab, the tab closed by its ×: the panel goes on working (it stopped, 11 Dec 2026).
     function Edits { @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit))) | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty }).Count }
     $names0 = @(Find 'pcfold-777' | Where-Object Type -eq 'ControlType.Text').Count
-    Chord @(0x11, 0x54); Nap 1300
+    # A second tab on the folder: a middle click on its entry in the left pane, then Ctrl+Tab to it. (Ctrl+T opens This
+    # PC, checked in 'pcfiles'; visited here, This PC's first reading landed in the memory measured below.)
+    $head = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+    $nav = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -ge $head.Y - 4 } | Sort-Object X | Select-Object -First 1
+    MouseTo ($nav.X + $nav.W / 2) ($nav.Y + $nav.H / 2); Nap 300; Guard; [CK.M]::mouse_event(0x20, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x40, 0, 0, 0, [IntPtr]::Zero); Nap 1200
+    Chord @(0x11, 0x09); Nap 1200
     $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500; $edits0 = Edits
     Key 0x71; Nap 800; $renaming = (Edits) -gt $edits0; Shot 'pc-tab-rename'
     # The tabs are the row with two of the folder's names; the front one, the new tab, is the right one, its × right of its name.
@@ -917,7 +924,7 @@ try {
       $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300; Side; Shot 'pcf-open'
       # New, New folder: named 4242 where it is.
       $new = Find 'New' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-      ClickOn $new; Nap 900; MenuClick 'New folder'; Nap 1500; Shot 'pcf-new'
+      ClickOn $new; Nap 900; Shot 'pcf-new-menu'; MenuClick 'New folder'; Nap 1500; Shot 'pcf-new'
       foreach ($k in 0x34, 0x32, 0x34, 0x32) { Key $k; Nap 80 }
       Key 0x0D; Nap 1300
       Check (Test-Path -LiteralPath (Join-Path $pcDir '4242')) "New folder, named in place: 4242"
@@ -952,11 +959,15 @@ try {
       Chord @(0x12, 0x27); Nap 1100; $fwd = @(PcRows) -join ' '
       Check ($in -eq 'inner-4096-777' -and $back -and $fwd -eq 'inner-4096-777') "Alt+Left: back ($back); Alt+Right: forward ($fwd)"
       Chord @(0x12, 0x25); Nap 1100
-      # Ctrl+T: a second tab; Ctrl+W closes it.
-      $before = Texts 'pcfold-777'
-      Chord @(0x11, 0x54); Nap 1300; $after = Texts 'pcfold-777'; Shot 'pcf-tabs'
-      Chord @(0x11, 0x57); Nap 1000; $closed = Texts 'pcfold-777'
-      Check ($after -eq $before + 2 -and $closed -eq $before) "Ctrl+T: a second tab ($before names, then $after); Ctrl+W closes it ($closed)"
+      # Ctrl+T: a second tab, on This PC (Gu, 12 Dec 2026), the panel as tall as before; Ctrl+W closes it.
+      $pcBefore = @(Find 'This PC' | Where-Object Type -eq 'ControlType.Text').Count
+      Chord @(0x11, 0x54); Nap 1300; $tabsNow = @(Find 'Close tab' | Where-Object W -gt 0).Count; $pcNow = @(Find 'This PC' | Where-Object Type -eq 'ControlType.Text').Count; $endNow = StatusTop; Shot 'pcf-tabs'
+      # Ctrl+Tab to the first tab: the panel ends where it did on This PC; Ctrl+Tab back to This PC's tab.
+      Chord @(0x11, 0x09); Nap 900; $endFirst = StatusTop
+      Chord @(0x11, 0x09); Nap 900
+      Chord @(0x11, 0x57); Nap 1000; $tabsAfter = @(Find 'Close tab' | Where-Object W -gt 0).Count; $rowsAfter = @(PcRows).Count
+      Check ($tabsNow -eq 2 -and $pcNow -gt $pcBefore -and $tabsAfter -eq 0 -and $rowsAfter -ge 6) "Ctrl+T: a second tab ($tabsNow) on This PC ($pcBefore, then $pcNow names); Ctrl+W closes it ($tabsAfter tabs shown, $rowsAfter rows)"
+      Check ($endNow -gt 0 -and $endNow -eq $endFirst) "the panel keeps its size between the tabs: it ends at $endNow on This PC, $endFirst in the folder"
       # Dragged onto a folder: moved into it; Ctrl+Z: back.
       $f = PcRow 'file2-777'; $to = PcRow 'Sub-777'
       MouseTo $f.X $f.Y; Nap 300; Down; Nap 120; DragGlide $f.X $f.Y $to.X $to.Y 14; Nap 500; Shot 'pcf-drag'; Up; Nap 1800
@@ -972,29 +983,39 @@ try {
       Chord @(0x12, 0x50); Nap 700
       Check ($inPane -ge 2) "Alt+P: the preview pane shows the picked file ($inPane names; before: $before; after: $(Status))"
       LetGo
-      # Group by Size, from Sort by: Explorer's size groups; then none again.
-      $sort = Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-      ClickOn $sort; Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'Size'; Nap 1000; Shot 'pcf-groups'
+      # Group by Size, from the command bar's Group by (Gu, 12 Dec 2026): Explorer's size groups; then none again.
+      $group = Find 'Group by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+      ClickOn $group; Nap 800; Shot 'pcf-group-menu'; LastMenuItem 'Size'; Nap 1000; Shot 'pcf-groups'
       $grouped = (Shown 'Tiny (0 – 16 KB)') -or (Shown 'Empty')
-      ClickOn (Find 'Sort by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; MenuClick 'Group by'; Nap 700; LastMenuItem 'None'; Nap 800
-      Check $grouped "Group by Size: Explorer's size groups"
+      ClickOn (Find 'Group by' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 800; LastMenuItem 'None'; Nap 800
+      Check ($group -and $grouped) "Group by in the command bar; by Size: Explorer's size groups"
       # Right-click on the empty space below the rows (Gu, 11 Dec 2026): with nothing picked, the folder's own menu;
       # with a row picked, that row's menu.
       LetGo
       $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; $below = @(($l.X + 260), ($l.Y + ($l.Y - $p.Y)))
       MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900; Shot 'pcf-space-menu'
-      $spaceMenu = @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
+      $spaceMenu = @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'Sort by' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'View' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0
       Key 0x1B; Nap 600
       $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500
       MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900
       $itemMenu = [bool](Find 'Add to Launchpad')
       Key 0x1B; Nap 600
-      Check ($spaceMenu -and $itemMenu) "right-click on empty space: the folder's own menu with nothing picked ($spaceMenu), the picked row's menu with one ($itemMenu)"
+      Check ($spaceMenu -and $itemMenu) "right-click on empty space: the folder's own menu with nothing picked, without Sort by, View or Refresh ($spaceMenu), the picked row's menu with one ($itemMenu)"
+      # The left pane: a right-click on the folder gives its own menu and goes nowhere (Gu, 12 Dec 2026).
+      Key 0x1B; Nap 600
+      $headNow = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
+      $navItem = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -ge $headNow.Y - 4 } | Sort-Object X | Select-Object -First 1
+      $rowsBefore = @(PcRows) -join ' '
+      MouseTo ($navItem.X + $navItem.W / 2) ($navItem.Y + $navItem.H / 2); Nap 400; RightClick; Nap 1000; Shot 'pcf-nav-menu'
+      $navMenu = (Find 'Open in new tab') -and (Find 'Add to Launchpad') -and ((@(PcRows) -join ' ') -eq $rowsBefore)
+      Key 0x1B; Nap 600
+      Check $navMenu "a right-click on the left pane's folder: its own menu (Open in new tab, Add to Launchpad), and the list stays as it was"
       # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
       $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
-      # Its More submenu, in the Launchpad's theme as the menu is: a picture to look at.
-      $more = Find 'More' | Where-Object { $_.Y -gt $r.Y } | Select-Object -First 1
-      if ($more) { MouseTo ($more.X + $more.W / 2) ($more.Y + $more.H / 2); Nap 900; Shot 'pcf-more-menu' }
+      # No More submenu: what it held is on the first page (Gu, 12 Dec 2026).
+      Shot 'pcf-item-menu'
+      $flat = -not (Find 'More' | Where-Object { $_.Y -gt $r.Y }) -and (Find 'Copy to…') -and (Find 'Create shortcut') -and (Find 'Restore previous versions')
+      Check $flat "a row's menu has no More: Copy to, Create shortcut and Restore previous versions are on its first page"
       ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600; Shot 'pcf-windows-menu'
       $helper = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
       Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 1500

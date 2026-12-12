@@ -41,8 +41,12 @@ internal sealed partial class PadWindow
     /// back from, the first match while typing) isn't cut, copied, renamed or deleted, nor counted, as nothing is
     /// shown picked (Gu, 11 Dec 2026). Enter opens it (<see cref="PcPickedOrKeys"/>).
     /// </summary>
+    /// <summary>While a left-pane folder's menu is open: what its commands act on, instead of what is picked in the list.</summary>
+    private List<PcEntry>? _pcMenuTargets;
+
     private List<PcEntry> PcPicked()
     {
+        if (_pcMenuTargets != null) return new(_pcMenuTargets);
         if (_pc is not { } pc) return new();
         return pc.Rows.Where(r => r.Entry != null && pc.Tab.Picked.Contains(r.Entry.FullPath)).Select(r => r.Entry!).ToList();
     }
@@ -402,7 +406,7 @@ internal sealed partial class PadWindow
         foreach (FileOps.NewKind kind in kinds.Skip(1).OrderBy(k => names.GetValueOrDefault(k.Extension), StringComparer.CurrentCultureIgnoreCase))
         {
             string type = names.GetValueOrDefault(kind.Extension) ?? kind.Extension;
-            MenuFlyoutItem item = new() { Text = type, Icon = new FontIcon { Glyph = "" } };
+            MenuFlyoutItem item = new() { Text = type, Icon = PcTypeIcon(kind.Extension) };
             item.Click += (_, _) => PcCreate(kind, string.Format(Strings.Get("NewItem"), type));
             items.Add(item);
         }
@@ -607,17 +611,24 @@ internal sealed partial class PadWindow
     /// commands that fit it (<paramref name="entry"/>, the first picked, for those that take one), and Show more options
     /// for Windows' complete menu.
     /// </summary>
-    private async void PcRowMenu(PcEntry entry, Point where)
+    /// <param name="nav">A folder of the left pane: its menu acts on it alone, and it can't be cut, renamed, deleted or moved from there.</param>
+    private async void PcRowMenu(PcEntry entry, Point where, bool nav = false)
     {
         if (_pc is not { } pc) return;
         EndPcRename(save: true);
-        List<PcEntry> picked = PcPicked();
+        List<PcEntry> picked = nav ? new() { entry } : PcPicked();
         bool one = picked.Count == 1, drives = picked.Any(e => e.IsDrive), folders = picked.All(e => e.IsFolder), files = picked.All(e => !e.IsFolder);
         string ext = one && !entry.IsFolder ? Path.GetExtension(entry.Name) : "";
         List<ShellCommands.Handler> handlers = one && files ? await PcHandlers(entry) : new();
         if (_pc != pc) return;
 
         CommandBarFlyout menu = new() { AlwaysExpanded = true };
+        if (nav)
+        {
+            _pcMenuTargets = picked;
+            // Cleared once a chosen command has read what it acts on: it runs as the menu closes.
+            menu.Closed += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _pcMenuTargets = null);
+        }
         void Primary(string glyph, string word, Action run, bool enabled)
         {
             AppBarButton b = new() { Icon = new FontIcon { Glyph = glyph }, Label = Strings.Get(word), IsEnabled = enabled };
@@ -642,7 +653,7 @@ internal sealed partial class PadWindow
         }
         void Line() => menu.SecondaryCommands.Add(new AppBarSeparator());
 
-        bool canChange = !drives && pc.Path.Length > 0 || !drives && pc.Filter.Length > 0;
+        bool canChange = !nav && (!drives && pc.Path.Length > 0 || !drives && pc.Filter.Length > 0);
         Primary("", "Cut", () => PcCopy(cut: true), canChange);
         Primary(Glyphs.Copy, "Copy", () => PcCopy(cut: false), !drives);
         Primary(Glyphs.Rename, "Rename", PcBeginRename, canChange);
@@ -674,11 +685,14 @@ internal sealed partial class PadWindow
             ShellCommands.Terminal(entry.FullPath);
             Close(returnFocus: false);
         });
-        if (pc.Filter.Length > 0) Secondary("OpenLocation", "", () =>
+        if (pc.Filter.Length > 0 && !nav) Secondary("OpenLocation", "", () =>
         {
             Apps.ShowInFolder(entry.FullPath);
             Close(returnFocus: false);
         });
+        // What the "More" submenu held is on the first page (Gu, 12 Dec 2026: "delete all the 'more'").
+        if (one && EditKinds.Contains(ext)) Secondary("Edit", Glyphs.Edit, () => PcVerb("edit", closes: true));
+        if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) Secondary("Print", "", () => PcVerb("print", closes: true));
         Line();
         if (files && picked.All(e => PictureMenuKinds.Contains(Path.GetExtension(e.Name))))
         {
@@ -689,32 +703,28 @@ internal sealed partial class PadWindow
         if (one && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)) Secondary("ExtractAll", "", () => PcExtract(entry.FullPath));
         if (!drives) Secondary("CompressToZip", "", PcCompress);
         Secondary("CopyAsPath", "", PcCopyAsPath);
+        if (!drives)
+        {
+            Secondary("CopyTo", Glyphs.Copy, () => PcCopyMoveTo(move: false));
+            if (canChange) Secondary("MoveTo", "", () => PcCopyMoveTo(move: true));
+            if (!nav) Secondary("CreateShortcut", "", PcShortcut);
+        }
         Line();
         if (one && folders && !drives) Secondary("PinToQuickAccess", Glyphs.Pin, () => PcVerb("pintohome", closes: false, toast: "Pinned"));
+        if (one && (folders || ProgramKinds.Contains(ext) || ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))) Secondary("PinToStart", Glyphs.Pin, () => PcVerb("PinToStartScreen", closes: false, toast: "Pinned"));
         if (!drives) Secondary("AddToLaunchpad", Glyphs.Add, () =>
         {
             foreach (string p in PcPaths()) AddPath(p);
             ShowToast(Strings.Get("AddedToLaunchpad"));
         });
+        if (!drives) Secondary("PreviousVersions", "", () => PcVerb("PreviousVersions", closes: true));
         Secondary("Properties", "", () => PcVerb("properties", closes: true));
         Line();
-        MenuFlyout more = new();
-        if (!drives)
-        {
-            more.Items.Add(Entry("CopyTo", Glyphs.Copy, () => PcCopyMoveTo(move: false)));
-            if (canChange) more.Items.Add(Entry("MoveTo", "", () => PcCopyMoveTo(move: true)));
-            more.Items.Add(Entry("CreateShortcut", "", PcShortcut));
-        }
-        if (one && (folders || ProgramKinds.Contains(ext) || ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))) more.Items.Add(Entry("PinToStart", Glyphs.Pin, () => PcVerb("PinToStartScreen", closes: false, toast: "Pinned")));
-        if (one && EditKinds.Contains(ext)) more.Items.Add(Entry("Edit", Glyphs.Edit, () => PcVerb("edit", closes: true)));
-        if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) more.Items.Add(Entry("Print", "", () => PcVerb("print", closes: true)));
-        if (!drives) more.Items.Add(Entry("PreviousVersions", "", () => PcVerb("PreviousVersions", closes: true)));
-        if (more.Items.Count > 0) Secondary("More", Glyphs.More, () => { }, more);
         Secondary("ShowMoreOptions", "", () => PcShowMoreOptions(items: true));
         ShowMenu(menu, _stage, where);
     }
 
-    /// <summary>The empty space's menu: New, Paste, Undo; Sort by, Group by, View; Refresh, Select all; Terminal, Explorer, Properties; Windows' own.</summary>
+    /// <summary>The empty space's menu: New, Paste, Undo; Select all; Terminal, Explorer, Properties; Windows' own.</summary>
     private async void PcSpaceMenu(Point where)
     {
         if (_pc is not { } pc) return;
@@ -731,10 +741,7 @@ internal sealed partial class PadWindow
             PcUndoItems(menu);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        menu.Items.Add(PcSortItems());
-        if (here) menu.Items.Add(PcGroupItems());
-        menu.Items.Add(PcViewItems());
-        menu.Items.Add(Entry("Refresh", Glyphs.TryAgain, () => PcRefresh()));
+        // Sort by, Group by, View and Refresh are the command bar's and the address bar's (Gu, 12 Dec 2026).
         menu.Items.Add(Entry("SelectAll", "", () => PcPickAll()));
         menu.Items.Add(new MenuFlyoutSeparator());
         if (here)
@@ -889,12 +896,36 @@ internal sealed partial class PadWindow
             sort.Items.Remove(item);
             menu.Items.Add(item);
         }
-        if (_pc?.Path.Length > 0)
+        ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    /// <summary>The command bar's Group by (Gu, 12 Dec 2026: beside Sort by and View, not inside Sort by).</summary>
+    private void PcGroupMenu(FrameworkElement at)
+    {
+        MenuFlyout menu = new();
+        MenuFlyoutSubItem group = PcGroupItems();
+        foreach (MenuFlyoutItemBase item in group.Items.ToList())
         {
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(PcGroupItems());
+            group.Items.Remove(item);
+            menu.Items.Add(item);
         }
         ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    /// <summary>Windows' icon for a kind of file, for a menu entry (New, Gu 12 Dec 2026: each had the same plain page).</summary>
+    private ImageIcon PcTypeIcon(string ext)
+    {
+        ImageIcon icon = new();
+        // The picture arrives in an image of the window's own, read once per kind and shared (see LoadFileIcon).
+        Image probe = new();
+        probe.RegisterPropertyChangedCallback(Image.SourceProperty, (_, _) => icon.Source = probe.Source);
+        _otherIconImages.Add(probe);
+        if (_otherIconImages.Count > 200) _otherIconImages.RemoveRange(0, 100);
+        string name = "new" + ext.ToLowerInvariant();
+        lock (_iconsAsked) _otherIconsWanted.Add(ext.ToLowerInvariant());
+        LoadFileIcon(name, name, false, probe);
+        icon.Source = probe.Source;
+        return icon;
     }
 
     private void PcViewMenu(FrameworkElement at)
@@ -913,7 +944,7 @@ internal sealed partial class PadWindow
         menu.Items.Add(Entry("SelectNone", "", PcPickNone));
         menu.Items.Add(Entry("InvertSelection", "", () => PcPickAll(invert: true)));
         menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Entry("NewTab", Glyphs.Add, () => PcNewTab(pc.Path)));
+        menu.Items.Add(Entry("NewTab", Glyphs.Add, () => PcNewTab("")));
         if (pc.Path.Length > 0) PcUndoItems(menu);
         if (PcCanChange)
         {
@@ -936,20 +967,14 @@ internal sealed partial class PadWindow
         ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
     }
 
-    /// <summary>A navigation pane item's menu.</summary>
-    private void PcNavMenu(string path, Point where)
+    /// <summary>
+    /// A left-pane folder's or drive's menu: the same as for that folder in the list (Gu, 12 Dec 2026: a right-click there
+    /// went into the folder; it should give its menu).
+    /// </summary>
+    private void PcNavMenu(string path, string name, Point where)
     {
-        MenuFlyout menu = new();
-        menu.Items.Add(Entry("Open", Glyphs.Open, () => PcGo(path)));
-        menu.Items.Add(Entry("OpenInNewTab", "", () => PcNewTab(path, show: true)));
-        menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(path)));
-        menu.Items.Add(Entry("Properties", "", async () =>
-        {
-            string parent = Path.GetDirectoryName(path.TrimEnd('\\')) is { Length: > 0 } dir ? dir : path;
-            Close(returnFocus: false);
-            await ShellCommands.Verb("properties", parent, new[] { path });
-        }));
-        ShowMenu(menu, _stage, where);
+        bool drive = string.Equals(Path.GetPathRoot(path), path, StringComparison.OrdinalIgnoreCase);
+        PcRowMenu(new PcEntry(name, path, IsFolder: true, Modified: default, Size: 0, Free: drive ? 0 : -1), where, nav: true);
     }
 
     // Explorer's keys.
@@ -1030,7 +1055,7 @@ internal sealed partial class PadWindow
                 PcSwitchTab((pc.TabIndex + (shift ? -1 : 1) + pc.Tabs.Count) % pc.Tabs.Count);
                 return true;
             case VirtualKey.T when ctrl:
-                PcNewTab(pc.Path);
+                PcNewTab("");
                 return true;
             case VirtualKey.W when ctrl:
                 PcCloseTab(pc.TabIndex);

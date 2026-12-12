@@ -40,6 +40,8 @@ internal sealed partial class PadWindow
         public PcSort By;
         public bool Down;
         public PcGroup GroupBy;
+        /// <summary>How many rows it shows (typing aside): the panel is as tall as its tallest tab, so it doesn't change size between tabs (Gu, 12 Dec 2026).</summary>
+        public int Rows;
     }
 
     /// <summary>The PC folder the panel shows, or null when it shows a Launchpad folder or nothing.</summary>
@@ -198,13 +200,16 @@ internal sealed partial class PadWindow
             StackPanel inside = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
             inside.Children.Add(text);
             inside.Children.Add(arrow);
-            Border cell = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), Margin = new Thickness(1, 3, 1, 3) };
+            // The highlight holds the head's name (and its arrow), on the side its values line up on; the whole column
+            // still takes the click (Gu, 12 Dec 2026: a highlight as wide as its column, or with room on one side, looked wrong).
+            Border mark = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+            Border cell = new() { Child = mark, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", Margin = new Thickness(1, 3, 1, 3) };
             Grid.SetColumn(cell, column);
             PcSort? sort = key == "name" ? PcSort.Name : PcColumnLooks[key].Sort;
             if (sort is { } by)
             {
-                cell.PointerEntered += (_, _) => cell.Background = new SolidColorBrush(PadColors.Hover);
-                cell.PointerExited += (_, _) => cell.Background = new SolidColorBrush(Colors.Transparent);
+                cell.PointerEntered += (_, _) => mark.Background = new SolidColorBrush(PadColors.Hover);
+                cell.PointerExited += (_, _) => mark.Background = new SolidColorBrush(Colors.Transparent);
                 cell.PointerPressed += (_, e) =>
                 {
                     // Only the left button sorts: a right-click opens the columns menu (it sorted too, 11 Dec 2026).
@@ -462,6 +467,7 @@ internal sealed partial class PadWindow
         if (pc.Filter.Length == 0)
         {
             pc.Rows = PcFolder.Rows(pc.Entries, tab.By, tab.Down, TypeOf, pc.Path.Length == 0 ? PcGroup.None : tab.GroupBy, DateTime.Now);
+            tab.Rows = pc.Rows.Count;
         }
         else
         {
@@ -849,7 +855,10 @@ internal sealed partial class PadWindow
         (List<PcEntry>? entries, Dictionary<string, string>? types, _) = await ReadPc(tab.Path, pc.Types);
         if (_pc != pc || entries == null) return;
         tab.Entries = entries;
+        tab.Rows = entries.Count;
         foreach ((string k, string v) in types!) pc.Types[k] = v;
+        // The panel may grow for it now, rather than when it is shown.
+        LayoutFolder();
     }
 
     private void PcSwitchTab(int index, bool read = false)

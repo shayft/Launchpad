@@ -132,7 +132,7 @@ internal sealed partial class PadWindow
         }
     }
 
-    /// <summary>Explorer's command bar: New, Cut, Copy, Paste, Rename, Share, Delete on the left; Sort, View, Preview and More on the right.</summary>
+    /// <summary>Explorer's command bar: New, Cut, Copy, Paste, Rename, Share, Delete on the left; Sort, Group, View, Preview and More on the right.</summary>
     private Grid PcCommandBar()
     {
         Grid bar = new() { Margin = new Thickness(0, 0, 0, 6) };
@@ -150,6 +150,7 @@ internal sealed partial class PadWindow
         bar.Children.Add(left);
         StackPanel right = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
         right.Children.Add(PcButton("sort", "", "SortBy", () => PcSortMenu(_pcButtons["sort"].Button), () => _pc != null, text: true, menu: true));
+        right.Children.Add(PcButton("group", "", "GroupBy", () => PcGroupMenu(_pcButtons["group"].Button), () => _pc?.Path.Length > 0, text: true, menu: true));
         right.Children.Add(PcButton("view", "", "View", () => PcViewMenu(_pcButtons["view"].Button), () => _pc != null, text: true, menu: true));
         right.Children.Add(PcButton("preview", "", "PreviewPane", PcTogglePreview, () => _pc != null));
         right.Children.Add(PcButton("more", Glyphs.More, "More", () => PcMoreMenu(_pcButtons["more"].Button), () => _pc != null));
@@ -255,7 +256,9 @@ internal sealed partial class PadWindow
         _pcRowsHost.Height = (Math.Max(1, count) + 1) * rowH;
         double nameRow = FolderNameHeight + 10;
         double most = Math.Max(300 * k, _m.H * 0.86 - chrome - nameRow - (_m.SearchTop + _m.SearchRow));
-        double listNeeded = PcHeadH + 7 + Math.Max(3, count) * rowH + 6;
+        // As tall as the tallest tab needs, so switching tabs doesn't change its size (Gu, 12 Dec 2026).
+        int tallest = Math.Max(count, pc.Tabs.Max(t => t.Rows));
+        double listNeeded = PcHeadH + 7 + Math.Max(3, tallest) * rowH + 6;
         double content = Math.Clamp(listNeeded, Math.Min(most, 330 * k), most);
         _pcScrollList.Height = content - PcHeadH - 7;
         _pcRowsHost.MinHeight = _pcScrollList.Height;
@@ -355,7 +358,8 @@ internal sealed partial class PadWindow
         add.PointerPressed += (_, e) =>
         {
             e.Handled = true;
-            PcNewTab(pc.Path);
+            // A new tab opens This PC, as Explorer's opens Home (Gu, 12 Dec 2026).
+            PcNewTab("");
         };
         _pcTabStrip.Children.Add(add);
     }
@@ -522,13 +526,15 @@ internal sealed partial class PadWindow
             b.PointerPressed += (_, e) =>
             {
                 e.Handled = true;
-                if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcNewTab(path, show: false);
-                else if (!SecondOfDoubleClick(e) && _pc != null && !SamePath(_pc.Path, path)) PcGo(path);
+                var props = e.GetCurrentPoint(b).Properties;
+                if (props.IsMiddleButtonPressed) PcNewTab(path, show: false);
+                // A right press goes nowhere: it gives the folder's menu (it went into the folder, Gu 12 Dec 2026).
+                else if (props.IsLeftButtonPressed && !SecondOfDoubleClick(e) && _pc != null && !SamePath(_pc.Path, path)) PcGo(path);
             };
             b.RightTapped += (_, e) =>
             {
                 e.Handled = true;
-                if (path.Length > 0) PcNavMenu(path, e.GetPosition(_stage));
+                if (path.Length > 0) PcNavMenu(path, name, e.GetPosition(_stage));
             };
             PcDropTarget(b, () => path);
             _pcNav.Children.Add(b);
