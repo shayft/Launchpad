@@ -510,60 +510,6 @@ internal sealed partial class PadWindow
         await PcRefreshAsync(paths);
     }
 
-    /// <summary>Windows' own complete menu where the pointer is: for the picked items, or with none for the folder's empty space.</summary>
-    private async void PcShowMoreOptions(bool items)
-    {
-        if (_pc is not { } pc || pc.Path.Length == 0 && !items) return;
-        List<string> paths = items ? PcPaths() : new();
-        string folder = items && paths.Count > 0 && Path.GetDirectoryName(paths[0].TrimEnd('\\')) is { Length: > 0 } dir ? dir : pc.Path;
-        if (folder.Length == 0) return;
-        GetCursorPos(out Windows.Graphics.PointInt32 at);
-        Steps.Note("pc show more options");
-        string? said;
-        IDisposable keep = KeepOpen();
-        try
-        {
-            said = await ShellCommands.ShowMenu(at.X, at.Y, ShiftDown(), folder, paths);
-        }
-        finally
-        {
-            if (!IsOpen) keep.Dispose();
-        }
-        if (said == null || said.StartsWith("error"))
-        {
-            keep.Dispose();
-            if (said != null) ThisApp.Log("show more options: " + said);
-            return;
-        }
-        if (said == "rename")
-        {
-            keep.Dispose();
-            PcBeginRename();
-            return;
-        }
-        string verb = said.StartsWith("chose ") ? said[6..] : "";
-        // Cut and Copy: the helper left them to Launchpad, whose clipboard keeps the "cut" mark (see Open/ShellMenu.cs).
-        if (items && verb is "cut" or "copy")
-        {
-            keep.Dispose();
-            if (verb == "copy" || PcCanChange) PcCopy(cut: verb == "cut");
-            return;
-        }
-        string[] stays = { "copyaspath", "pintohome", "unpinfromhome", "pintostartscreen", "unpinfromstartscreen", "rotate90", "rotate270", "link", "Launchpad.Add" };
-        if (said == "cancelled" || stays.Contains(verb, StringComparer.OrdinalIgnoreCase))
-        {
-            keep.Dispose();
-            if (verb.Length > 0)
-            {
-                await Task.Delay(600);
-                await PcRefreshAsync(paths);
-            }
-            return;
-        }
-        // Anything else may open a window of its own: the Launchpad steps aside for it.
-        Close(returnFocus: false);
-        keep.Dispose();
-    }
 
     /// <summary>The apps Windows recommends for this kind of file, read for Open with's list.</summary>
     private async Task<List<ShellCommands.Handler>> PcHandlers(PcEntry e) =>
@@ -640,9 +586,9 @@ internal sealed partial class PadWindow
             };
             menu.PrimaryCommands.Add(b);
         }
-        void Secondary(string word, string glyph, Action run, MenuFlyout? sub = null)
+        void Secondary(string word, string glyph, Action run, MenuFlyout? sub = null, IconElement? icon = null)
         {
-            AppBarButton b = new() { Icon = new FontIcon { Glyph = glyph }, Label = Strings.Get(word) };
+            AppBarButton b = new() { Icon = icon ?? new FontIcon { Glyph = glyph }, Label = Strings.Get(word) };
             if (sub != null) b.Flyout = sub;
             else b.Click += (_, _) =>
             {
@@ -660,6 +606,7 @@ internal sealed partial class PadWindow
         Primary("", "Share", () => PcVerb("Windows.ModernShare", closes: true), files);
         Primary(Glyphs.Delete, "Delete", () => PcDelete(forGood: ShiftDown()), canChange);
 
+        // As Gu chose them from Launchpad's own and Windows' complete menu, all on one page (12 Dec 2026).
         Secondary("Open", Glyphs.Open, () => PcOpen(picked));
         if (folders && one) Secondary("OpenInNewTab", "", () => PcNewTab(entry.FullPath, show: true));
         if (one && files)
@@ -675,11 +622,13 @@ internal sealed partial class PadWindow
             with.Items.Add(Entry("ChooseAnotherApp", null, () => PcVerb("openas", closes: true)));
             Secondary("OpenWith", "", () => { }, with);
         }
-        if (one && files && ProgramKinds.Contains(ext)) Secondary("RunAsAdmin", "", () =>
+        // Programs, scripts and shortcuts (a shortcut's "Run as administrator" is Windows' own).
+        if (one && files && (ProgramKinds.Contains(ext) || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase))) Secondary("RunAsAdmin", "", () =>
         {
             Apps.Launch("path:" + entry.FullPath, null, admin: true);
             Close(returnFocus: false);
         });
+        if (one && ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) Secondary("OpenFileLocation", "", () => PcVerb("opencontaining", closes: true));
         if (one && folders) Secondary("OpenInTerminal", "", () =>
         {
             ShellCommands.Terminal(entry.FullPath);
@@ -690,16 +639,9 @@ internal sealed partial class PadWindow
             Apps.ShowInFolder(entry.FullPath);
             Close(returnFocus: false);
         });
-        // What the "More" submenu held is on the first page (Gu, 12 Dec 2026: "delete all the 'more'").
-        if (one && EditKinds.Contains(ext)) Secondary("Edit", Glyphs.Edit, () => PcVerb("edit", closes: true));
+        if (one && files && NotepadThere) Secondary("EditInNotepad", "", () => PcVerb(NotepadVerb, closes: true), icon: PcProgramIcon(Path.Combine(Environment.SystemDirectory, "notepad.exe")));
         if (files && picked.All(e => PrintKinds.Contains(Path.GetExtension(e.Name)))) Secondary("Print", "", () => PcVerb("print", closes: true));
         Line();
-        if (files && picked.All(e => PictureMenuKinds.Contains(Path.GetExtension(e.Name))))
-        {
-            Secondary("RotateRight", "", () => PcVerb("rotate90", closes: false));
-            Secondary("RotateLeft", "", () => PcVerb("rotate270", closes: false));
-            if (one) Secondary("SetAsBackground", "", () => PcSetBackground(entry.FullPath));
-        }
         if (one && ext.Equals(".zip", StringComparison.OrdinalIgnoreCase)) Secondary("ExtractAll", "", () => PcExtract(entry.FullPath));
         if (!drives) Secondary("CompressToZip", "", PcCompress);
         Secondary("CopyAsPath", "", PcCopyAsPath);
@@ -709,22 +651,152 @@ internal sealed partial class PadWindow
             if (canChange) Secondary("MoveTo", "", () => PcCopyMoveTo(move: true));
             if (!nav) Secondary("CreateShortcut", "", PcShortcut);
         }
+        // Windows' own submenus, filled from its menu as the helper reads it (about a second): Send to, Cast to
+        // Device for pictures, music and video, WinRAR's where it is installed.
+        bool sendTo = !drives, cast = files && picked.All(e => CastKinds.Contains(Path.GetExtension(e.Name))), winRar = files && WinRarThere;
+        List<(MenuFlyout Sub, Func<ShellCommands.MenuEntry, bool> Is, Func<string, Task<IconElement?>> Icon)> fromWindows = new();
+        if (sendTo || cast || winRar) Line();
+        if (sendTo) Secondary("SendTo", "\uE724", () => { }, FromWindows(e => e.Kind == "sub-sendto", async name => (await SendToFiles()).TryGetValue(name, out string? file) ? PcProgramIcon(file) : null));
+        if (cast) Secondary("CastToDevice", "\uEC15", () => { }, FromWindows(e => e.Kind == "sub" && CastNames.Contains(e.Text), _ => Task.FromResult<IconElement?>(new FontIcon { Glyph = "\uE7F4" })));
+        if (winRar) Secondary("WinRAR", "", () => { }, FromWindows(e => e.Kind == "sub" && e.Text.Equals("WinRAR", StringComparison.OrdinalIgnoreCase), _ => Task.FromResult<IconElement?>(PcTypeIcon(".rar"))), icon: PcTypeIcon(".rar"));
+        if (one && drives) Secondary("FormatDrive", "\uEDA2", () => PcVerb("format", closes: true));
         Line();
-        if (one && folders && !drives) Secondary("PinToQuickAccess", Glyphs.Pin, () => PcVerb("pintohome", closes: false, toast: "Pinned"));
-        if (one && (folders || ProgramKinds.Contains(ext) || ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))) Secondary("PinToStart", Glyphs.Pin, () => PcVerb("PinToStartScreen", closes: false, toast: "Pinned"));
-        if (!drives) Secondary("AddToLaunchpad", Glyphs.Add, () =>
-        {
-            foreach (string p in PcPaths()) AddPath(p);
-            ShowToast(Strings.Get("AddedToLaunchpad"));
-        });
-        if (!drives) Secondary("PreviousVersions", "", () => PcVerb("PreviousVersions", closes: true));
         Secondary("Properties", "", () => PcVerb("properties", closes: true));
-        Line();
-        Secondary("ShowMoreOptions", "", () => PcShowMoreOptions(items: true));
+        if (fromWindows.Count > 0 && picked.Count > 0)
+        {
+            string folder = Path.GetDirectoryName(picked[0].FullPath.TrimEnd('\\')) is { Length: > 0 } dir ? dir : pc.Path;
+            ShellCommands.MenuSession? session = ShellCommands.MenuSession.Start(folder, picked.Select(e => e.FullPath).ToList());
+            if (session != null)
+            {
+                menu.Closed += (_, _) => session.Dispose();
+                _ = FillFromWindows(session, fromWindows, () => menu.Hide());
+            }
+        }
         ShowMenu(menu, _stage, where);
+
+        MenuFlyout FromWindows(Func<ShellCommands.MenuEntry, bool> isIt, Func<string, Task<IconElement?>> iconFor)
+        {
+            MenuFlyout sub = new();
+            sub.Items.Add(new MenuFlyoutItem { Text = Strings.Get("Loading"), IsEnabled = false });
+            fromWindows.Add((sub, isIt, iconFor));
+            return sub;
+        }
     }
 
-    /// <summary>The empty space's menu: New, Paste, Undo; Select all; Terminal, Explorer, Properties; Windows' own.</summary>
+    private static readonly HashSet<string> CastKinds = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".jfif", ".heic", ".webp", ".mp3", ".wav", ".wma", ".m4a", ".aac", ".flac", ".mp4", ".m4v", ".mov", ".wmv", ".avi", ".mkv" };
+
+    /// <summary>Windows' name for Cast to Device's submenu, in the languages Launchpad speaks.</summary>
+    private static readonly HashSet<string> CastNames = new(StringComparer.OrdinalIgnoreCase) { "Cast to Device", "Cast to device", "播放到设备", "投射到设备" };
+
+    /// <summary>Notepad's own "Edit in Notepad" (the Store's Notepad adds it), by its verb.</summary>
+    private const string NotepadVerb = "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}";
+
+    private static bool NotepadThere => Directory.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "Microsoft.WindowsNotepad_8wekyb3d8bbwe"));
+
+    private static bool WinRarThere => KeyThere(@"*\shellex\ContextMenuHandlers\WinRAR") || KeyThere(@"*\shellex\ContextMenuHandlers\WinRAR32");
+
+    private static bool VisualStudioThere => KeyThere(@"Directory\Background\shell\AnyCode");
+
+    /// <summary>Visual Studio's program, from its Open with Visual Studio entry, for its icon.</summary>
+    private static string? VisualStudioProgram()
+    {
+        try
+        {
+            using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"Directory\Background\shell\AnyCode\command");
+            string? command = key?.GetValue(null) as string;
+            if (string.IsNullOrEmpty(command)) return null;
+            string exe = command.StartsWith('"') ? command[1..command.IndexOf('"', 1)] : command.Split(' ')[0];
+            return File.Exists(exe) ? exe : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What is in the SendTo folder, by the name Windows shows for it, for Send to's icons; read once.</summary>
+    private static Dictionary<string, string>? _sendToFiles;
+
+    private static async Task<Dictionary<string, string>> SendToFiles() => _sendToFiles ??= await ShellThread.Run(() =>
+    {
+        Dictionary<string, string> files = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(Environment.GetFolderPath(Environment.SpecialFolder.SendTo)))
+                if (Icons.DisplayName(file) is { } name) files[name] = file;
+        }
+        catch (Exception) { }
+        return files;
+    });
+
+    private static bool KeyThere(string path)
+    {
+        try
+        {
+            using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(path);
+            return key != null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Fills the submenus taken from Windows' menu once the helper has read it: each with the entries of the one it is,
+    /// or "Not available" when Windows' menu has none such. A pick runs in the helper.
+    /// </summary>
+    private async Task FillFromWindows(ShellCommands.MenuSession session, List<(MenuFlyout Sub, Func<ShellCommands.MenuEntry, bool> Is, Func<string, Task<IconElement?>> Icon)> wanted, Action hide)
+    {
+        List<ShellCommands.MenuEntry> entries = await session.Entries;
+        foreach ((MenuFlyout sub, Func<ShellCommands.MenuEntry, bool> isIt, Func<string, Task<IconElement?>> iconFor) in wanted)
+        {
+            sub.Items.Clear();
+            int at = entries.FindIndex(e => isIt(e));
+            if (at >= 0) Add(sub.Items, at + 1, entries[at].Depth + 1);
+            if (sub.Items.Count == 0) sub.Items.Add(new MenuFlyoutItem { Text = Strings.Get("NotAvailable"), IsEnabled = false });
+            // Each entry's icon, as Windows shows one beside it.
+            foreach (MenuFlyoutItem item in sub.Items.OfType<MenuFlyoutItem>().Where(i => i.IsEnabled).ToList())
+                if (await iconFor(item.Text) is { } icon) item.Icon = icon;
+        }
+
+        // The entries one level below a submenu's, up to the next that isn't deeper.
+        void Add(IList<MenuFlyoutItemBase> items, int from, int depth)
+        {
+            for (int i = from; i < entries.Count && entries[i].Depth >= depth; i++)
+            {
+                ShellCommands.MenuEntry e = entries[i];
+                if (e.Depth > depth) continue;
+                if (e.Kind == "line")
+                {
+                    if (items.Count > 0 && items[^1] is not MenuFlyoutSeparator) items.Add(new MenuFlyoutSeparator());
+                }
+                else if (e.Kind.StartsWith("sub"))
+                {
+                    MenuFlyoutSubItem inner = new() { Text = e.Text };
+                    Add(inner.Items, i + 1, depth + 1);
+                    if (inner.Items.Count > 0) items.Add(inner);
+                }
+                else if (e.Text.Length > 0)
+                {
+                    MenuFlyoutItem item = new() { Text = e.Text, IsEnabled = e.Kind == "on" };
+                    uint id = e.Id;
+                    item.Click += async (_, _) =>
+                    {
+                        hide();
+                        Steps.Note("pc windows menu entry");
+                        // The Launchpad stays: a window the entry opens (an archiver's dialog, Bluetooth's) comes in
+                        // front and the Launchpad closes as for any other; one that makes a file (a ZIP) leaves it be.
+                        if (await session.Pick(id) is { } line && line.StartsWith("error")) ThisApp.Log("windows menu: " + line);
+                    };
+                    items.Add(item);
+                }
+            }
+            if (items.Count > 0 && items[^1] is MenuFlyoutSeparator) items.RemoveAt(items.Count - 1);
+        }
+    }
+
+    /// <summary>The empty space's menu: New, Paste, Undo, Redo; Terminal, Explorer, Visual Studio; Copy as path, Properties.</summary>
     private async void PcSpaceMenu(Point where)
     {
         if (_pc is not { } pc) return;
@@ -741,9 +813,8 @@ internal sealed partial class PadWindow
             PcUndoItems(menu);
             menu.Items.Add(new MenuFlyoutSeparator());
         }
-        // Sort by, Group by, View and Refresh are the command bar's and the address bar's (Gu, 12 Dec 2026).
-        menu.Items.Add(Entry("SelectAll", "", () => PcPickAll()));
-        menu.Items.Add(new MenuFlyoutSeparator());
+        // Sort by, Group by, View and Refresh are the command bar's and the address bar's; Select all and Windows' complete
+        // menu went too (Gu, 12 Dec 2026).
         if (here)
         {
             menu.Items.Add(Entry("OpenInTerminal", "", () =>
@@ -753,12 +824,22 @@ internal sealed partial class PadWindow
             }));
         }
         menu.Items.Add(Entry("OpenInExplorer", ExplorerGlyph, () => PcExplorer(pc.Path)));
+        if (here && VisualStudioThere)
+        {
+            MenuFlyoutItem studio = Entry("OpenWithVisualStudio", null, async () =>
+            {
+                string folder = pc.Path;
+                Close(returnFocus: false);
+                await ShellCommands.Verb("AnyCode", folder, Array.Empty<string>());
+            });
+            if (VisualStudioProgram() is { } devenv) studio.Icon = PcProgramIcon(devenv);
+            menu.Items.Add(studio);
+        }
         if (here)
         {
+            menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(Entry("CopyAsPath", "", PcCopyAsPath));
             menu.Items.Add(Entry("Properties", "", PcFolderProperties));
-            menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(Entry("ShowMoreOptions", "", () => PcShowMoreOptions(items: false)));
         }
         ShowMenu(menu, _stage, where);
     }
@@ -910,6 +991,20 @@ internal sealed partial class PadWindow
             menu.Items.Add(item);
         }
         ShowMenu(menu, _stage, at.TransformToVisual(_stage).TransformPoint(new Point(0, at.ActualHeight + 4)));
+    }
+
+    /// <summary>A program's or shortcut's own icon, for a menu entry (Notepad's, Visual Studio's, what is in SendTo).</summary>
+    private ImageIcon PcProgramIcon(string path)
+    {
+        ImageIcon icon = new();
+        Image probe = new();
+        probe.RegisterPropertyChangedCallback(Image.SourceProperty, (_, _) => icon.Source = probe.Source);
+        _otherIconImages.Add(probe);
+        if (_otherIconImages.Count > 200) _otherIconImages.RemoveRange(0, 100);
+        lock (_iconsAsked) _otherIconsWanted.Add(path);
+        LoadFileIcon(path, Path.GetFileName(path), false, probe, own: true);
+        icon.Source = probe.Source;
+        return icon;
     }
 
     /// <summary>Windows' icon for a kind of file, for a menu entry (New, Gu 12 Dec 2026: each had the same plain page).</summary>

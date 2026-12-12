@@ -14,14 +14,6 @@ internal static partial class ShellCommands
 {
     private static string Helper => Path.Combine(AppContext.BaseDirectory, "LaunchpadOpen.exe");
 
-    /// <summary>
-    /// Windows' complete menu at a point on the screen, for the items (all in <paramref name="folder"/>) or the folder's
-    /// empty space. What was done: "cancelled", "rename" (to be done in place), "chose …", or null when it couldn't show.
-    /// The helper may stay after answering, while a window the command opened is shown.
-    /// </summary>
-    public static Task<string?> ShowMenu(int x, int y, bool shift, string folder, IReadOnlyList<string> items) =>
-        Start(new[] { "--shell-menu", x.ToString(), y.ToString(), Environment.ProcessId.ToString(), shift ? "1" : "0", folder }.Concat(items));
-
     /// <summary>One of Windows' commands by its name ("properties", "pintohome", "rotate90"…) for the items.</summary>
     public static Task<string?> Verb(string verb, string folder, IReadOnlyList<string> items) =>
         Start(new[] { "--shell-verb", verb, Environment.ProcessId.ToString(), folder }.Concat(items));
@@ -43,6 +35,102 @@ internal static partial class ShellCommands
         {
             PersonalApps.ThisApp.Log($"shell helper: {e.Message}");
             return null;
+        }
+    }
+
+    /// <summary>An entry of Windows' menu, as the helper read it: its id there, how deep, its kind ("on", "off", "line", "sub", "sub-sendto"), verb and text.</summary>
+    internal sealed record MenuEntry(uint Id, int Depth, string Kind, string Verb, string Text);
+
+    /// <summary>
+    /// Windows' menu for items, read in the helper while Launchpad's own menu is open, so the entries Gu chose from it
+    /// (Send to, Cast to Device, WinRAR) can fill Launchpad's own (12 Dec 2026). Reading takes about a second; an
+    /// entry picked runs in the helper, in the menu as read. Disposed when Launchpad's menu closes: unpicked, it ends.
+    /// </summary>
+    internal sealed class MenuSession : IDisposable
+    {
+        private readonly Process _process;
+        private bool _ended;
+
+        /// <summary>The entries, in order, a submenu's after it one level deeper; empty when they couldn't be read.</summary>
+        public Task<List<MenuEntry>> Entries { get; }
+
+        private MenuSession(Process process)
+        {
+            _process = process;
+            Entries = Task.Run(async () =>
+            {
+                List<MenuEntry> list = new();
+                try
+                {
+                    while (await _process.StandardOutput.ReadLineAsync() is { } line && line != "ready")
+                    {
+                        string[] f = line.Split('\t');
+                        if (f.Length >= 6 && f[0] == "item" && uint.TryParse(f[1], out uint id) && int.TryParse(f[2], out int depth))
+                            list.Add(new MenuEntry(id, depth, f[3], f[4], f[5]));
+                    }
+                }
+                catch (Exception e)
+                {
+                    PersonalApps.ThisApp.Log($"shell menu: {e.Message}");
+                }
+                return list;
+            });
+        }
+
+        /// <summary>Starts reading the menu of the items (all in <paramref name="folder"/>), or of its empty space; null when the helper didn't start.</summary>
+        public static MenuSession? Start(string folder, IReadOnlyList<string> items)
+        {
+            try
+            {
+                ProcessStartInfo start = new(Helper)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardInput = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    CreateNoWindow = true,
+                };
+                foreach (string a in new[] { "--shell-session", Environment.ProcessId.ToString(), folder }.Concat(items)) start.ArgumentList.Add(a);
+                return Process.Start(start) is { } p ? new MenuSession(p) : null;
+            }
+            catch (Exception e)
+            {
+                PersonalApps.ThisApp.Log($"shell menu: {e.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>Runs an entry in the helper; what it was ("chose …"), or null. Written at once, before the menu's closing ends the helper.</summary>
+        public async Task<string?> Pick(uint id)
+        {
+            if (_ended) return null;
+            _ended = true;
+            try
+            {
+                // A window the command opens comes in front of the Launchpad.
+                AllowSetForegroundWindow(_process.Id);
+                _process.StandardInput.WriteLine("pick " + id);
+                _process.StandardInput.Flush();
+                return await _process.StandardOutput.ReadLineAsync();
+            }
+            catch (Exception e)
+            {
+                PersonalApps.ThisApp.Log($"shell menu: {e.Message}");
+                return null;
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_ended) return;
+            _ended = true;
+            try
+            {
+                _process.StandardInput.WriteLine("end");
+                _process.StandardInput.Close();
+            }
+            catch (Exception) { }
+            _process.Dispose();
         }
     }
 

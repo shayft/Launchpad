@@ -858,14 +858,14 @@ try {
     $steps += ", Everything $(Mb), new file $(Mb)"
     # A right-click with nothing picked: the folder's own menu, even on a row (Gu, 11 Dec 2026).
     $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; RightClick; Nap 800; Shot 'pc-folder-menu'
-    $folderMenu = (@(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0) -and -not (Find 'Add to Launchpad')
+    $folderMenu = (@(Find 'Paste' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0) -and -not (Find 'Copy to…')
     Key 0x1B; Nap 500
     Check $folderMenu "a right-click on a row with nothing picked: the folder's own menu"
     # Picked with one click, its own menu.
     Click; Nap 400; RightClick; Nap 800; Shot 'pc-menu'
     $steps += ", menu $(Mb)"
-    Check ((Find 'Add to Launchpad') -and (Find 'Show more options') -and (Find 'Cut')) "a row's menu, in Windows 11's shape: Cut among its icons, Add to Launchpad, Show more options"
-    Key 0x1B; Nap 500; $menuGone = -not (Find 'Show more options'); Shot 'pc-esc1'
+    Check ((Find 'Copy to…') -and (Find 'Send to') -and (Find 'Cut') -and -not (Find 'Show more options') -and -not (Find 'Add to Launchpad')) "a row's menu, as Gu chose it (12 Dec 2026): Cut among its icons, Copy to and Send to; no Show more options or Add to Launchpad"
+    Key 0x1B; Nap 500; $menuGone = -not (Find 'Copy to…'); Shot 'pc-esc1'
     # The next lets go of the row the menu was for, the one after closes the panel.
     Key 0x1B; Nap 400; Key 0x1B; Nap 900; Shot 'pc-esc2'
     Check ($menuGone -and -not (Shown 'Date modified') -and (Ours)) "Esc closes the menu, then lets go of the row, then closes the panel; the Launchpad stays (menu gone: $menuGone, list shown: $(Shown 'Date modified'), in front: $(Ours))"
@@ -994,11 +994,11 @@ try {
       LetGo
       $n = @(PcRows); $l = PcRow $n[-1]; $p = PcRow $n[-2]; $below = @(($l.X + 260), ($l.Y + ($l.Y - $p.Y)))
       MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900; Shot 'pcf-space-menu'
-      $spaceMenu = @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'Sort by' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'View' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0
+      $spaceMenu = @(Find 'Paste' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0 -and @(Find 'Select all' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'Refresh' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'Sort by' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0 -and @(Find 'View' | Where-Object Type -eq 'ControlType.MenuItem').Count -eq 0
       Key 0x1B; Nap 600
       $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500
       MouseTo $below[0] $below[1]; Nap 300; RightClick; Nap 900
-      $itemMenu = [bool](Find 'Add to Launchpad')
+      $itemMenu = [bool](Find 'Copy to…')
       Key 0x1B; Nap 600
       Check ($spaceMenu -and $itemMenu) "right-click on empty space: the folder's own menu with nothing picked, without Sort by, View or Refresh ($spaceMenu), the picked row's menu with one ($itemMenu)"
       # The left pane: a right-click on the folder gives its own menu and goes nowhere (Gu, 12 Dec 2026).
@@ -1007,47 +1007,25 @@ try {
       $navItem = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -ge $headNow.Y - 4 } | Sort-Object X | Select-Object -First 1
       $rowsBefore = @(PcRows) -join ' '
       MouseTo ($navItem.X + $navItem.W / 2) ($navItem.Y + $navItem.H / 2); Nap 400; RightClick; Nap 1000; Shot 'pcf-nav-menu'
-      $navMenu = (Find 'Open in new tab') -and (Find 'Add to Launchpad') -and ((@(PcRows) -join ' ') -eq $rowsBefore)
+      $navMenu = (Find 'Open in new tab') -and (Find 'Copy to…') -and ((@(PcRows) -join ' ') -eq $rowsBefore)
       Key 0x1B; Nap 600
-      Check $navMenu "a right-click on the left pane's folder: its own menu (Open in new tab, Add to Launchpad), and the list stays as it was"
-      # Show more options: Windows' own menu, from the helper; Esc closes it and the Launchpad stays.
+      Check $navMenu "a right-click on the left pane's folder: its own menu (Open in new tab, Copy to), and the list stays as it was"
+      # The row's menu as Gu chose it (12 Dec 2026): no More, no Show more options; Windows' Send to filled from its menu.
       $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
-      # No More submenu: what it held is on the first page (Gu, 12 Dec 2026).
       Shot 'pcf-item-menu'
-      $flat = -not (Find 'More' | Where-Object { $_.Y -gt $r.Y }) -and (Find 'Copy to…') -and (Find 'Create shortcut') -and (Find 'Restore previous versions')
-      Check $flat "a row's menu has no More: Copy to, Create shortcut and Restore previous versions are on its first page"
-      ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600; Shot 'pcf-windows-menu'
-      $helper = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
-      Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero); Nap 1500
-      $left = @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" }).Count
-      Check ($helper -ge 1 -and $left -eq 0 -and (Ours)) "Show more options: Windows' own menu from the helper ($helper running), closed with Esc ($left left); the Launchpad stays: $(Ours)"
-      # Its Cut, on the test file: still a cut (Preferred DropEffect 2) once the helper has ended; Windows' own lost the mark.
-      $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
-      ClickOn (Find 'Show more options' | Select-Object -First 1); Nap 1600
-      Shot 'pcf-cut-menu'
-      # The menu is a window of the helper's own (#32768), whose items UI Automation doesn't see: they are read from Windows.
-      $cutItem = $null; $menuLeft = $null
-      $pointer = New-Object CK.M+POINT; [void][CK.M]::GetCursorPos([ref]$pointer)
-      foreach ($id in @(Get-Process LaunchpadOpen -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$pub*" } | ForEach-Object Id)) {
-        $w = [CK.M]::Find([uint32]$id, '#32768')
-        if ($w -eq [IntPtr]::Zero) { continue }
-        $menu = [CK.M]::SendMessageW($w, 0x01E1, [IntPtr]::Zero, [IntPtr]::Zero)
-        for ($i = 0; $i -lt [CK.M]::GetMenuItemCount($menu); $i++) {
-          $rc = New-Object CK.M+RECT
-          if (-not [CK.M]::GetMenuItemRect([IntPtr]::Zero, $menu, [uint32]$i, [ref]$rc)) { continue }
-          if ($null -eq $menuLeft) { $menuLeft = $rc.L }
-          if ([CK.M]::MenuText($menu, $i) -eq 'Cut') { $cutItem = $rc }
-        }
-      }
-      # It opens where the pointer is (unaware of the screen's scaling, the helper opened it 1.75 times as far out).
-      Check ($null -ne $menuLeft -and [Math]::Abs($menuLeft - $pointer.X) -lt 20 * $scale) "Show more options: Windows' menu opens at the pointer (its left $menuLeft, the pointer $($pointer.X))"
-      if ($cutItem) { MouseTo (($cutItem.L + $cutItem.R) / 2) (($cutItem.T + $cutItem.B) / 2); Nap 300; Click }
-      else { Guard; [CK.M]::keybd_event(0x1B, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 30; [CK.M]::keybd_event(0x1B, 0, 2, [IntPtr]::Zero) }
-      Nap 4000
-      $data = [System.Windows.Forms.Clipboard]::GetDataObject()
-      $files = if ($data -and $data.GetDataPresent('FileDrop')) { @($data.GetData('FileDrop')) -join ',' } else { 'none' }
-      $effect = if ($data -and $data.GetDataPresent('Preferred DropEffect')) { $data.GetData('Preferred DropEffect').ReadByte() } else { 'none' }
-      Check ($null -ne $cutItem -and $files -eq (Join-Path $pcDir 'b-777.pdf') -and $effect -eq 2 -and (Ours)) "Show more options, Cut: still a cut once the helper has ended (Cut found: $($null -ne $cutItem); $files, effect $effect); the Launchpad stays: $(Ours)"
+      $flat = -not (Find 'More' | Where-Object { $_.Y -gt $r.Y }) -and (Find 'Copy to…') -and (Find 'Create shortcut') -and -not (Find 'Restore previous versions') -and -not (Find 'Show more options') -and -not (Find 'Add to Launchpad')
+      Check $flat "a row's menu: Copy to and Create shortcut on its first page; no More, Restore previous versions, Add to Launchpad or Show more options"
+      # Send to, read from Windows' menu in the helper (about a second), then its Compressed (zipped) folder, on the test file.
+      $send = Find 'Send to' | Select-Object -First 1
+      MouseTo ($send.X + $send.W / 2) ($send.Y + $send.H / 2); Nap 400; Click
+      $zipItem = $null; $t = [Diagnostics.Stopwatch]::StartNew()
+      while (-not $zipItem -and $t.ElapsedMilliseconds -lt 5000) { Nap 200; $zipItem = Find 'Compressed (zipped) folder' | Where-Object Type -eq 'ControlType.MenuItem' | Select-Object -First 1 }
+      $filled = $t.ElapsedMilliseconds; Shot 'pcf-send-to'
+      $zip = Join-Path $pcDir 'b-777.zip'
+      if ($zipItem) { ClickOn $zipItem; $t.Restart(); while (-not (Test-Path -LiteralPath $zip) -and $t.ElapsedMilliseconds -lt 8000) { Nap 200 } }
+      Nap 600; $listed = @(PcRows | Where-Object { $_ -eq 'b-777' }).Count
+      Check ($zipItem -and (Test-Path -LiteralPath $zip) -and (Ours) -and $listed -eq 2) "Send to, from Windows' menu ($filled ms to fill), Compressed (zipped) folder: b-777.zip made beside it, listed ($listed rows named b-777), the Launchpad still open"
+      Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue; Nap 1000
       LetGo
       # Dragged out of the panel: the Launchpad steps aside, and the file lands where it is let go (on the cover, here).
       if ($script:canDrop) {

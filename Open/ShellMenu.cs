@@ -15,6 +15,7 @@ namespace Launchpad;
 ///   LaunchpadOpen.exe --shell-menu x y launchpad-pid shift folder [items…]   (no items: the folder's empty space)
 ///   LaunchpadOpen.exe --shell-verb verb launchpad-pid folder items…
 ///   LaunchpadOpen.exe --shell-verbs out-file folder [items…]                  (the menu's entries, for checks)
+///   LaunchpadOpen.exe --shell-session launchpad-pid folder [items…]           (the entries for Launchpad's own menu, then one run)
 /// </summary>
 internal static unsafe partial class ShellMenu
 {
@@ -40,7 +41,10 @@ internal static unsafe partial class ShellMenu
             {
                 case "--shell-menu" when args.Length >= 6:
                     return ShowMenu(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3]), args[4] == "1", args[5], args[6..]);
-                case "--shell-verb" when args.Length >= 5:
+                case "--shell-session" when args.Length >= 3:
+                    return Session(int.Parse(args[1]), args[2], args[3..]);
+                // No items: a command of the folder's empty space (Open with Visual Studio).
+                case "--shell-verb" when args.Length >= 4:
                     return RunVerb(args[1], int.Parse(args[2]), args[3], args[4..]);
                 case "--shell-verbs" when args.Length >= 3:
                     return ListVerbs(args[1], args[2], args[3..]);
@@ -181,6 +185,93 @@ internal static unsafe partial class ShellMenu
         return 0;
     }
 
+    /// <summary>
+    /// Windows' menu for the items (or the folder's empty space), for Launchpad to show what Gu chose of it in its own
+    /// menu (Gu, 12 Dec 2026: Send to, Cast to Device, WinRAR): one line per entry, "item", its id, how deep, its kind
+    /// ("on", "off" dimmed, "line", "sub", "sub-sendto" for Send to, known by its entries being the SendTo folder's),
+    /// its verb and its text, tab between; then "ready". Then one line from Launchpad: "pick id" runs that entry, in
+    /// this menu as it was read, and this process stays while a window it opened is shown; anything else ends it.
+    /// Reading it takes about a second (the code of every program that adds to it loads), so it is read while
+    /// Launchpad's menu is already open.
+    /// </summary>
+    private static int Session(int launchpad, string folder, string[] items)
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        nint window = MakeWindow(-32000, -32000);
+        _menu = MenuFor(window, folder, items);
+        nint popup = CreatePopupMenu();
+        Marshal.ThrowExceptionForHR(_menu.QueryContextMenu(popup, 0, First, Last, Flags(items.Length > 0, false)));
+        HashSet<string> sendTo = SendToNames();
+        void Walk(nint menu, int depth)
+        {
+            int count = GetMenuItemCount(menu);
+            for (int i = 0; i < count; i++)
+            {
+                uint id = GetMenuItemID(menu, i);
+                string name = MenuTextAt(menu, i).Split('\t')[0].Trim();
+                if (id == 0xFFFFFFFF)
+                {
+                    nint sub = GetSubMenu(menu, i);
+                    if (sub != 0) Fill(sub, i);
+                    int found = 0;
+                    if (sub != 0) for (int k = 0; k < GetMenuItemCount(sub); k++) if (sendTo.Contains(MenuTextAt(sub, k))) found++;
+                    Say($"item\t0\t{depth}\t{(found >= 2 ? "sub-sendto" : "sub")}\t\t{name}");
+                    if (sub != 0) Walk(sub, depth + 1);
+                }
+                else if (id == 0) Say($"item\t0\t{depth}\tline\t\t");
+                else
+                {
+                    bool dimmed = (GetMenuState(menu, (uint)i, 0x400 /* MF_BYPOSITION */) & 0x3 /* MF_GRAYED | MF_DISABLED */) != 0;
+                    string verb = id >= First && id <= Last ? Verb(_menu!, id - First) ?? "" : "";
+                    Say($"item\t{id}\t{depth}\t{(dimmed ? "off" : "on")}\t{verb}\t{name}");
+                }
+            }
+        }
+        Walk(popup, 0);
+        Say("ready");
+        string? line = Console.In.ReadLine();
+        if (line == null || !line.StartsWith("pick ") || !uint.TryParse(line[5..], out uint chosen) || chosen < First || chosen > Last)
+        {
+            DestroyMenu(popup);
+            return 0;
+        }
+        Say("chose " + (Verb(_menu, chosen - First) ?? "#" + MenuText(popup, chosen)));
+        Invoke(_menu, window, (nint)(chosen - First), null, folder, 0, 0, false);
+        DestroyMenu(popup);
+        WaitForWindows(window);
+        AllowSetForegroundWindow(launchpad);
+        return 0;
+    }
+
+    /// <summary>A submenu told it is opening, as Windows does: some fill it only then (an archiver's, Send to, Open with).</summary>
+    private static void Fill(nint sub, int position)
+    {
+        const uint InitMenuPopup = 0x0117;
+        if (_menu is IContextMenu3 three) three.HandleMenuMsg2(InitMenuPopup, sub, position, out _);
+        else if (_menu is IContextMenu2 two) two.HandleMenuMsg(InitMenuPopup, sub, position);
+    }
+
+    /// <summary>The names Windows shows for what is in the SendTo folder ("Documents", "Desktop (create shortcut)").</summary>
+    private static HashSet<string> SendToNames()
+    {
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(Environment.GetFolderPath(Environment.SpecialFolder.SendTo)))
+            {
+                if (Path.GetFileName(file).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                Guid si = IidShellItem;
+                if (SHCreateItemFromParsingName(file, 0, ref si, out nint itemPtr) < 0) continue;
+                IShellItem item = (IShellItem)Wrap(itemPtr);
+                if (item.GetDisplayName(0 /* SIGDN_NORMALDISPLAY */, out nint text) < 0) continue;
+                names.Add(Marshal.PtrToStringUni(text) ?? "");
+                Marshal.FreeCoTaskMem(text);
+            }
+        }
+        catch (Exception) { }
+        return names;
+    }
+
     private static int ListVerbs(string output, string folder, string[] items)
     {
         nint window = MakeWindow(-32000, -32000);
@@ -200,10 +291,7 @@ internal static unsafe partial class ShellMenu
                     text.AppendLine($"{indent}{name} >");
                     if (GetSubMenu(menu, i) is var sub && sub != 0)
                     {
-                        // Filled only as it opens (an archiver's, Give access to, Open with): told it is opening, as Windows does.
-                        const uint InitMenuPopup = 0x0117;
-                        if (_menu is IContextMenu3 three) three.HandleMenuMsg2(InitMenuPopup, sub, i, out _);
-                        else if (_menu is IContextMenu2 two) two.HandleMenuMsg(InitMenuPopup, sub, i);
+                        Fill(sub, i);
                         Walk(sub, indent + "  ");
                     }
                 }
@@ -419,6 +507,8 @@ internal static unsafe partial class ShellMenu
     internal partial interface IShellItem
     {
         [PreserveSig] int BindToHandler(nint pbc, ref Guid bhid, ref Guid riid, out nint ppv);
+        [PreserveSig] int GetParent(out nint parent);
+        [PreserveSig] int GetDisplayName(uint sigdn, out nint name);
     }
 
     [GeneratedComInterface, Guid("b63ea76d-1f85-456f-a19c-48159efa858b")]
@@ -446,6 +536,7 @@ internal static unsafe partial class ShellMenu
     [LibraryImport("user32.dll")] private static partial nint CreatePopupMenu();
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DestroyMenu(nint menu);
     [LibraryImport("user32.dll")] private static partial int GetMenuItemCount(nint menu);
+    [LibraryImport("user32.dll")] private static partial uint GetMenuState(nint menu, uint item, uint flags);
     [LibraryImport("user32.dll")] private static partial uint GetMenuItemID(nint menu, int position);
     [LibraryImport("user32.dll")] private static partial nint GetSubMenu(nint menu, int position);
     [LibraryImport("user32.dll")] private static partial int GetMenuStringW(nint menu, uint item, char* text, int max, uint flags);

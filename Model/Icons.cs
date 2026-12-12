@@ -299,6 +299,14 @@ internal static class Icons
         return SHGetFileInfo(root, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x400) != 0 && !string.IsNullOrEmpty(info.TypeName) ? info.TypeName : root;
     }
 
+    /// <summary>The name Explorer shows for a file or folder ("Desktop (create shortcut)" for what is in SendTo). Runs on the shell thread.</summary>
+    public static string? DisplayName(string path)
+    {
+        ShFileInfo info = new();
+        // SHGFI_DISPLAYNAME
+        return SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<ShFileInfo>(), 0x200) != 0 && !string.IsNullOrEmpty(info.DisplayName) ? info.DisplayName : null;
+    }
+
     /// <summary>A picture's or video's size as Explorer's Dimensions column writes it ("1920 x 1080"), or null. Runs on a shell thread.</summary>
     public static string? Dimensions(string path) => ReadString(path, new Guid("6444048F-4C8B-11D1-8B70-080036B11A03"), 13);
 
