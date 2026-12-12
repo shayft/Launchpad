@@ -1420,6 +1420,29 @@ Test("a file that goes fades, and comes back when it is there again", () =>
     List<Item> back = b.RefreshPaths(Board.PathFacts(b.AddedPaths()));
     True(!b.Get(id)!.Missing && back.Count == 1, "back");
 });
+Test("a file or folder on a network share is placed at start without the disk being asked, its kind from its name; RefreshPaths puts it right", () =>
+{
+    True(!Board.QuickToLookAt(@"\\nowhere-4f1c\share\report.pdf") && Board.QuickToLookAt(@"C:\Windows"), "a share is asked off the window thread, this PC's C: at once");
+    string report = @"\\nowhere-4f1c\share\report.pdf", projects = @"\\nowhere-4f1c\share\Projects";
+    LayoutData layout = new() { Pages = new() { new() { Id("A"), "path:" + report, "path:" + projects } } };
+    Board b = new(new Settings());
+    long started = System.Diagnostics.Stopwatch.GetTimestamp();
+    b.Load(layout, Apps(new[] { "A" }));
+    double ms = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    True(ms < 500, $"loaded in {ms:0} ms");
+    True(b.Guessed, "said, so the apps' read looks soon");
+    Is(ItemKind.File, b.Get("path:" + report)!.Kind, "report.pdf: a file");
+    Is(ItemKind.Dir, b.Get("path:" + projects)!.Kind, "Projects: a folder");
+    True(!b.Get("path:" + report)!.Missing, "not faded until looked at");
+    b.RefreshPaths(new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase) { [report] = null, [projects] = false });
+    True(b.Get("path:" + report)!.Missing, "gone: faded");
+    Is(ItemKind.File, b.Get("path:" + projects)!.Kind, "Projects was a file after all");
+    string here = Path.Combine(dir, "here.txt");
+    File.WriteAllText(here, "x");
+    Board local = new(new Settings());
+    local.Load(new LayoutData { Pages = new() { new() { "path:" + here, "path:" + Path.Combine(dir, "not there.txt") } } }, Apps(new[] { "A" }));
+    True(!local.Guessed && local.Get("path:" + Path.Combine(dir, "not there.txt"))!.Missing, "on this PC's own drive the disk is asked at once");
+});
 Test("grids switched smaller and larger keep every item, in order", () =>
 {
     Board b = Fresh(Names("A", 100));
@@ -1782,7 +1805,7 @@ Test("a PC folder's items: hidden and system ones left out, folders first, names
     Directory.CreateDirectory(Path.Combine(f, "Sub"));
     foreach (string n in new[] { "file10.txt", "file2.txt", "b.pdf", "hidden.txt", "system.txt" }) File.WriteAllText(Path.Combine(f, n), "x");
     File.SetAttributes(Path.Combine(f, "hidden.txt"), FileAttributes.Hidden);
-    File.SetAttributes(Path.Combine(f, "system.txt"), FileAttributes.System);
+    File.SetAttributes(Path.Combine(f, "system.txt"), FileAttributes.Hidden | FileAttributes.System);
     List<PcEntry> read = PcFolder.Read(f);
     Is(4, read.Count, "items");
     string Order(PcSort by, bool down) => string.Join(" ", PcFolder.Rows(read, by, down, _ => "", groups: false, DateTime.Now).Select(r => r.Entry!.Name));
@@ -1799,6 +1822,22 @@ Test("a PC folder's items: hidden and system ones left out, folders first, names
     True(size.StartsWith('1') && size.EndsWith("KB"), $"a 1-byte file is 1 KB, as Explorer writes it ({size})");
     True(PcFolder.When(new DateTime(2026, 12, 10, 0, 7, 0)).Contains("2026"), "a date in Windows' own format");
     True(PcFolder.Logical("file2", "file10") < 0, "file2 before file10");
+});
+Test("as Explorer: a system item that isn't hidden shows (C:\\Windows\\Fonts); hidden ones with Hidden items on; Windows' own (hidden and system) never", () =>
+{
+    string f = Path.Combine(dir, "pc folder attributes");
+    Directory.CreateDirectory(Path.Combine(f, "Fonts"));
+    foreach (string n in new[] { "plain.txt", "system.txt", "hidden.txt", "protected.txt" }) File.WriteAllText(Path.Combine(f, n), "x");
+    File.SetAttributes(Path.Combine(f, "Fonts"), FileAttributes.Directory | FileAttributes.System | FileAttributes.ReadOnly);
+    File.SetAttributes(Path.Combine(f, "system.txt"), FileAttributes.System);
+    File.SetAttributes(Path.Combine(f, "hidden.txt"), FileAttributes.Hidden);
+    File.SetAttributes(Path.Combine(f, "protected.txt"), FileAttributes.Hidden | FileAttributes.System);
+    string Names(bool hidden) => string.Join(" ", PcFolder.Read(f, hidden: hidden).Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal));
+    Is("Fonts plain.txt system.txt", Names(false), "hidden items off");
+    Is("Fonts hidden.txt plain.txt system.txt", Names(true), "hidden items on");
+    True(PcFolder.Read(f, hidden: true).Single(e => e.Name == "hidden.txt").Hidden, "a hidden one is marked, to show faded");
+    // Put back, so the folder can go at the end.
+    File.SetAttributes(Path.Combine(f, "Fonts"), FileAttributes.Directory);
 });
 Test("a folder of 1,000 files is read and ordered in under 100 ms", () =>
 {
@@ -1951,6 +1990,58 @@ Test("undoing a move Windows renamed (\"keep both\") brings the item back under 
         True(FileOps.Journal.Undo(0) && Path.Exists(mine) && (!folder || Directory.Exists(Path.Combine(mine, "in"))), $"{name}: undo again: back, with what it held");
     }
 });
+static string Renamed(List<(string From, string To)> done) => string.Join(" ", done.Select(x => $"{Path.GetFileName(x.From)}>{Path.GetFileName(x.To)}"));
+Test("several renamed: a name another of them has is free once it moves, one something else has is passed over, two swapping names go by a passing name; each undone", () =>
+{
+    string f = Path.Combine(dir, "ops rename many"), g = Path.Combine(dir, "ops rename taken"), s = Path.Combine(dir, "ops rename swap");
+    foreach (string d in new[] { f, g, s }) Directory.CreateDirectory(d);
+    string F(string n) => Path.Combine(f, n);
+    File.WriteAllText(F("y.txt"), "y");
+    File.WriteAllText(F("x.txt"), "x");
+    Is("x.txt>x (2).txt y.txt>x.txt", Renamed(FileOps.RenameAll(0, new[] { F("y.txt"), F("x.txt") }, "x")), "y.txt and x.txt renamed x: both renamed");
+    True(File.ReadAllText(F("x.txt")) == "y" && File.ReadAllText(F("x (2).txt")) == "x", "each where it should be");
+    True(FileOps.Journal.Undo(0) && File.ReadAllText(F("y.txt")) == "y" && File.ReadAllText(F("x.txt")) == "x" && !File.Exists(F("x (2).txt")), "undo: both back");
+    True(FileOps.Journal.Redo(0) && File.ReadAllText(F("x.txt")) == "y" && File.ReadAllText(F("x (2).txt")) == "x", "redo");
+    string G(string n) => Path.Combine(g, n);
+    foreach ((string n, string text) in new[] { ("a.txt", "a"), ("b.txt", "b"), ("n (2).txt", "other") }) File.WriteAllText(G(n), text);
+    Is("a.txt>n.txt b.txt>n (3).txt", Renamed(FileOps.RenameAll(0, new[] { G("a.txt"), G("b.txt") }, "n")), "a name something else has is passed over");
+    Is("other", File.ReadAllText(G("n (2).txt")), "and that file is left as it was");
+    string S(string n) => Path.Combine(s, n);
+    File.WriteAllText(S("k (2).txt"), "first");
+    File.WriteAllText(S("k.txt"), "second");
+    FileOps.RenameAll(0, new[] { S("k (2).txt"), S("k.txt") }, "k");
+    True(File.ReadAllText(S("k.txt")) == "first" && File.ReadAllText(S("k (2).txt")) == "second" && Directory.GetFiles(s).Length == 2, "swapped, no passing name left");
+    True(FileOps.Journal.Undo(0) && File.ReadAllText(S("k (2).txt")) == "first" && File.ReadAllText(S("k.txt")) == "second" && Directory.GetFiles(s).Length == 2, "undo: swapped back");
+});
+Test("a copy counts only what it made, so Undo leaves a file written there meanwhile; items from the folder itself and from another are copied together", () =>
+{
+    HashSet<string> Set(params string[] names) => new(names, StringComparer.OrdinalIgnoreCase);
+    List<string> made = FileOps.CopiesMade(new[] { @"C:\a\report.pdf", @"C:\a\Pics" }, Set("report.pdf", "Pics"),
+        Set("report.pdf", "Pics", "report - Copy.pdf", "report - 副本 (2).pdf", "Pics - Copy", "download.zip", "reportcard.pdf"), p => p.EndsWith("Pics"));
+    Is("Pics - Copy report - Copy.pdf report - 副本 (2).pdf", string.Join(" ", made.OrderBy(n => n, StringComparer.Ordinal)), "Windows' names for the copies, not a download or another name");
+    Is("note.txt", string.Join(" ", FileOps.CopiesMade(new[] { @"C:\b\note.txt" }, Set(), Set("note.txt", "other.txt"), _ => false)), "from another folder: its own name");
+    string f = Path.Combine(dir, "ops copy mixed"), o = Path.Combine(dir, "ops copy other");
+    Directory.CreateDirectory(f);
+    Directory.CreateDirectory(o);
+    File.WriteAllText(Path.Combine(f, "a.txt"), "a");
+    File.WriteAllText(Path.Combine(o, "b.txt"), "b");
+    List<string>? copied = FileOps.Copy(0, new[] { Path.Combine(f, "a.txt"), Path.Combine(o, "b.txt") }, f);
+    Is("a - Copy.txt b.txt", string.Join(" ", (copied ?? new()).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal)), "one from here and one from elsewhere, in one paste");
+    True(FileOps.Journal.Undo(0) && !File.Exists(Path.Combine(f, "a - Copy.txt")) && !File.Exists(Path.Combine(f, "b.txt")) && File.Exists(Path.Combine(f, "a.txt")), "undo: both copies go, the original stays");
+});
+Test("a deletion's own Undo puts back its files though something was renamed since", () =>
+{
+    string f = Path.Combine(dir, "ops delete then rename");
+    Directory.CreateDirectory(f);
+    string gone = Path.Combine(f, "gone 7d2a.txt"), other = Path.Combine(f, "other.txt");
+    File.WriteAllText(gone, "kept");
+    File.WriteAllText(other, "o");
+    True(FileOps.Delete(0, new[] { gone }, forGood: false, out FileOps.Change? deleted) && deleted != null && !File.Exists(gone), "deleted to the Recycle Bin");
+    True(FileOps.Rename(0, other, "renamed.txt"), "something renamed since");
+    True(FileOps.Journal.Undo(0, deleted) && File.ReadAllText(gone) == "kept", "the deletion's Undo: back");
+    True(File.Exists(Path.Combine(f, "renamed.txt")), "the rename stays");
+    True(!FileOps.Journal.Undo(0, deleted), "not undone twice");
+});
 Test("the keys in a PC folder's list pass over group lines; Home and Page Up stop at the first item", () =>
 {
     PcEntry E(string n) => new(n, @"C:\x\" + n, false, default, 1);
@@ -2081,6 +2172,13 @@ Test("a domain that is also a kind of file counts only when Chrome's history kno
     Is("https://notes.one", Addr("notes.one", known), "known");
     Is("https://www.amazon.in/x", Addr("www.amazon.in/x", known), "known, with www. and a path");
     Is("(none)", Addr("readme.md", known), "not known");
+});
+Test("e-books, Godot scripts, CUDA, PyTorch models and the like stay searches unless Chrome knows the site", () =>
+{
+    foreach (string file in new[] { "book.mobi", "player.gd", "main.mm", "kernel.cu", "model.pt", "scene.ma", "tool.ms", "app.as", "panel.vi", "song.re" })
+        Is("(none)", Addr(file), file);
+    Is("https://book.mobi", Addr("book.mobi", new(Array.Empty<Websites.Site>(), new HashSet<string> { "book.mobi" })), "a site Chrome knows");
+    Is("https://example.ru", Addr("example.ru"), "a domain that isn't a kind of file is still one");
 });
 Test("the website guess: the most used site that begins with what was typed, from the second letter; addresses once a / is typed", () =>
 {

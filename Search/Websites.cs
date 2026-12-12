@@ -66,8 +66,10 @@ internal static unsafe class Websites
         "vu wf ws ye yt za zm zw").Split(' '));
 
     // Domains that are also kinds of file (readme.md, setup.py, notes.one, a Perl module): an address only when
-    // Chrome's history knows the site, so a file's name typed in the bar stays a search.
-    private static readonly HashSet<string> AlsoFiles = new("md py rs sh pl pm so ps cc mk ml cl am ac ai gs do in nc sv tf mo zip mov one pro".Split(' '));
+    // Chrome's history knows the site, so a file's name typed in the bar stays a search. Since 13 Dec 2026 also e-books
+    // (.mobi), Godot scripts (.gd), Objective-C++ and mind maps (.mm), CUDA (.cu), PyTorch models (.pt), ActionScript (.as),
+    // LabVIEW (.vi), Maya (.ma), 3ds Max scripts (.ms) and Reason (.re): book.mobi opened https://book.mobi.
+    private static readonly HashSet<string> AlsoFiles = new("md py rs sh pl pm so ps cc mk ml cl am ac ai gs do in nc sv tf mo zip mov one pro mobi gd mm cu pt as vi ma ms re".Split(' '));
 
     /// <summary>
     /// The address to open for what was typed, or null when it isn't one: no spaces, and http:// or https:// with a

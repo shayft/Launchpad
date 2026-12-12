@@ -383,20 +383,38 @@ internal sealed class Board
         return look.ToString();
     }
 
-    private static Item? Make(string id)
+    /// <summary>A file or folder was made without looking at the disk (see <see cref="Make"/>): RefreshPaths should look soon.</summary>
+    public bool Guessed { get; private set; }
+
+    /// <param name="look">Look at the disk wherever the path is: a file or folder the user has just chosen, so its drive answers.</param>
+    private Item? Make(string id, bool look = false)
     {
         if (id.StartsWith("app:")) return new Item { Id = id, Kind = ItemKind.App, BaseName = id[4..], Missing = true };
         if (id.StartsWith("path:"))
         {
             string path = id[5..];
-            bool dir = Directory.Exists(path);
+            bool dir, missing;
+            // On this PC's own drives the disk answers at once. A network share, a USB drive or a disc that isn't there can
+            // keep the window thread waiting many seconds for each item, at every start (a review's finding, 13 Dec 2026):
+            // there the kind is taken from the name, and RefreshPaths, which looks off the window thread, puts it right.
+            if (look || QuickToLookAt(path))
+            {
+                dir = Directory.Exists(path);
+                missing = !dir && !File.Exists(path);
+            }
+            else
+            {
+                dir = path.EndsWith('\\') || System.IO.Path.GetExtension(path).Length == 0;
+                missing = false;
+                Guessed = true;
+            }
             return new Item
             {
                 Id = id,
                 Kind = dir ? ItemKind.Dir : ItemKind.File,
                 Path = path,
                 BaseName = ShownFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path,
-                Missing = !dir && !File.Exists(path),
+                Missing = missing,
             };
         }
         if (id.StartsWith("url:"))
@@ -407,6 +425,23 @@ internal sealed class Board
         }
         if (id.StartsWith("folder:")) return new Item { Id = id, Kind = ItemKind.Folder };
         return null;
+    }
+
+    /// <summary>
+    /// Whether a path is on one of this PC's own fixed drives, where looking at it takes no time; not a network share,
+    /// a removable drive or a disc. Asking the drive's kind doesn't wait for the drive itself.
+    /// </summary>
+    internal static bool QuickToLookAt(string path)
+    {
+        if (path.Length < 3 || path[1] != ':' || path[2] != '\\') return false;
+        try
+        {
+            return new DriveInfo(path[..1]).DriveType == DriveType.Fixed;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A file's name as Explorer shows it, for shortcuts too: "启动 Jupyter", not "启动 Jupyter.lnk".</summary>
@@ -806,7 +841,7 @@ internal sealed class Board
     {
         string id = path.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "url:" + path : "path:" + path;
         if (AllPlacedIds().Contains(id, StringComparer.OrdinalIgnoreCase)) return id;
-        if (Make(id) is { } item)
+        if (Make(id, look: true) is { } item)
         {
             Items[id] = item;
             Rename(item);
@@ -929,11 +964,14 @@ internal sealed class Board
         LayoutData before = Layout;
         List<string> added = AllPlacedIds().Where(id => !id.StartsWith("app:", StringComparison.Ordinal) && !id.StartsWith("folder:", StringComparison.Ordinal)).ToList();
         Layout = new LayoutData { Grid = before.Grid, Custom = before.Custom, Sidebar = before.Sidebar, Sorts = before.Sorts, Groups = before.Groups };
+        // The added files and folders as they are known (their kind, whether they are there, their icon): looked at
+        // again, one on a drive that isn't there held the window thread.
+        Dictionary<string, Item> had = new(Items, StringComparer.OrdinalIgnoreCase);
         Items.Clear();
         Merge(apps, sortAll: true);
         foreach (string id in added)
         {
-            if (Make(id) is not { } item) continue;
+            if ((had.GetValueOrDefault(id) ?? Make(id)) is not { } item) continue;
             Items[id] = item;
             Rename(item);
             Append(id);

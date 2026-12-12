@@ -33,9 +33,9 @@ internal static partial class PcFolder
     public const int Most = 1000;
 
     /// <summary>
-    /// What a folder holds, hidden and system items left out as Explorer does by default. Throws
-    /// <see cref="UnauthorizedAccessException"/> when the folder refuses, <see cref="DirectoryNotFoundException"/>
-    /// when it is gone; an item that can't be read is left out.
+    /// What a folder holds, as Explorer shows it by default: hidden items left out, and with them Windows' own (hidden
+    /// and system both). Throws <see cref="UnauthorizedAccessException"/> when the folder refuses,
+    /// <see cref="DirectoryNotFoundException"/> when it is gone; an item that can't be read is left out.
     /// </summary>
     public static List<PcEntry> Read(string folder, int most = Most, bool hidden = false)
     {
@@ -43,8 +43,7 @@ internal static partial class PcFolder
         {
             // Only the folder itself is read, so this is about it: a refusal is said, not hidden.
             IgnoreInaccessible = false,
-            // Hidden items shown, as Explorer's switch does, still leave out Windows' own (hidden and system both).
-            AttributesToSkip = hidden ? FileAttributes.System : FileAttributes.Hidden | FileAttributes.System,
+            AttributesToSkip = hidden ? default : FileAttributes.Hidden,
             RecurseSubdirectories = false,
             ReturnSpecialDirectories = false,
         };
@@ -53,6 +52,7 @@ internal static partial class PcFolder
         {
             try
             {
+                if (!Shows(info.Attributes, hidden)) continue;
                 list.Add(new PcEntry(info.Name, info.FullName, info is DirectoryInfo, info.LastWriteTime, info is FileInfo file ? file.Length : 0,
                     info.CreationTime, Hidden: (info.Attributes & FileAttributes.Hidden) != 0));
             }
@@ -61,6 +61,17 @@ internal static partial class PcFolder
         }
         if (list.Count > most) list = list.OrderByDescending(e => e.Modified).Take(most).ToList();
         return list;
+    }
+
+    /// <summary>
+    /// Whether Explorer shows an item with these attributes: not a hidden one unless hidden items are shown, and never
+    /// one both hidden and system (Windows' own, kept hidden by "Hide protected operating system files"). A system item
+    /// that isn't hidden shows, as C:\Windows\Fonts does: they were all left out until 13 Dec 2026.
+    /// </summary>
+    public static bool Shows(FileAttributes attributes, bool hidden)
+    {
+        if ((attributes & FileAttributes.Hidden) == 0) return true;
+        return hidden && (attributes & FileAttributes.System) == 0;
     }
 
     /// <summary>Explorer's first order: Downloads newest first in date groups, other folders by name.</summary>

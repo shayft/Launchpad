@@ -194,6 +194,7 @@ internal static class AppStrings
         ["Maximized"] = ("Maximized", "最大化"),
         ["Comment"] = ("Comment", "备注"),
         ["CantChange"] = ("Couldn't change it", "无法更改"),
+        ["CantUndo"] = ("Can't undo: changed since", "无法撤销：之后已有改动"),
         ["WindowsProperties"] = ("Windows' Properties", "Windows 属性"),
         ["NewTab"] = ("New tab", "新建标签页"),
         ["CloseTab"] = ("Close tab", "关闭标签页"),

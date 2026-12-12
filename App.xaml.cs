@@ -256,6 +256,9 @@ public partial class App : Application
                     _trimAfterRead = true;
                     QueueRescan(TimeSpan.FromSeconds(ThisApp.StartedByWindows ? 10 : 1));
                 }
+                // Files and folders on a network share or a USB drive were placed without looking at them (see Board.Make):
+                // the read looks, off the window thread.
+                else if (Board.Guessed) QueueRescan(TimeSpan.FromSeconds(1));
                 // Apps the layout has that Windows no longer does: read again once they have been gone a minute.
                 if (Board.GonePending) QueueRescan(Board.GoneFor + TimeSpan.FromSeconds(1));
                 // A first read that listed too few apps to go by (see Board.ShortRead).

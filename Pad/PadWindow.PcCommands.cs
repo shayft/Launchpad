@@ -256,14 +256,22 @@ internal sealed partial class PadWindow
         if (!PcCanChange) return;
         List<string> paths = PcPaths();
         Steps.Note(forGood ? "pc delete for good" : "pc delete");
-        bool done = await PcRun(() => FileOps.Delete(Handle, paths, forGood));
+        (bool done, FileOps.Change? deleted) = await PcRun(() =>
+        {
+            bool ok = FileOps.Delete(Handle, paths, forGood, out FileOps.Change? noted);
+            return (ok, noted);
+        });
         await PcRefreshAsync(null);
-        if (done && !forGood) ShowToast(Strings.Get("Deleted"), Strings.Get("Undo"), PcUndo);
+        // The toast's Undo puts back these files, whatever was changed after them.
+        if (done && deleted != null) ShowToast(Strings.Get("Deleted"), Strings.Get("Undo"), () => PcUndo(deleted));
     }
 
-    private async void PcUndo()
+    private void PcUndo() => PcUndo(null);
+
+    /// <param name="which">That change, or the last one.</param>
+    private async void PcUndo(FileOps.Change? which)
     {
-        if (await PcRun(() => FileOps.Journal.Undo(Handle))) await PcRefreshAsync(null);
+        if (await PcRun(() => FileOps.Journal.Undo(Handle, which))) await PcRefreshAsync(null);
     }
 
     private async void PcRedo()

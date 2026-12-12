@@ -322,12 +322,17 @@ internal sealed partial class PadWindow
     /// <summary>A hidden app shown again, at the end of the last page; the panel closes once none are left.</summary>
     private void ShowHidden(string id) => WithUndo("Shown", () => _board.Unhide(id));
 
-    /// <summary>Hide, Show and Remove show a toast with Undo for about 6 seconds.</summary>
+    /// <summary>
+    /// Hide, Show and Remove show a toast with Undo for about 6 seconds. Undo puts back the whole layout as it was, so it
+    /// does so only while nothing else has changed it since: a folder made or an icon moved in those seconds, or an app
+    /// installed, was undone with it, unseen (a review's finding, 13 Dec 2026).
+    /// </summary>
     private void WithUndo(string word, Action change)
     {
         Steps.Note("change with Undo: " + word);
         string before = _board.Snapshot();
         change();
+        string after = _board.Snapshot();
         _board.Save();
         PlaceTiles(animate: true);
         if (_openFolder != null && PanelData(_openFolder) == null) CloseFolder();
@@ -335,6 +340,11 @@ internal sealed partial class PadWindow
         if (_resultsShown) ShowLocal(_search.Text);
         ShowToast(Strings.Get(word), Strings.Get("Undo"), () =>
         {
+            if (_board.Snapshot() != after)
+            {
+                ShowToast(Strings.Get("CantUndo"));
+                return;
+            }
             HashSet<string> had = new(_board.Items.Keys, StringComparer.OrdinalIgnoreCase);
             _board.Restore(before);
             _board.Save();

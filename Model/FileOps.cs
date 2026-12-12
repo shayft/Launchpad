@@ -43,16 +43,40 @@ internal static partial class FileOps
         return SHFileOperation(ref op) == 0 && !op.Aborted;
     }
 
-    /// <summary>Copies into <paramref name="folder"/>; in the items' own folder they become "name - Copy", as Explorer names them. The paths made, or null when cancelled.</summary>
+    /// <summary>
+    /// Copies into <paramref name="folder"/>; items from that folder itself become "name - Copy", as Explorer names them,
+    /// those from elsewhere keep their names (Windows asks when one is taken). The two go as two copies: together, the
+    /// ones from here met Windows' "same file name" error (a review's finding, 13 Dec 2026). The paths made, or null when cancelled.
+    /// </summary>
     public static List<string>? Copy(nint owner, IReadOnlyList<string> paths, string folder)
     {
         HashSet<string> before = Names(folder);
-        bool same = paths.All(p => SameFolder(Path.GetDirectoryName(p), folder));
-        if (!Run(owner, FoCopy, paths, folder, (ushort)(FofAllowUndo | FofNoConfirmMkdir | (same ? FofRenameOnCollision : 0)))) return null;
-        List<string> made = Names(folder).Where(n => !before.Contains(n)).Select(n => Path.Combine(folder, n)).ToList();
+        List<string> here = paths.Where(p => SameFolder(Path.GetDirectoryName(p), folder)).ToList();
+        List<string> elsewhere = paths.Where(p => !here.Contains(p)).ToList();
+        bool ran = false;
+        if (elsewhere.Count > 0) ran |= Run(owner, FoCopy, elsewhere, folder, FofAllowUndo | FofNoConfirmMkdir);
+        if (here.Count > 0) ran |= Run(owner, FoCopy, here, folder, FofAllowUndo | FofNoConfirmMkdir | FofRenameOnCollision);
+        List<string> made = CopiesMade(paths, before, Names(folder), p => Directory.Exists(p)).Select(n => Path.Combine(folder, n)).ToList();
         // Copied over a file of the same name: nothing new to undo, but it was copied.
         if (made.Count > 0) Journal.Add(new Change("copy", made, null));
-        return made;
+        return ran || made.Count > 0 ? made : null;
+    }
+
+    /// <summary>
+    /// The names new in a folder that copies of <paramref name="paths"/> took: an item's own name, or one Windows made from
+    /// it ("a - Copy.txt", "a - 副本.txt", "a (2).txt"). Not any other new name: a download that finished meanwhile was
+    /// counted as copied, and Undo sent it to the Recycle Bin (a review's finding, 13 Dec 2026).
+    /// </summary>
+    internal static List<string> CopiesMade(IEnumerable<string> paths, HashSet<string> before, HashSet<string> after, Func<string, bool> isFolder)
+    {
+        List<(string Stem, string Ext, string Name)> items = paths.Select(p =>
+        {
+            string name = Path.GetFileName(p.TrimEnd('\\'));
+            bool folder = isFolder(p);
+            return (folder ? name : Path.GetFileNameWithoutExtension(name), folder ? "" : Path.GetExtension(name), name);
+        }).ToList();
+        return after.Where(n => !before.Contains(n) && items.Any(i => n.Equals(i.Name, StringComparison.OrdinalIgnoreCase)
+            || n.Length > i.Stem.Length + 1 + i.Ext.Length && n.StartsWith(i.Stem + " ", StringComparison.OrdinalIgnoreCase) && n.EndsWith(i.Ext, StringComparison.OrdinalIgnoreCase))).ToList();
     }
 
     /// <summary>Moves into <paramref name="folder"/>. The pairs moved (from, to), or null when cancelled.</summary>
@@ -109,12 +133,16 @@ internal static partial class FileOps
     /// To the Recycle Bin (Windows warns first if one is too big for it), or for good, which Windows asks about first
     /// (<paramref name="ask"/> false only for the tests). False when cancelled.
     /// </summary>
-    public static bool Delete(nint owner, IReadOnlyList<string> paths, bool forGood, bool ask = true)
+    public static bool Delete(nint owner, IReadOnlyList<string> paths, bool forGood, bool ask = true) => Delete(owner, paths, forGood, out _, ask);
+
+    /// <param name="noted">The deletion as Undo knows it (none for good), so a toast's Undo can turn back this one rather than whatever was changed last.</param>
+    public static bool Delete(nint owner, IReadOnlyList<string> paths, bool forGood, out Change? noted, bool ask = true)
     {
+        noted = null;
         DateTime when = DateTime.Now.AddSeconds(-2);
         bool done = forGood ? Run(owner, FoDelete, paths, null, ask ? (ushort)0 : FofNoConfirmation) : Run(owner, FoDelete, paths, null, FofAllowUndo | FofNoConfirmation | FofWantNukeWarning);
         List<string> gone = paths.Where(p => !Exists(p)).ToList();
-        if (!forGood && gone.Count > 0) Journal.Add(new Change("delete", gone, null) { When = when });
+        if (!forGood && gone.Count > 0) Journal.Add(noted = new Change("delete", gone, null) { When = when });
         return done && gone.Count > 0;
     }
 
@@ -137,22 +165,64 @@ internal static partial class FileOps
     /// </summary>
     public static List<(string From, string To)> RenameAll(nint owner, IReadOnlyList<string> paths, string name)
     {
-        List<(string, string)> done = new();
-        if (paths.Count == 0) return done;
+        if (paths.Count == 0) return new();
         string firstExt = Directory.Exists(paths[0]) ? "" : Path.GetExtension(paths[0]);
         string stem = firstExt.Length > 0 && name.Length > firstExt.Length && name.EndsWith(firstExt, StringComparison.OrdinalIgnoreCase) ? name[..^firstExt.Length] : name;
-        for (int i = 0; i < paths.Count; i++)
+        // A name something else in the folder has is passed over for the next number, and one an item being renamed has
+        // now is free, as that item moves on (see RenameMany). Before, either one left the item as it was, unsaid: y.txt
+        // and x.txt renamed "x" kept y.txt (a review's finding, 13 Dec 2026).
+        HashSet<string> renaming = new(paths, StringComparer.OrdinalIgnoreCase);
+        List<(string From, string To)> moves = new();
+        int number = 1;
+        foreach (string path in paths)
         {
-            string path = paths[i];
-            bool folder = Directory.Exists(path);
-            string ext = folder ? "" : Path.GetExtension(path);
-            string wanted = (i == 0 ? stem : $"{stem} ({i + 1})") + ext;
-            string to = Path.Combine(Path.GetDirectoryName(path) ?? "", wanted);
-            if (string.Equals(path, to, StringComparison.Ordinal)) continue;
-            if (Exists(to) && !string.Equals(path, to, StringComparison.OrdinalIgnoreCase)) continue;
-            if (Run(owner, FoRename, new[] { path }, to, FofAllowUndo) && Exists(to)) done.Add((path, to));
+            string ext = Directory.Exists(path) ? "" : Path.GetExtension(path);
+            string folder = Path.GetDirectoryName(path) ?? "";
+            string to;
+            do
+            {
+                to = Path.Combine(folder, (number == 1 ? stem : $"{stem} ({number})") + ext);
+                number++;
+            }
+            while (!string.Equals(path, to, StringComparison.OrdinalIgnoreCase) && Exists(to) && !renaming.Contains(to));
+            if (!string.Equals(path, to, StringComparison.Ordinal)) moves.Add((path, to));
         }
+        List<(string From, string To)> done = RenameMany(owner, moves);
         if (done.Count > 0) Journal.Add(new Change("rename", null, done));
+        return done;
+    }
+
+    /// <summary>
+    /// Renames in an order that frees each name before it is taken; items that would each take another's name go by a
+    /// passing name first. A name taken by anything else is left alone. What was renamed, from where each item was to
+    /// where it is, in the order done.
+    /// </summary>
+    private static List<(string From, string To)> RenameMany(nint owner, List<(string From, string To)> moves)
+    {
+        List<(string From, string To)> done = new();
+        // Each item's first place, kept through a passing name.
+        List<(string First, string From, string To)> left = moves.Select(m => (m.From, m.From, m.To)).ToList();
+        while (left.Count > 0)
+        {
+            bool progress = false;
+            for (int i = 0; i < left.Count; i++)
+            {
+                (string first, string from, string to) = left[i];
+                bool taken = Exists(to) && !string.Equals(from, to, StringComparison.OrdinalIgnoreCase);
+                // Another item has the name and is still to move: this one waits for it.
+                if (taken && left.Any(o => string.Equals(o.From, to, StringComparison.OrdinalIgnoreCase))) continue;
+                left.RemoveAt(i--);
+                progress = true;
+                if (!taken && Run(owner, FoRename, new[] { from }, to, FofAllowUndo) && Exists(to)) done.Add((first, to));
+            }
+            if (progress || left.Count == 0) continue;
+            // Each waits for another (a.txt and "a (2).txt" swapping names): one steps aside.
+            (string f0, string from0, string to0) = left[0];
+            bool dir = Directory.Exists(from0);
+            string aside = Unique(Path.GetDirectoryName(from0) ?? "", "~launchpad " + Guid.NewGuid().ToString("N")[..8] + (dir ? "" : Path.GetExtension(from0)), dir);
+            if (Run(owner, FoRename, new[] { from0 }, aside, FofAllowUndo) && Exists(aside)) left[0] = (f0, aside, to0);
+            else left.RemoveAt(0);
+        }
         return done;
     }
 
@@ -545,15 +615,20 @@ internal static partial class FileOps
             }
         }
 
-        /// <summary>Turns the last change back. True when it could be.</summary>
-        public static bool Undo(nint owner)
+        /// <summary>
+        /// Turns the last change back, or <paramref name="which"/> (a deletion's toast: a rename made since was undone
+        /// instead, and the files stayed in the Recycle Bin; a review's finding, 13 Dec 2026). True when it could be;
+        /// false too when that change is no longer there to undo (undone already).
+        /// </summary>
+        public static bool Undo(nint owner, Change? which = null)
         {
             Change? c;
             lock (Done)
             {
-                if (Done.Count == 0) return false;
-                c = Done[^1];
-                Done.RemoveAt(Done.Count - 1);
+                int at = which == null ? Done.Count - 1 : Done.FindLastIndex(x => ReferenceEquals(x, which));
+                if (at < 0) return false;
+                c = Done[at];
+                Done.RemoveAt(at);
             }
             bool ok = Replay(owner, c, back: true);
             if (ok) lock (Done) Undone.Add(c);
@@ -586,6 +661,11 @@ internal static partial class FileOps
                 switch (c.Kind)
                 {
                     case "rename":
+                        // In an order that frees each name before it is taken back (x.txt to "x (2).txt" and y.txt to x.txt
+                        // undone the other way round left x.txt where it was).
+                        List<(string From, string To)> names = Enumerable.Reverse(c.Pairs ?? new())
+                            .Select(p => back ? (p.To, p.From) : (p.From, p.To)).Where(m => Exists(m.Item1)).ToList();
+                        return RenameMany(owner, names).Count > 0;
                     case "move":
                         bool any = false;
                         foreach ((string from, string to) in Enumerable.Reverse(c.Pairs ?? new()))

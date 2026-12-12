@@ -923,7 +923,8 @@ internal sealed partial class PadWindow
         string root = pc.Path.TrimEnd('\\');
         List<Hit>? hits = await Everything.QueryAsync($"\"{root}\\\" {words}", Everything.SortName, 300, () => _pc != pc || pc.FilterVersion != version);
         if (hits == null || _pc != pc || pc.FilterVersion != version) return;
-        List<PcEntry> deep = await Task.Run(() => hits.Select(h => DeepEntry(h, root)).OfType<PcEntry>().Take(200).ToList());
+        bool hidden = _board.Settings.PcHidden;
+        List<PcEntry> deep = await Task.Run(() => hits.Select(h => DeepEntry(h, root, hidden)).OfType<PcEntry>().Take(200).ToList());
         if (_pc != pc || pc.FilterVersion != version) return;
         pc.Types = await PcTypes(deep, pc.Types);
         if (_pc != pc || pc.FilterVersion != version) return;
@@ -934,10 +935,10 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>
-    /// A match from Everything as a row: inside a subfolder (this folder's own are listed already), not hidden
-    /// or a system file, not under a folder whose name starts with a dot (.git), nor a file no one opens.
+    /// A match from Everything as a row: inside a subfolder (this folder's own are listed already), shown as the list
+    /// shows items (see <see cref="PcFolder.Shows"/>), not under a folder whose name starts with a dot (.git), nor a file no one opens.
     /// </summary>
-    private static PcEntry? DeepEntry(Hit h, string root)
+    private static PcEntry? DeepEntry(Hit h, string root, bool hidden)
     {
         try
         {
@@ -947,8 +948,8 @@ internal sealed partial class PadWindow
             if (relative.StartsWith("..") || relative.Split('\\').Any(s => s.StartsWith('.'))) return null;
             if (Places.Never(full, h.IsFolder)) return null;
             FileSystemInfo info = h.IsFolder ? new DirectoryInfo(full) : new FileInfo(full);
-            if (!info.Exists || (info.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) return null;
-            return new PcEntry(h.Name, full, h.IsFolder, info.LastWriteTime, info is FileInfo f ? f.Length : 0, info.CreationTime);
+            if (!info.Exists || !PcFolder.Shows(info.Attributes, hidden)) return null;
+            return new PcEntry(h.Name, full, h.IsFolder, info.LastWriteTime, info is FileInfo f ? f.Length : 0, info.CreationTime, Hidden: (info.Attributes & FileAttributes.Hidden) != 0);
         }
         catch (Exception)
         {

@@ -448,7 +448,7 @@ public sealed partial class SettingsPage : UserControl
         });
     }
 
-    /// <summary>Puts a whole layout in place, with Undo in the toast.</summary>
+    /// <summary>Puts a whole layout in place, with Undo in the toast (while nothing else has changed the layout since).</summary>
     private void Replace(string json, string word)
     {
         if (App.ReplaceLayout(json) is not { } before)
@@ -456,9 +456,15 @@ public sealed partial class SettingsPage : UserControl
             _window.ShowToast(Strings.Get("NotRead"));
             return;
         }
+        string after = App.Board.Snapshot();
         _window.RefreshPage();
         _window.ShowToast(Strings.Get(word), Strings.Get("Undo"), () =>
         {
+            if (App.Board.Snapshot() != after)
+            {
+                _window.ShowToast(Strings.Get("CantUndo"));
+                return;
+            }
             App.ReplaceLayout(before);
             _window.RefreshPage();
         });
@@ -497,16 +503,22 @@ public sealed partial class SettingsPage : UserControl
         Group(null, rows.ToArray());
     }
 
-    /// <summary>Show or Remove for a hidden app: saved and shown at once, with Undo in the toast.</summary>
+    /// <summary>Show or Remove for a hidden app: saved and shown at once, with Undo in the toast (while nothing else has changed the layout since).</summary>
     private void ChangeHidden(string word, Action change)
     {
         string before = App.Board.Snapshot();
         change();
+        string after = App.Board.Snapshot();
         App.Board.Save();
         App.Pad?.RefreshTiles();
         _window.RefreshPage();
         _window.ShowToast(Strings.Get(word), Strings.Get("Undo"), () =>
         {
+            if (App.Board.Snapshot() != after)
+            {
+                _window.ShowToast(Strings.Get("CantUndo"));
+                return;
+            }
             App.Board.Restore(before);
             App.Board.Save();
             App.Pad?.RefreshTiles();
