@@ -93,6 +93,7 @@ internal sealed partial class PadWindow : Window
         _stage.Children.Add(BuildFolderLayer());
         _stage.Children.Add(_searchBox);
         _stage.Children.Add(BuildEditLayer());
+        _stage.Children.Add(BuildPropLayer());
         _stage.Children.Add(_overlay);
 
         _toast.Margin = new Thickness(0, 0, 0, 72);
@@ -694,6 +695,7 @@ internal sealed partial class PadWindow : Window
     private void ResetState()
     {
         CloseEditor(animate: false);
+        ClosePcProperties();
         if (_search.Text.Length > 0) _search.Text = "";
         CloseFolder(animate: false);
         SelectTile(null);
@@ -1367,7 +1369,7 @@ internal sealed partial class PadWindow : Window
 
     private void GiveSearchKeyboard()
     {
-        if (!IsOpen || _closing || _renameBox != null || PcTypingBox || EditNameFocused || _search.FocusState != FocusState.Unfocused) return;
+        if (!IsOpen || _closing || _renameBox != null || PcTypingBox || PropsOpen || EditNameFocused || _search.FocusState != FocusState.Unfocused) return;
         if (VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Count > 0) return;
         FocusSearch();
     }
@@ -1385,6 +1387,12 @@ internal sealed partial class PadWindow : Window
             return;
         }
         MatchModifiers();
+        // A PC folder's Properties is open: its own Esc and Enter; the folder behind gets no keys.
+        if (PropsOpen)
+        {
+            PropsKey(e);
+            return;
+        }
         if (_renameBox != null || PcTypingBox) return;
         if (EditNameFocused)
         {

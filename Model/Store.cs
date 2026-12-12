@@ -23,6 +23,8 @@ public sealed class LayoutData
     public Dictionary<string, string> Sorts { get; set; } = new();
     /// <summary>What each such folder's rows were last grouped by, the same way: "date", "type", "size", "name" or "none".</summary>
     public Dictionary<string, string> Groups { get; set; } = new();
+    /// <summary>The folders pinned to a PC folder's left pane, in their order (Gu, 12 Dec 2026), or null for Explorer's own (Desktop to Videos).</summary>
+    public List<string>? Sidebar { get; set; }
     /// <summary>Only in an exported file: the icon editor's own pictures as text, by the name the layout gives them, so they come along to another PC.</summary>
     public Dictionary<string, string>? Pictures { get; set; }
 }

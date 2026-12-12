@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$Published, [string]$Root = (Join-Path $env:
 # Written for a 2880 x 1800 screen at 175%, in English, with the plate icons.
 #   pwsh -NoProfile -Command "& tools\frames\waitidle.ps1 -Test '<full path>\clicks.ps1' -Parameters @{ Published = '<folder>' }"
 # -Only: some of gone, size, look, double, undo, folder, rename, admin, enter, wheel, drop, spring, turn, behind, search,
-# hide, newfolder, makefolder, flow, pcfolder, pcfiles, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
+# hide, newfolder, makefolder, flow, pcfolder, pcfiles, pcprops, close, keys, local, addagain, ontop, editor, addfile, settings, bar, quit.
 $ErrorActionPreference = 'Stop'
 $pub = (Resolve-Path $Published).Path
 $exe = Join-Path $pub 'Launchpad.exe'; $open = Join-Path $pub 'LaunchpadOpen.exe'
@@ -186,7 +186,7 @@ if (Wanted 'gone') {
 # A folder from the PC on the second page (10 Dec 2026): two files a day apart and one older, a subfolder, a
 # hidden file, and a shortcut to the logging command, the only item the check opens.
 $pcDir = Join-Path $Root 'pcfold-777'
-if ((Wanted 'pcfolder') -or (Wanted 'pcfiles')) {
+if ((Wanted 'pcfolder') -or (Wanted 'pcfiles') -or (Wanted 'pcprops')) {
   Remove-Item $pcDir -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force (Join-Path $pcDir 'Sub-777') | Out-Null
   foreach ($n in 'file2-777.txt', 'file10-777.txt', 'b-777.pdf', 'Sub-777\inner-4096-777.txt', 'hidden-777.txt') { Set-Content -LiteralPath (Join-Path $pcDir $n) 'x' }
@@ -826,10 +826,11 @@ try {
     # A name being typed in a second tab, the tab closed by its ×: the panel goes on working (it stopped, 11 Dec 2026).
     function Edits { @($UIA::FromHandle([CK.M]::GetForegroundWindow()).FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ($UIA::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Edit))) | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty }).Count }
     $names0 = @(Find 'pcfold-777' | Where-Object Type -eq 'ControlType.Text').Count
-    # A second tab on the folder: a middle click on its entry in the left pane, then Ctrl+Tab to it. (Ctrl+T opens This
-    # PC, checked in 'pcfiles'; visited here, This PC's first reading landed in the memory measured below.)
+    # A second tab on the folder: a middle click on its own part of the path, then Ctrl+Tab to it. (Ctrl+T opens This
+    # PC, checked in 'pcfiles'; visited here, This PC's first reading landed in the memory measured below.) The left
+    # pane lists it no more, as it isn't pinned (12 Dec 2026).
     $head = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-    $nav = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -ge $head.Y - 4 } | Sort-Object X | Select-Object -First 1
+    $nav = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -lt $head.Y } | Sort-Object Y | Select-Object -Last 1
     MouseTo ($nav.X + $nav.W / 2) ($nav.Y + $nav.H / 2); Nap 300; Guard; [CK.M]::mouse_event(0x20, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 40; [CK.M]::mouse_event(0x40, 0, 0, 0, [IntPtr]::Zero); Nap 1200
     Chord @(0x11, 0x09); Nap 1200
     $r = PcRow 'b-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 500; $edits0 = Edits
@@ -1001,10 +1002,10 @@ try {
       $itemMenu = [bool](Find 'Copy to…')
       Key 0x1B; Nap 600
       Check ($spaceMenu -and $itemMenu) "right-click on empty space: the folder's own menu with nothing picked, without Sort by, View or Refresh ($spaceMenu), the picked row's menu with one ($itemMenu)"
-      # The left pane: a right-click on the folder gives its own menu and goes nowhere (Gu, 12 Dec 2026).
+      # The left pane: a right-click on a pinned folder (Desktop, of the test copy's own list) gives its own menu and goes nowhere (Gu, 12 Dec 2026).
       Key 0x1B; Nap 600
       $headNow = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1
-      $navItem = Find 'pcfold-777' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.Y -ge $headNow.Y - 4 } | Sort-Object X | Select-Object -First 1
+      $navItem = Find 'Desktop' | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.X -lt $headNow.X - 10 } | Select-Object -First 1
       $rowsBefore = @(PcRows) -join ' '
       MouseTo ($navItem.X + $navItem.W / 2) ($navItem.Y + $navItem.H / 2); Nap 400; RightClick; Nap 1000; Shot 'pcf-nav-menu'
       $navMenu = (Find 'Open in new tab') -and (Find 'Copy to…') -and ((@(PcRows) -join ' ') -eq $rowsBefore)
@@ -1040,6 +1041,88 @@ try {
     finally {
       if ($null -ne $keptText) { [System.Windows.Forms.Clipboard]::SetText($keptText) }
     }
+  }
+
+  # Gu, 12 Dec 2026: Text Document in New, the whole path when it fits, the left pane as Gu's own list, and Properties
+  # inside the Launchpad. Only the test folder's files are changed, and only the test copy's own list of pins.
+  Part 'pcprops' "PC folder panel: Text Document in New, the whole path, the left pane pinned, unpinned and reordered, Properties inside the Launchpad (a file's General and Details, a folder counted, a shortcut, a rename, the folder's own)" {
+    # Left-pane entries are left of the list's Name head.
+    function NavItem([string]$name) { $h = Find 'Name' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1; Find $name | Where-Object { $_.Type -eq 'ControlType.Text' -and $_.X -lt $h.X - 10 } | Select-Object -First 1 }
+    function PinNames { @((Layout).sidebar | Where-Object { $_ } | ForEach-Object { Split-Path $_ -Leaf }) }
+    function RowProperties([string]$stem) {
+      $r = PcRow $stem; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
+      ClickOn (Find 'Properties' | Select-Object -First 1); Nap 1300
+    }
+    OpenPad; GoPage ($pages - 1); Side
+    $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300; Side; Shot 'pcp-open'
+    # New: a text document, even where Windows' own entry for it is missing (as on Gu's PC).
+    ClickOn (Find 'New' | Where-Object Type -eq 'ControlType.Text' | Select-Object -First 1); Nap 900; Shot 'pcp-new'
+    $text = @(Find 'Text Document' | Where-Object Type -eq 'ControlType.MenuItem').Count -gt 0
+    Key 0x1B; Nap 500
+    Check $text 'New lists Text Document'
+    # The path: every part while there is room, no "…" (the test folder is seven parts down).
+    $whole = (Shown 'Users') -and (Shown 'AppData') -and (Shown 'launchpad-clicks') -and -not (Shown '…')
+    Check $whole "the path shows every part, with no …"
+    # The left pane: the opened folder isn't in it unless pinned; This PC is marked for a folder on its drives (pictured).
+    Check (-not (NavItem 'pcfold-777')) "the left pane doesn't list the opened folder"
+    # Pinned from a folder's menu, then unpinned from its own menu in the pane.
+    $r = PcRow 'Sub-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 400; RightClick; Nap 900
+    ClickOn (Find 'Pin to sidebar' | Select-Object -First 1); Nap 1500; Shot 'pcp-pinned'
+    $navSub = NavItem 'Sub-777'; $kept = (PinNames) -contains 'Sub-777'; $unpinned = $false
+    if ($navSub) {
+      MouseTo ($navSub.X + $navSub.W / 2) ($navSub.Y + $navSub.H / 2); Nap 300; RightClick; Nap 900
+      ClickOn (Find 'Unpin from sidebar' | Select-Object -First 1); Nap 1500
+      $unpinned = -not (NavItem 'Sub-777') -and -not ((PinNames) -contains 'Sub-777')
+    }
+    Check ($navSub -and $kept -and $unpinned) "Pin to sidebar from a folder's menu: in the left pane and kept ($kept); Unpin from its menu there: gone ($unpinned)"
+    # The first pinned folder dragged down one place, then back.
+    $pins = PinNames
+    if ($pins.Count -ge 2) {
+      $a = NavItem $pins[0]; $b = NavItem $pins[1]
+      MouseTo ($a.X + 20) ($a.Y + $a.H / 2); Nap 300; Down; Nap 120; DragGlide ($a.X + 20) ($a.Y + $a.H / 2) ($a.X + 20) ($b.Y + $b.H / 2) 10; Nap 300; Shot 'pcp-drag'; Up; Nap 1200
+      $after = PinNames
+      $swapped = $after[0] -eq $pins[1] -and $after[1] -eq $pins[0]
+      $a = NavItem $after[0]; $b = NavItem $after[1]
+      MouseTo ($a.X + 20) ($a.Y + $a.H / 2); Nap 300; Down; Nap 120; DragGlide ($a.X + 20) ($a.Y + $a.H / 2) ($a.X + 20) ($b.Y + $b.H / 2) 10; Nap 300; Up; Nap 1200
+      $back = ((PinNames) -join ',') -eq ($pins -join ',')
+      Check ($swapped -and $back -and (Shown 'Date modified')) "a pinned folder dragged down past the next: $($after -join ', '); dragged back: $((PinNames) -join ', '); the list stays"
+    } else { Say '  (fewer than two pinned folders: dragging not checked)' }
+    # Properties of a file, inside the Launchpad: General, then Details; Esc closes it and the folder stays.
+    RowProperties 'b-777'; Shot 'pcp-file'
+    $general = (Shown 'Type of file') -and (Shown 'Size on disk') -and (Shown $pcDir) -and (Ours)
+    ClickOn (Find 'Details' | Select-Object -First 1); Nap 1600; Shot 'pcp-details'
+    # Windows' own words for the file's details ("Type", "File location", "Owner").
+    $details = (Shown 'File location') -and (Shown 'Owner')
+    Key 0x1B; Nap 700
+    $closed = -not (Shown 'Size on disk') -and (Shown 'Date modified') -and (Ours)
+    Check ($general -and $details -and $closed) "a file's Properties in the Launchpad: General ($general), Details ($details); Esc closes it, the folder stays ($closed)"
+    # A folder's: what it holds, counted.
+    RowProperties 'Many-777'; Nap 1500; Shot 'pcp-folder'
+    $counted = Shown '1,000 files, 0 folders'
+    Key 0x1B; Nap 600
+    Check $counted "a folder's Properties count what it holds: 1,000 files, 0 folders"
+    # A shortcut's opens on the Shortcut tab: its target as a box, where it starts.
+    RowProperties 'run-777'; Shot 'pcp-shortcut'
+    $shortcut = (Shown 'Target type') -and (Shown 'Start in') -and @(Find 'Target' | Where-Object Type -eq 'ControlType.Edit').Count -gt 0
+    Key 0x1B; Nap 600
+    Check $shortcut "a shortcut's Properties open on its Shortcut tab: Target, Start in"
+    # Renamed from the panel's name box with Enter; Ctrl+Z: back.
+    RowProperties 'file2-777'
+    # A digit, which no input method composes (a letter waited in Microsoft Pinyin's candidates, and Enter only took it).
+    $box = Find 'Name' | Where-Object Type -eq 'ControlType.Edit' | Select-Object -First 1
+    if ($box) { ClickOn $box; Nap 300; Key 0x24; Nap 120; Key 0x31; Nap 300; Shot 'pcp-rename'; Key 0x0D; Nap 1800 }
+    $renamed = Test-Path -LiteralPath (Join-Path $pcDir '1file2-777.txt')
+    Chord @(0x11, 0x5A); Nap 1800
+    $back = Test-Path -LiteralPath (Join-Path $pcDir 'file2-777.txt')
+    Check ($renamed -and $back) "renamed from the panel's name box with Enter ($renamed); Ctrl+Z: back ($back)"
+    # Alt+Enter with nothing picked: the folder's own, counted. Whatever is still open or picked is let go first.
+    if (Shown 'Size on disk') { Key 0x1B; Nap 600 }
+    if ((Status) -match 'selected') { Key 0x1B; Nap 400 }
+    Chord @(0x12, 0x0D); Nap 2200; Shot 'pcp-own'
+    $own = (Shown 'Contains') -and (Ours)
+    Key 0x1B; Nap 600
+    Check $own "Alt+Enter with nothing picked: the folder's own Properties"
+    ClosePad
   }
 
   Part 'close' 'Closing: a click on empty space, Alt+F4' {

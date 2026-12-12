@@ -338,6 +338,7 @@ internal static partial class FileOps
 
     // Windows' New menu: the kinds of file whose entry in the registry has a "ShellNew" key, made as it says: empty
     // (NullFile), from a template (FileName) or from its bytes (Data). Those run by a command (Shortcut) are left out.
+    // A text document is always there.
 
     /// <summary>A kind of item the New menu makes: its extension (empty for a folder), and how.</summary>
     internal sealed record NewKind(string Extension, string? Template, byte[]? Data)
@@ -375,6 +376,9 @@ internal static partial class FileOps
             }
             catch (Exception) { }
         }
+        // A text document always (Gu, 12 Dec 2026): Windows' own entry for it can be missing (this PC's .txt has no
+        // ShellNew, so Explorer's New menu lacks it too).
+        if (!kinds.Any(k => k.Extension.Equals(".txt", StringComparison.OrdinalIgnoreCase))) kinds.Add(new NewKind(".txt", null, null));
         return _newKinds = kinds;
     }
 

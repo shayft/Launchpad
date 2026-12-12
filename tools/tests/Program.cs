@@ -1796,9 +1796,10 @@ Test("New: Windows' own kinds, a folder first; compressed to ZIP and extracted; 
     string f = Path.Combine(dir, "ops new");
     Directory.CreateDirectory(f);
     List<FileOps.NewKind> kinds = FileOps.NewKinds();
-    // Which kinds depends on the programs installed (and a test's shell may see a copy of the registry): a folder and one more at least.
-    FileOps.NewKind file = kinds.FirstOrDefault(k => k.Extension == ".txt") ?? kinds.First(k => !k.IsFolder);
-    True(kinds[0].IsFolder && kinds.Count > 1, $"{kinds.Count} kinds: a folder first, then {string.Join(" ", kinds.Skip(1).Select(k => k.Extension))}");
+    // Which kinds depends on the programs installed (and a test's shell may see a copy of the registry): a folder first,
+    // and a text document always, even where Windows' own entry for it is missing (as on this PC, 12 Dec 2026).
+    FileOps.NewKind file = kinds.First(k => k.Extension == ".txt");
+    True(kinds[0].IsFolder && kinds.Count(k => k.Extension == ".txt") == 1, $"{kinds.Count} kinds: a folder first, one text document among them: {string.Join(" ", kinds.Skip(1).Select(k => k.Extension))}");
     string folder = FileOps.Create(f, kinds[0], "New folder");
     string text = FileOps.Create(f, file, "New Text Document");
     string again = FileOps.Create(f, kinds[0], "New folder");

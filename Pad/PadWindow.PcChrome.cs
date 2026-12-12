@@ -377,7 +377,8 @@ internal sealed partial class PadWindow
 
     /// <summary>
     /// The path in the address bar: This PC, the drive, then each folder down to the one shown, each opening its
-    /// folder (and taking dropped items). A long path keeps its first two parts and its last three, with "…" between.
+    /// folder (and taking dropped items). Every part shows while there is room (Gu, 12 Dec 2026: no "…" when it fits);
+    /// a path too long for the bar keeps its first two parts and as many of its last as fit, with "…" between.
     /// </summary>
     private void PcCrumbs()
     {
@@ -394,30 +395,57 @@ internal sealed partial class PadWindow
             }
             chain.AddRange(parts);
         }
-        List<string?> shown = chain.Count > 6 ? new List<string?> { chain[0], chain[1], null }.Concat(chain.TakeLast(3)).ToList() : chain.Cast<string?>().ToList();
+        List<Border> crumbs = chain.Select((path, i) => PcCrumb(path, i == chain.Count - 1)).ToList();
+        Size any = new(double.PositiveInfinity, double.PositiveInfinity);
+        foreach (Border b in crumbs) b.Measure(any);
+        FontIcon Chevron() => new() { Glyph = "", FontSize = 9, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(4, 1, 4, 0) };
+        TextBlock more = new() { Text = "…", FontSize = 13.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
+        FontIcon probe = Chevron();
+        probe.Measure(any);
+        more.Measure(any);
+        double chevron = probe.DesiredSize.Width, room = PcCrumbRoom();
+        double Width(IEnumerable<UIElement> parts) => parts.Sum(e => e.DesiredSize.Width) + chevron * (parts.Count() - 1);
+        // All of it if it fits; else This PC and the drive, "…", and the most of the end that fits (the last part at least).
+        List<UIElement> shown = crumbs.Cast<UIElement>().ToList();
+        if (Width(shown) > room && crumbs.Count > 3)
+            for (int keep = crumbs.Count - 3; keep >= 1; keep--)
+            {
+                shown = crumbs.Take(2).Cast<UIElement>().Append(more).Concat(crumbs.Skip(crumbs.Count - keep)).ToList();
+                if (Width(shown) <= room) break;
+            }
         for (int i = 0; i < shown.Count; i++)
         {
-            if (i > 0) _pcCrumbs.Children.Add(new FontIcon { Glyph = "", FontSize = 9, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(4, 1, 4, 0) });
-            if (shown[i] is not { } path)
-            {
-                _pcCrumbs.Children.Add(new TextBlock { Text = "…", FontSize = 13.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center });
-                continue;
-            }
-            bool last = i == shown.Count - 1;
-            string name = path.Length == 0 ? Strings.Get("ThisPC") : path.Length <= 3 ? path.TrimEnd('\\') : System.IO.Path.GetFileName(path.TrimEnd('\\'));
-            TextBlock word = new() { Text = name, FontSize = 13.5, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(last ? PadColors.Text : PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
-            Border b = new() { Child = word, Padding = new Thickness(6, 3, 6, 3), CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", VerticalAlignment = VerticalAlignment.Center };
-            b.PointerEntered += (_, _) => b.Background = new SolidColorBrush(PadColors.Hover);
-            b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
-            b.PointerPressed += (_, e) =>
-            {
-                e.Handled = true;
-                if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcNewTab(path, show: false);
-                else if (!last && !SecondOfDoubleClick(e)) PcGo(path, PcHow.Up);
-            };
-            PcDropTarget(b, () => path);
-            _pcCrumbs.Children.Add(b);
+            if (i > 0) _pcCrumbs.Children.Add(Chevron());
+            _pcCrumbs.Children.Add(shown[i]);
         }
+    }
+
+    /// <summary>The address bar's room for the path: the panel's width less its padding, the five buttons and the box's edges.</summary>
+    private double PcCrumbRoom()
+    {
+        double panel = double.IsNaN(_folderPanel.Width) ? _folderPanel.ActualWidth : _folderPanel.Width;
+        if (panel <= 0) return double.PositiveInfinity;
+        // The shell's padding (12 each side), five buttons and the spaces between the columns, the box's margins,
+        // padding and border, and a little to spare for rounding.
+        return panel - 24 - 5 * Math.Round(36 * TextK) - 5 * 2 - (16 + 12 + 2) - 6;
+    }
+
+    /// <summary>One part of the path: its name, opening its folder on a click, a new tab on a middle click, taking drops.</summary>
+    private Border PcCrumb(string path, bool last)
+    {
+        string name = path.Length == 0 ? Strings.Get("ThisPC") : path.Length <= 3 ? path.TrimEnd('\\') : System.IO.Path.GetFileName(path.TrimEnd('\\'));
+        TextBlock word = new() { Text = name, FontSize = 13.5, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(last ? PadColors.Text : PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
+        Border b = new() { Child = word, Padding = new Thickness(6, 3, 6, 3), CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", VerticalAlignment = VerticalAlignment.Center };
+        b.PointerEntered += (_, _) => b.Background = new SolidColorBrush(PadColors.Hover);
+        b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
+        b.PointerPressed += (_, e) =>
+        {
+            e.Handled = true;
+            if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcNewTab(path, show: false);
+            else if (!last && !SecondOfDoubleClick(e)) PcGo(path, PcHow.Up);
+        };
+        PcDropTarget(b, () => path);
+        return b;
     }
 
     /// <summary>The path typed, as in Explorer's address bar (Ctrl+L, F4, Alt+D, or a click beside it): Enter goes there, Esc leaves it.</summary>
@@ -483,36 +511,39 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>
-    /// The navigation pane, as Explorer's: the added folder first, Explorer's own folders (Desktop, Downloads,
-    /// Documents, Pictures, Music, Videos), then This PC and its drives; the folder shown is marked.
+    /// The navigation pane: the folders pinned to it, Gu's own list (12 Dec 2026; Explorer's Desktop to Videos until
+    /// changed, never the opened folder unless pinned), then This PC and its drives. A pinned folder is dragged up or
+    /// down to reorder it; the folder shown is marked, or This PC for a folder on its drives.
     /// </summary>
     private void PcNavigation()
     {
         if (_pc is not { } pc || !_board.Settings.PcNavigation) return;
-        if (_pcNavFor != pc.Root)
+        List<string> pins = PcPins();
+        string key = string.Join("|", pins);
+        if (_pcNavFor != key || _pcNavView != pc)
         {
-            _pcNavFor = pc.Root;
+            _pcNavFor = key;
+            _pcNavView = pc;
+            int made = ++_pcNavMade;
+            _pcNavDrag = null;
             _pcNav.Children.Clear();
             _pcNavItems.Clear();
-            Add(pc.Root, pc.Data.Name);
-            foreach ((string path, string name) in PcKnownFolders.Value)
-                if (!SamePath(path, pc.Root)) Add(path, name);
+            foreach (string path in pins) Add(path, PcPinName(path), pinned: true);
             _pcNav.Children.Add(new Border { Height = 1, Margin = new Thickness(8, 6, 8, 6), Background = new SolidColorBrush(PadColors.Line(0.12)) });
-            Add("", Strings.Get("ThisPC"));
-            PcView forPc = pc;
+            Add("", Strings.Get("ThisPC"), pinned: false);
             _ = AddDrives();
 
             async Task AddDrives()
             {
                 List<PcEntry> drives = await ShellThread.Run(() => PcFolder.Drives(Icons.DriveKind));
-                if (_pc != forPc) return;
-                foreach (PcEntry d in drives) Add(d.FullPath, d.Name);
+                if (_pcNavMade != made) return;
+                foreach (PcEntry d in drives) Add(d.FullPath, d.Name, pinned: false);
                 PcNavMarks();
             }
         }
         PcNavMarks();
 
-        void Add(string path, string name)
+        void Add(string path, string name, bool pinned)
         {
             StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             inside.Children.Add(PcIcon(path.Length == 0 ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : path, 16));
@@ -520,17 +551,43 @@ internal sealed partial class PadWindow
             Border b = new() { Child = inside, Height = Math.Round(30 * TextK), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
             b.PointerEntered += (_, _) =>
             {
-                if (!SamePath(_pc?.Path ?? "?", path)) b.Background = new SolidColorBrush(PadColors.Hover);
+                if (_pcNavDrag == null && _pcNavItems.FindIndex(n => n.Item == b) != _pcNavMark) b.Background = new SolidColorBrush(PadColors.Hover);
             };
-            b.PointerExited += (_, _) => PcNavMarks();
+            b.PointerExited += (_, _) =>
+            {
+                if (_pcNavDrag == null) PcNavMarks();
+            };
             b.PointerPressed += (_, e) =>
             {
                 e.Handled = true;
                 var props = e.GetCurrentPoint(b).Properties;
                 if (props.IsMiddleButtonPressed) PcNewTab(path, show: false);
                 // A right press goes nowhere: it gives the folder's menu (it went into the folder, Gu 12 Dec 2026).
-                else if (props.IsLeftButtonPressed && !SecondOfDoubleClick(e) && _pc != null && !SamePath(_pc.Path, path)) PcGo(path);
+                else if (!props.IsLeftButtonPressed || SecondOfDoubleClick(e)) return;
+                // A pinned folder opens once the button is let go without moving; moved, it is dragged among the pinned.
+                else if (pinned && b.CapturePointer(e.Pointer)) _pcNavDrag = new PcNavDragging(b, path, e.GetCurrentPoint(_pcNav).Position.Y);
+                else PcNavGo(path);
             };
+            if (pinned)
+            {
+                b.PointerMoved += (_, e) =>
+                {
+                    if (_pcNavDrag?.Item != b) return;
+                    e.Handled = true;
+                    PcNavDragTo(e.GetCurrentPoint(_pcNav).Position.Y);
+                };
+                b.PointerReleased += (_, e) =>
+                {
+                    if (_pcNavDrag?.Item != b) return;
+                    e.Handled = true;
+                    PcNavDrop();
+                    b.ReleasePointerCapture(e.Pointer);
+                };
+                b.PointerCaptureLost += (_, _) =>
+                {
+                    if (_pcNavDrag?.Item == b) PcNavDrop(cancel: true);
+                };
+            }
             b.RightTapped += (_, e) =>
             {
                 e.Handled = true;
@@ -542,11 +599,107 @@ internal sealed partial class PadWindow
         }
     }
 
+    /// <summary>A pinned folder being dragged in the left pane: the row, its folder, where the press was, whether it has moved.</summary>
+    private sealed class PcNavDragging(Border item, string path, double y)
+    {
+        public Border Item { get; } = item;
+        public string Path { get; } = path;
+        public double StartY { get; } = y;
+        public bool Moved;
+        public int To = -1;
+    }
+
+    private PcNavDragging? _pcNavDrag;
+    private PcView? _pcNavView;
+    private int _pcNavMade, _pcNavMark = -1;
+
+    /// <summary>The folders pinned to the left pane, in their order.</summary>
+    private List<string> PcPins() => _board.Layout.Sidebar ?? PcKnownFolders.Value.Select(k => k.Path).ToList();
+
+    /// <summary>A folder pinned to the end of the left pane, or unpinned from it.</summary>
+    private void PcPin(string path, bool pin)
+    {
+        List<string> pins = new(PcPins());
+        pins.RemoveAll(p => SamePath(p, path));
+        if (pin) pins.Add(path.Length > 3 ? path.TrimEnd('\\') : path);
+        _board.Layout.Sidebar = pins;
+        _board.Save();
+        PcNavigation();
+    }
+
+    private static string PcPinName(string path) =>
+        path.Length <= 3 ? path.TrimEnd('\\') : System.IO.Path.GetFileName(path.TrimEnd('\\'));
+
+    private void PcNavGo(string path)
+    {
+        if (_pc != null && !SamePath(_pc.Path, path)) PcGo(path);
+    }
+
+    /// <summary>The pinned folder held follows the pointer, and those it passes make room.</summary>
+    private void PcNavDragTo(double y)
+    {
+        if (_pcNavDrag is not { } d) return;
+        double dy = y - d.StartY;
+        if (!d.Moved && Math.Abs(dy) < 6) return;
+        d.Moved = true;
+        List<Border> pinned = _pcNavItems.Take(PcPins().Count).Select(n => n.Item).ToList();
+        int from = pinned.IndexOf(d.Item);
+        if (from < 0) return;
+        double step = d.Item.ActualHeight + _pcNav.Spacing;
+        int to = Math.Clamp(from + (int)Math.Round(dy / step), 0, pinned.Count - 1);
+        // The row stays within the pinned ones.
+        dy = Math.Clamp(dy, -from * step, (pinned.Count - 1 - from) * step);
+        d.To = to;
+        for (int i = 0; i < pinned.Count; i++)
+        {
+            double shift = i == from ? dy
+                : from < to && i > from && i <= to ? -step
+                : from > to && i >= to && i < from ? step
+                : 0;
+            pinned[i].RenderTransform = new TranslateTransform { Y = shift };
+        }
+        d.Item.Background = new SolidColorBrush(PadColors.Hover);
+        Canvas.SetZIndex(d.Item, 1);
+    }
+
+    /// <summary>The button let go: a pinned folder moved to its new place (kept with the layout), or, not moved, opened.</summary>
+    private void PcNavDrop(bool cancel = false)
+    {
+        if (_pcNavDrag is not { } d) return;
+        _pcNavDrag = null;
+        foreach ((Border b, _) in _pcNavItems) b.RenderTransform = null;
+        Canvas.SetZIndex(d.Item, 0);
+        if (!d.Moved)
+        {
+            if (!cancel) PcNavGo(d.Path);
+            PcNavMarks();
+            return;
+        }
+        List<string> pins = new(PcPins());
+        int from = pins.FindIndex(p => SamePath(p, d.Path));
+        if (cancel || from < 0 || d.To < 0 || d.To == from)
+        {
+            PcNavMarks();
+            return;
+        }
+        string moving = pins[from];
+        pins.RemoveAt(from);
+        pins.Insert(d.To, moving);
+        _board.Layout.Sidebar = pins;
+        _board.Save();
+        PcNavigation();
+    }
+
+    /// <summary>The folder shown is marked in the left pane; one not there, on a drive, marks This PC, which holds it (Gu, 12 Dec 2026).</summary>
     private void PcNavMarks()
     {
         if (_pc is not { } pc) return;
-        foreach ((Border b, string path) in _pcNavItems)
-            b.Background = new SolidColorBrush(SamePath(pc.Path, path) && (path.Length > 0 || pc.Path.Length == 0) ? PadColors.Selected : Colors.Transparent);
+        int mark = pc.Path.Length == 0 ? -1 : _pcNavItems.FindIndex(n => n.Path.Length > 0 && SamePath(n.Path, pc.Path));
+        if (mark < 0 && (pc.Path.Length == 0 || pc.Path.Length >= 3 && pc.Path[1] == ':' && pc.Path[2] == '\\'))
+            mark = _pcNavItems.FindIndex(n => n.Path.Length == 0);
+        _pcNavMark = mark;
+        for (int i = 0; i < _pcNavItems.Count; i++)
+            _pcNavItems[i].Item.Background = new SolidColorBrush(i == mark ? PadColors.Selected : Colors.Transparent);
     }
 
     /// <summary>Explorer's status bar: how many items, how many picked, and their size.</summary>

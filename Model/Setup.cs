@@ -370,7 +370,65 @@ internal static partial class Setup
         }
     }
 
-    private static IShellLinkW NewLink() => (IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
+    /// <summary>A shortcut as its Properties' Shortcut tab shows it: where it points, with what, from where, its comment and window.</summary>
+    internal sealed record ShortcutFacts(string Target, string Arguments, string StartIn, string Comment, int Show);
+
+    /// <summary>A shortcut's own settings, or null when it can't be read. Runs on the shell thread.</summary>
+    internal static ShortcutFacts? ReadShortcut(string file)
+    {
+        IShellLinkW link = NewLink();
+        try
+        {
+            ((IPersistFile)link).Load(file, 0);
+            link.GetShowCmd(out int show);
+            return new ShortcutFacts(PathOf(link), LinkText(link.GetArguments), LinkText(link.GetWorkingDirectory), LinkText(link.GetDescription), show);
+        }
+        catch (Exception e)
+        {
+            PersonalApps.ThisApp.Log($"read shortcut: {e.Message}");
+            return null;
+        }
+        finally
+        {
+            Com.Release(link);
+        }
+    }
+
+    /// <summary>A shortcut's settings changed from its Properties; <paramref name="target"/> null leaves where it points (one to a shell item, with no path). Runs on the shell thread.</summary>
+    internal static bool WriteShortcut(string file, string? target, string arguments, string startIn, string comment, int show)
+    {
+        IShellLinkW link = NewLink();
+        try
+        {
+            ((IPersistFile)link).Load(file, 2);
+            if (target != null) link.SetPath(target);
+            link.SetArguments(arguments);
+            link.SetWorkingDirectory(startIn);
+            link.SetDescription(comment);
+            link.SetShowCmd(show);
+            ((IPersistFile)link).Save(file, true);
+            return true;
+        }
+        catch (Exception e)
+        {
+            PersonalApps.ThisApp.Log($"write shortcut: {e.Message}");
+            return false;
+        }
+        finally
+        {
+            Com.Release(link);
+        }
+    }
+
+    private static unsafe string LinkText(Action<nint, int> get)
+    {
+        char[] buffer = new char[2048];
+        fixed (char* text = buffer) get((nint)text, buffer.Length);
+        int end = Array.IndexOf(buffer, '\0');
+        return new string(buffer, 0, end < 0 ? buffer.Length : end);
+    }
+
+    private static IShellLinkW NewLink() =>(IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
 
     private static ICustomDestinationList NewDestinationList() =>
         (ICustomDestinationList)Com.Create(new Guid("77f10cf0-3db5-4966-b520-b7c54fd35ed6"), new Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"));

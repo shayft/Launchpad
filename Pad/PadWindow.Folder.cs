@@ -246,6 +246,7 @@ internal sealed partial class PadWindow
     public void CloseFolder(bool animate = true)
     {
         if (_openFolder == null) return;
+        ClosePcProperties();
         PcClosed();
         Steps.Note(animate ? "folder closes" : "folder closes at once");
         EndRename(save: true);

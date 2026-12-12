@@ -609,6 +609,12 @@ internal sealed partial class PadWindow
         // As Gu chose them from Launchpad's own and Windows' complete menu, all on one page (12 Dec 2026).
         Secondary("Open", Glyphs.Open, () => PcOpen(picked));
         if (folders && one) Secondary("OpenInNewTab", "", () => PcNewTab(entry.FullPath, show: true));
+        // The left pane is Gu's own list (12 Dec 2026): a folder is pinned to it, or unpinned, from its menu.
+        if (folders && one && !drives)
+        {
+            bool pinned = PcPins().Any(p => SamePath(p, entry.FullPath));
+            Secondary(pinned ? "UnpinFromSidebar" : "PinToSidebar", pinned ? Glyphs.Unpin : Glyphs.Pin, () => PcPin(entry.FullPath, !pinned));
+        }
         if (one && files)
         {
             MenuFlyout with = new();
@@ -661,7 +667,7 @@ internal sealed partial class PadWindow
         if (winRar) Secondary("WinRAR", "", () => { }, FromWindows(e => e.Kind == "sub" && e.Text.Equals("WinRAR", StringComparison.OrdinalIgnoreCase), _ => Task.FromResult<IconElement?>(PcTypeIcon(".rar"))), icon: PcTypeIcon(".rar"));
         if (one && drives) Secondary("FormatDrive", "\uEDA2", () => PcVerb("format", closes: true));
         Line();
-        Secondary("Properties", "", () => PcVerb("properties", closes: true));
+        Secondary("Properties", "", () => PcProperties(picked));
         if (fromWindows.Count > 0 && picked.Count > 0)
         {
             string folder = Path.GetDirectoryName(picked[0].FullPath.TrimEnd('\\')) is { Length: > 0 } dir ? dir : pc.Path;
@@ -842,16 +848,6 @@ internal sealed partial class PadWindow
             menu.Items.Add(Entry("Properties", "", PcFolderProperties));
         }
         ShowMenu(menu, _stage, where);
-    }
-
-    /// <summary>The folder shown's own Properties.</summary>
-    private async void PcFolderProperties()
-    {
-        if (_pc is not { } pc || pc.Path.Length == 0) return;
-        string path = pc.Path.TrimEnd('\\');
-        string parent = Path.GetDirectoryName(path) ?? path;
-        Close(returnFocus: false);
-        await ShellCommands.Verb("properties", parent, new[] { path.Length == 2 ? path + "\\" : path });
     }
 
     private void PcUndoItems(MenuFlyout menu)
@@ -1110,7 +1106,9 @@ internal sealed partial class PadWindow
             case VirtualKey.Right:
                 return !typing;
             case VirtualKey.Enter when alt:
-                PcVerb("properties", closes: true);
+                // As Explorer's: what is picked, or with nothing picked the folder's own.
+                if (PcPicked() is { Count: > 0 } chosen) PcProperties(chosen);
+                else PcFolderProperties();
                 return true;
             case VirtualKey.Enter when ctrl:
                 if (PcPickedOrKeys() is [var one, ..])
