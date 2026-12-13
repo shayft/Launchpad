@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Windows.Graphics;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -83,43 +84,4 @@ internal sealed class Backing
 
     private delegate nint WndProc(nint window, uint message, nint wParam, nint lParam);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WindowClass
-    {
-        public int Size;
-        public uint Style;
-        public nint Proc;
-        public int ClassExtra, WindowExtra;
-        public nint Instance, Icon, Cursor, Background;
-        public string? MenuName;
-        public string ClassName;
-        public nint SmallIcon;
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern ushort RegisterClassEx(ref WindowClass cls);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint CreateWindowEx(int exStyle, string className, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint DefWindowProc(nint window, uint message, nint wParam, nint lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(nint window);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint GetModuleHandle(string? name);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint GetStockObject(int kind);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(nint window, int command);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }

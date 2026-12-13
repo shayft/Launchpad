@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Windows.Graphics;
 using WinRT;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -84,9 +85,6 @@ internal sealed class Heartbeat
         if (_window != 0) SetLayeredWindowAttributes(_window, 0, 1, 2);
     }
 
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(nint window);
-
     private const int WsExNoRedirectionBitmap = 0x00200000;
 
     /// <summary>
@@ -132,17 +130,6 @@ internal sealed class Heartbeat
             return false;
         }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DispatcherQueueOptions
-    {
-        public int Size;
-        public int ThreadType;
-        public int ApartmentType;
-    }
-
-    [DllImport("CoreMessaging.dll")]
-    private static extern int CreateDispatcherQueueController(DispatcherQueueOptions options, out nint controller);
 
     /// <summary>
     /// ICompositorDesktopInterop::CreateDesktopWindowTarget (its first method after IUnknown's three), called through the
@@ -281,42 +268,8 @@ internal sealed class Heartbeat
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetRegisteredRawInputDevices(RawInputDevice[]? devices, ref uint count, uint size);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WindowClass
-    {
-        public int Size;
-        public uint Style;
-        public nint Proc;
-        public int ClassExtra, WindowExtra;
-        public nint Instance, Icon, Cursor, Background;
-        public string? MenuName;
-        public string ClassName;
-        public nint SmallIcon;
-    }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern ushort RegisterClassEx(ref WindowClass cls);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint CreateWindowEx(int exStyle, string className, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint DefWindowProc(nint window, uint message, nint wParam, nint lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint GetModuleHandle(string? name);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint GetStockObject(int kind);
-
     [DllImport("user32.dll")]
     private static extern bool SetLayeredWindowAttributes(nint window, uint key, byte alpha, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(nint window, int command);
 
     [DllImport("user32.dll")]
     private static extern nuint SetTimer(nint window, nuint id, uint ms, nint proc);

@@ -126,9 +126,6 @@ internal static class Front
     [DllImport("user32.dll")]
     private static extern bool IsHungAppWindow(nint window);
 
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int key);
-
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(nint window, StringBuilder name, int size);
 

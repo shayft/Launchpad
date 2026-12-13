@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -73,9 +74,9 @@ internal sealed class WinKeyGuard
         return CallNextHookEx(_hook, code, message, data);
     }
 
-    private void See(nint message, nint data)
+    private unsafe void See(nint message, nint data)
     {
-        KeyInfo key = Marshal.PtrToStructure<KeyInfo>(data);
+        KeyInfo key = *(KeyInfo*)data;
         // Its own key aside; keys sent by other programs (a remapping tool, say) count as pressed.
         if (key.Vk != Masked)
         {
@@ -165,9 +166,4 @@ internal sealed class WinKeyGuard
     [DllImport("user32.dll")]
     private static extern bool PostThreadMessage(uint thread, int message, nint wParam, nint lParam);
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint GetModuleHandle(string? name);
 }

@@ -2,6 +2,7 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using System.Runtime.InteropServices;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -43,18 +44,10 @@ internal sealed partial class ClearBackdrop : SystemBackdrop
         if (Windows.System.DispatcherQueue.GetForCurrentThread() == null && _queue == 0)
         {
             // This thread, single-threaded COM; kept for the life of the app.
-            Options options = new() { Size = Marshal.SizeOf<Options>(), ThreadType = 2, ApartmentType = 2 };
+            DispatcherQueueOptions options = new() { Size = Marshal.SizeOf<DispatcherQueueOptions>(), ThreadType = 2, ApartmentType = 2 };
             CreateDispatcherQueueController(options, out _queue);
         }
         return _compositor = new Windows.UI.Composition.Compositor();
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Options
-    {
-        public int Size, ThreadType, ApartmentType;
-    }
-
-    [DllImport("CoreMessaging.dll")]
-    private static extern int CreateDispatcherQueueController(Options options, out nint controller);
 }

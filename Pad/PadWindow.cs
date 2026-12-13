@@ -149,26 +149,26 @@ internal sealed partial class PadWindow : Window
     /// </summary>
     public void Prepare()
     {
-        nint before = GetForegroundWindow();
+        nint before = Native.GetForegroundWindow();
         Cloak(true);
         AppWindow.Show(false);
         SettleOnTop();
         // Showing must not take the keyboard from whatever had it.
-        if (GetForegroundWindow() == Handle && before != 0) Native.SetForegroundWindow(before);
+        if (Native.GetForegroundWindow() == Handle && before != 0) Native.SetForegroundWindow(before);
         AfterFrames(2, () => VisitPages(LastPage));
     }
 
     /// <summary>
     /// The window has been shown and put on the always-on-top layer after that: from then on, finding it off that layer
-    /// is a real loss, worth a line in frames.log. Before, WinUI hadn't settled it there yet, and every start wrote a
-    /// line about a second in, and another at the first open (7 Dec 2026).
+    /// is a real loss, worth a note in the last steps. Before, WinUI hadn't settled it there yet, which every start
+    /// would have noted (7 Dec 2026).
     /// </summary>
     private bool _topSettled;
 
     /// <summary>Puts the window that has just been shown on the always-on-top layer, quietly: showing takes it off once.</summary>
     private void SettleOnTop()
     {
-        if ((GetWindowLongPtr(Handle, -20) & 0x8) == 0) SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        if ((GetWindowLongPtr(Handle, -20) & 0x8) == 0) Native.SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
         _topSettled = true;
     }
 
@@ -271,7 +271,7 @@ internal sealed partial class PadWindow : Window
         bool fadingOut = _closing;
         Steps.Note(fadingOut ? "open again while closing" : "open");
         _closing = false;
-        nint before = GetForegroundWindow();
+        nint before = Native.GetForegroundWindow();
         if (before != Handle && before != 0) _previous = before;
         ApplyLook();
         if (!fadingOut) ApplyPresenter(force: false);
@@ -280,19 +280,21 @@ internal sealed partial class PadWindow : Window
         if (!fadingOut) ResetState();
         // The icon of what was opened stays dark until the Launchpad has closed.
         else Press(null);
-        _searchWord.Text = Strings.Get("Search");
+        // Set again only when the language changed: setting it lays it out again even when it is the same.
+        string word = Strings.Get("Search");
+        if (word != _searchWordShown) _searchWord.Text = _searchWordShown = word;
         IsOpen = true;
         _hadFocus = false;
         if (!fadingOut)
         {
             Motion2.Fade(_root, ClosedOpacity, 0);
-            if (!AppWindow.IsVisible || IsIconic(Handle))
+            if (!AppWindow.IsVisible || Native.IsIconic(Handle))
             {
                 // Never shown yet (a test run), or minimised by Show desktop.
                 Cloak(true);
                 bool first = !AppWindow.IsVisible;
                 AppWindow.Show(true);
-                if (IsIconic(Handle)) ShowWindow(Handle, 9);
+                if (Native.IsIconic(Handle)) Native.ShowWindow(Handle, 9);
                 if (first) SettleOnTop();
             }
             // The soak test opens and closes thousands of times while you may be using the PC: it stays cloaked and never takes the keyboard.
@@ -336,6 +338,9 @@ internal sealed partial class PadWindow : Window
         Motion2.Arrive(_stage, ms, delay, turned: fadingOut);
     }
 
+    /// <summary>The word in the empty search field as last set.</summary>
+    private string? _searchWordShown;
+
     /// <summary>Watches the Windows key while the Launchpad is open (see WinKeyGuard); made on the first open.</summary>
     private WinKeyGuard? _winKeys;
 
@@ -369,8 +374,8 @@ internal sealed partial class PadWindow : Window
                 if (held && now - start < 800) return;
                 if (!held && ShellPanelInFront())
                 {
-                    keybd_event(0x1B, 0, 0, 0);
-                    keybd_event(0x1B, 0, 2, 0);
+                    Native.keybd_event(0x1B, 0, 0, 0);
+                    Native.keybd_event(0x1B, 0, 2, 0);
                     until = now + 600;
                     return;
                 }
@@ -385,9 +390,6 @@ internal sealed partial class PadWindow : Window
     }
 
     private static bool ModifierHeld() => Front.ModifierHeld();
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 
     /// <summary>How much later than the fade's clock starting the window's first frame reaches the screen, on this laptop.</summary>
     private const int FirstFrameMs = 25;
@@ -445,7 +447,7 @@ internal sealed partial class PadWindow : Window
     /// <summary>
     /// While open over the taskbar, twice a second: if the taskbar has come above the Launchpad, the
     /// Launchpad goes back on top, without taking the keyboard. Gu saw the taskbar over it after opening
-    /// with the shortcut (4 Dec 2026); tests didn't show it, so each time goes to frames.log.
+    /// with the shortcut (4 Dec 2026), which tests never showed.
     /// </summary>
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _onTop;
 
@@ -466,35 +468,33 @@ internal sealed partial class PadWindow : Window
         _onTop.Start();
     }
 
-    private void RaiseAboveTaskbar()
+    private unsafe void RaiseAboveTaskbar()
     {
         if (!IsOpen || _closing)
         {
             _onTop?.Stop();
             return;
         }
-        // The windows above the Launchpad, nearest first: a taskbar among them covers its bottom.
+        // The windows above the Launchpad, nearest first: a taskbar among them covers its bottom. Each class
+        // name is read onto the stack, so this makes nothing (0.6 KB twice a second before).
         nint above = Handle;
-        System.Text.StringBuilder name = new(32);
+        char* name = stackalloc char[32];
         for (int i = 0; i < 100; i++)
         {
             above = GetWindow(above, 3);
             if (above == 0) return;
-            if (!IsWindowVisible(above)) continue;
-            name.Clear();
-            GetClassName(above, name, name.Capacity);
-            if (name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") break;
+            if (!Native.IsWindowVisible(above)) continue;
+            if (new ReadOnlySpan<char>(name, GetClassName(above, name, 32)) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") break;
         }
-        if (above == 0) return;
         // HWND_TOPMOST, without moving, sizing or activating.
-        SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        Native.SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint GetWindow(nint window, uint command);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern int GetClassName(nint window, System.Text.StringBuilder name, int size);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetClassNameW")]
+    private static extern unsafe int GetClassName(nint window, char* name, int size);
 
     /// <summary>While open, the display is kept at its full refresh rate, so a slide or swipe starts at once (see <see cref="Heartbeat"/>).</summary>
     private void KeepDisplayAwake(bool on)
@@ -597,9 +597,9 @@ internal sealed partial class PadWindow : Window
     /// <summary>Gives the keyboard back to the window that had it before opening, or to the desktop, if Launchpad still has it.</summary>
     private void ReturnFocus()
     {
-        if (GetForegroundWindow() != Handle) return;
+        if (Native.GetForegroundWindow() != Handle) return;
         nint to = _previous;
-        if (to == 0 || !IsWindow(to) || !IsWindowVisible(to) || IsIconic(to) || IsCloaked(to)) to = GetShellWindow();
+        if (to == 0 || !Native.IsWindow(to) || !Native.IsWindowVisible(to) || Native.IsIconic(to) || IsCloaked(to)) to = Native.GetShellWindow();
         Native.SetForegroundWindow(to);
     }
 
@@ -636,7 +636,7 @@ internal sealed partial class PadWindow : Window
 
     public bool ScreenOff => _screenWasOff;
 
-    private static bool IsCloaked(nint window) => DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
+    private static bool IsCloaked(nint window) => Native.DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
 
     /// <summary>While a picker or dialog of Windows' own is open over the Launchpad, losing focus doesn't close it.</summary>
     public IDisposable KeepOpen()
@@ -664,7 +664,7 @@ internal sealed partial class PadWindow : Window
     /// </summary>
     private void KeyboardInside()
     {
-        if (!IsOpen || _closing || Soaking || GetForegroundWindow() != Handle) return;
+        if (!IsOpen || _closing || Soaking || Native.GetForegroundWindow() != Handle) return;
         nint focus = Native.GetFocus();
         if (focus != 0 && focus != Handle) return;
         nint bridge = Native.FindWindowEx(Handle, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
@@ -737,7 +737,7 @@ internal sealed partial class PadWindow : Window
         nint ex = GetWindowLongPtr(Handle, -20);
         if ((ex & 0x80) == 0) SetWindowLongPtr(Handle, -20, ex | 0x80);
         // Frame changed, without moving, sizing, reordering or activating.
-        SetWindowPos(Handle, 0, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
+        Native.SetWindowPos(Handle, 0, 0, 0, 0, 0, 0x0020 | 0x0001 | 0x0002 | 0x0004 | 0x0010);
         int none = unchecked((int)0xFFFFFFFE);
         Native.DwmSetWindowAttribute(Handle, 34, ref none, sizeof(int));
         int square = 1;
@@ -753,8 +753,8 @@ internal sealed partial class PadWindow : Window
         Native.DwmSetWindowAttribute(Handle, 38, ref noMaterial, sizeof(int));
         // The window's plain surface, under WinUI's content, is painted black and shows for a frame
         // whenever the window appears; with the frame extended over all of it, black is see-through.
-        Margins glass = new() { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-        DwmExtendFrameIntoClientArea(Handle, ref glass);
+        Native.Margins glass = new() { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        Native.DwmExtendFrameIntoClientArea(Handle, ref glass);
     }
 
     /// <summary>Back from sleep: the app takes its shortcut again and looks for apps that changed meanwhile.</summary>
@@ -891,15 +891,6 @@ internal sealed partial class PadWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint RegisterSuspendResumeNotification(nint recipient, int flags);
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct Margins
-    {
-        public int Left, Right, Top, Bottom;
-    }
-
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
-
     /// <summary>
     /// Works out what to cover: the whole monitor under the pointer, or the part above the taskbar
     /// when Cover taskbar is off. A borderless window that is always on top and exactly covers the
@@ -925,7 +916,7 @@ internal sealed partial class PadWindow : Window
         if ((GetWindowLongPtr(Handle, -20) & 0x8) == 0)
         {
             // HWND_TOPMOST, without moving, sizing or activating.
-            SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            Native.SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
             // Noted only once it was settled there (see _topSettled): before the window was first shown, it never was.
             if (_topSettled) Steps.Note("always on top again");
         }
@@ -946,16 +937,16 @@ internal sealed partial class PadWindow : Window
     }
 
     /// <summary>
-    /// Wallpaper, over a see-through window so it can fade in; or Glass: Windows' live Acrylic, which
-    /// shows open windows blurred and costs more while open. Acrylic belongs to the window itself,
-    /// so with Glass only the dark layer and the icons fade.
-    /// </summary>
-    /// <summary>
     /// The Glass background while it is chosen. Kept here rather than read back from the window: reading
     /// the window's SystemBackdrop while WinUI destroyed it on Quit crashed .NET (5 Dec 2026).
     /// </summary>
     private GlassBackdrop? _glass;
 
+    /// <summary>
+    /// Wallpaper, over a see-through window so it can fade in; or Glass: Windows' live Acrylic, which
+    /// shows open windows blurred and costs more while open. Acrylic belongs to the window itself,
+    /// so with Glass only the dark layer and the icons fade.
+    /// </summary>
     public void ApplyBackground()
     {
         // High contrast: the window's own color, no wallpaper and no glass (see PadColors).
@@ -1343,7 +1334,7 @@ internal sealed partial class PadWindow : Window
     private void OnSearchLostFocus(object sender, RoutedEventArgs e)
     {
         // Pressed: the release, below, brings the keyboard back once the click is done.
-        if ((GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0) return;
+        if ((Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0) return;
         DispatcherQueue.Post(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, GiveSearchKeyboard);
     }
 
@@ -1357,9 +1348,6 @@ internal sealed partial class PadWindow : Window
         if (VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Count > 0) return;
         FocusSearch();
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int key);
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -1616,27 +1604,6 @@ internal sealed partial class PadWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetCursorPos(out PointInt32 point);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern nint GetForegroundWindow();
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern nint GetShellWindow();
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool IsWindow(nint window);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(nint window);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool IsIconic(nint window);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool ShowWindow(nint window, int command);
-
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
-
     private delegate nint SubclassProc(nint window, uint message, nint wParam, nint lParam, nuint id, nuint data);
 
     /// <summary>Kept in a field so it isn't collected while Windows holds it.</summary>
@@ -1647,9 +1614,6 @@ internal sealed partial class PadWindow : Window
 
     [System.Runtime.InteropServices.DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint window, uint message, nint wParam, nint lParam);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
 
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     private static extern nint GetWindowLongPtr(nint window, int index);

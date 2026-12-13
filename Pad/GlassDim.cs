@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -87,15 +88,6 @@ internal static class GlassDim
         double c = value / 255.0;
         return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
     }
-
-    [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleDC(nint dc);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint SelectObject(nint dc, nint thing);
 
     [DllImport("gdi32.dll")]
     private static extern int SetStretchBltMode(nint dc, int mode);

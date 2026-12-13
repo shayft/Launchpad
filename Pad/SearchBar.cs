@@ -16,6 +16,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -1069,38 +1070,8 @@ internal sealed partial class SearchBar : Window
     /// </summary>
     public static bool FullScreenInFront() => SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4;
 
-    [DllImport("user32.dll")]
-    private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
-
-    [DllImport("user32.dll")]
-    private static extern nint GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern nint GetShellWindow();
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindow(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern bool IsIconic(nint window);
-
     [DllImport("shell32.dll")]
     private static extern int SHQueryUserNotificationState(out int state);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Margins
-    {
-        public int Left, Right, Top, Bottom;
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
 
     // Fills X and Y with 0 and Width and Height with the far corner, which for this call is the size.
     [DllImport("user32.dll")]

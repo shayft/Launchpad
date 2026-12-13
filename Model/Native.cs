@@ -198,6 +198,96 @@ internal static partial class Native
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Margins
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(nint hwnd, int command);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsIconic(nint hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetShellWindow();
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int key);
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
+
+    /// <summary>A window class, for the plain windows of Launchpad's own: the solid backing, the bottom strip, the heartbeat.</summary>
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WindowClass
+    {
+        public int Size;
+        public uint Style;
+        public nint Proc;
+        public int ClassExtra, WindowExtra;
+        public nint Instance, Icon, Cursor, Background;
+        public string? MenuName;
+        public string ClassName;
+        public nint SmallIcon;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern ushort RegisterClassEx(ref WindowClass cls);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint CreateWindowEx(int exStyle, string className, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint DefWindowProc(nint hwnd, uint message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool DestroyWindow(nint hwnd);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint GetModuleHandle(string? name);
+
+    [DllImport("user32.dll")]
+    public static extern nint LoadCursor(nint instance, nint name);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint GetStockObject(int kind);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint CreateCompatibleBitmap(nint hdc, int width, int height);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint SelectObject(nint hdc, nint thing);
+
+    /// <summary>For a Windows.System dispatcher queue on a thread that has none, which Windows' own compositor needs.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DispatcherQueueOptions
+    {
+        public int Size, ThreadType, ApartmentType;
+    }
+
+    [DllImport("CoreMessaging.dll")]
+    public static extern int CreateDispatcherQueueController(DispatcherQueueOptions options, out nint controller);
+
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(nint hwnd);
 

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Windows.Graphics;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -124,19 +125,6 @@ internal sealed class EdgeStrip
 
     private delegate nint WndProc(nint window, uint message, nint wParam, nint lParam);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WindowClass
-    {
-        public int Size;
-        public uint Style;
-        public nint Proc;
-        public int ClassExtra, WindowExtra;
-        public nint Instance, Icon, Cursor, Background;
-        public string? MenuName;
-        public string ClassName;
-        public nint SmallIcon;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct PaintStruct
     {
@@ -147,27 +135,6 @@ internal sealed class EdgeStrip
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] Reserved;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern ushort RegisterClassEx(ref WindowClass cls);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint CreateWindowEx(int exStyle, string className, string name, int style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint DefWindowProc(nint window, uint message, nint wParam, nint lParam);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint GetModuleHandle(string? name);
-
-    [DllImport("user32.dll")]
-    private static extern nint LoadCursor(nint instance, nint name);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(nint window, int command);
-
     [DllImport("user32.dll")]
     private static extern bool InvalidateRect(nint window, nint rect, bool erase);
 
@@ -176,24 +143,6 @@ internal sealed class EdgeStrip
 
     [DllImport("user32.dll")]
     private static extern bool EndPaint(nint window, ref PaintStruct paint);
-
-    [DllImport("user32.dll")]
-    private static extern nint GetDC(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(nint window, nint dc);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleDC(nint dc);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleBitmap(nint dc, int w, int h);
-
-    [DllImport("gdi32.dll")]
-    private static extern nint SelectObject(nint dc, nint obj);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(nint obj);
 
     [DllImport("gdi32.dll")]
     private static extern bool BitBlt(nint dest, int x, int y, int w, int h, nint source, int sx, int sy, uint rop);

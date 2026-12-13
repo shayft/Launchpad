@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Pad;
 
@@ -105,6 +106,4 @@ internal sealed class AltTwice
     [DllImport("user32.dll")]
     private static extern bool PostThreadMessage(uint thread, uint message, nint wParam, nint lParam);
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 }

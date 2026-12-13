@@ -20,7 +20,7 @@ internal sealed partial class PadWindow
     private static void ResetWaitCursor()
     {
         CursorInfo info = new() { Size = System.Runtime.InteropServices.Marshal.SizeOf<CursorInfo>() };
-        if (GetCursorInfo(ref info) && info.Cursor == LoadCursor(0, 32514)) SetCursor(LoadCursor(0, 32512));
+        if (GetCursorInfo(ref info) && info.Cursor == Native.LoadCursor(0, 32514)) SetCursor(Native.LoadCursor(0, 32512));
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
@@ -33,9 +33,6 @@ internal sealed partial class PadWindow
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool GetCursorInfo(ref CursorInfo info);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern nint LoadCursor(nint instance, nint name);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern nint SetCursor(nint cursor);

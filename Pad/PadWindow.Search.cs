@@ -326,7 +326,9 @@ internal sealed partial class PadWindow
     /// <summary>The grid and the results cross-fade in 120 ms.</summary>
     private void ShowResults(bool on, bool animate = true)
     {
-        if (on == _resultsShown && animate) return;
+        // Hidden at once is asked at every open and close (see ResetState), where an open folder was just closed: once
+        // the results are hidden and emptied there is nothing to put right (emptying This PC's rows again took 0.3 ms each time).
+        if (on == _resultsShown && (animate || !on && _resultsEmptied)) return;
         if (on != _resultsShown) Steps.Note(on ? "search" : "search ends");
         _resultsShown = on;
         int ms = animate ? 120 : 0;
@@ -334,6 +336,7 @@ internal sealed partial class PadWindow
         _dots.IsHitTestVisible = !on;
         if (on)
         {
+            _resultsEmptied = false;
             _resultsHost.Visibility = Visibility.Visible;
             Motion2.Fade(_pagesHost, 0, ms);
             Motion2.Fade(_dots, 0, ms);
@@ -350,10 +353,14 @@ internal sealed partial class PadWindow
                 // Show more may have found thousands.
                 _pcResults = new();
                 RenderPc(state: null);
+                _resultsEmptied = true;
             });
             Pc.Stop();
         }
     }
+
+    /// <summary>The results are hidden and This PC's rows empty, nothing drawn since (see <see cref="ShowResults"/>).</summary>
+    private bool _resultsEmptied;
 
     private void OnSearchChanged()
     {
@@ -468,6 +475,7 @@ internal sealed partial class PadWindow
     /// <summary>Draws the This PC section: 15 rows, or all after Show more, and a last row with Show more and Open in Everything.</summary>
     private void RenderPc(string? state)
     {
+        _resultsEmptied = false;
         EnsurePcLastRow();
         _pcHead.Text = Strings.Get("ThisPC");
         if (state != "")

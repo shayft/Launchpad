@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Launchpad.Model;
 
 namespace Launchpad.Pad;
 
@@ -26,14 +27,17 @@ internal sealed partial class PadWindow
     /// <summary>Shift, Ctrl and Alt, each as either key and as the left and right one.</summary>
     private static readonly int[] ModifierKeys = { 0x10, 0xA0, 0xA1, 0x11, 0xA2, 0xA3, 0x12, 0xA4, 0xA5 };
 
+    /// <summary>The keyboard's state as the window thread sees it, read into the same buffer at every key.</summary>
+    private static readonly byte[] KeyState = new byte[256];
+
     private static void MatchModifiers()
     {
-        byte[] state = new byte[256];
+        byte[] state = KeyState;
         if (!GetKeyboardState(state)) return;
         bool changed = false;
         foreach (int key in ModifierKeys)
         {
-            if ((state[key] & 0x80) == 0 || (GetAsyncKeyState(key) & 0x8000) != 0) continue;
+            if ((state[key] & 0x80) == 0 || (Native.GetAsyncKeyState(key) & 0x8000) != 0) continue;
             state[key] &= 0x7F;
             changed = true;
         }
