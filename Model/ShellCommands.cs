@@ -224,6 +224,96 @@ internal static partial class ShellCommands
         return false;
     }
 
+    private static bool _ole;
+
+    /// <summary>
+    /// Windows' own drag of the items, from the pointer with its button held: the shell's data object, as Explorer drags
+    /// them, which any program takes. WinRT's StorageFile, used before, refused a shortcut outside the user's folders
+    /// (D:\…\run.lnk: "Access is denied") and every hidden file, so they weren't dragged at all (13 Dec 2026). Holds the
+    /// window's thread until the items are dropped or the drag is given up. False when Windows made nothing to drag.
+    /// </summary>
+    public static bool DragOut(nint window, IReadOnlyList<string> paths)
+    {
+        // Let go already: nothing is dropped.
+        if (!ButtonHeld()) return true;
+        nint data = DataObject(paths);
+        if (data == 0) return false;
+        Feeder feeder = new(GetCurrentThreadId(), window);
+        try
+        {
+            // Windows' drag needs OLE on the thread (S_FALSE when it is there already).
+            if (!_ole) _ole = OleInitialize(0) >= 0;
+            new Thread(feeder.Run) { IsBackground = true, Name = "drag out" }.Start();
+            int hr = SHDoDragDrop(window, data, 0, DropCopy | DropMove | DropLink, out _);
+            if (hr < 0) PersonalApps.ThisApp.Log($"drag out: 0x{hr:X8}");
+            return true;
+        }
+        finally
+        {
+            feeder.Done = true;
+            Marshal.Release(data);
+        }
+    }
+
+    /// <summary>
+    /// Windows' drag follows the mouse messages of its thread, and WinUI has Windows send the mouse to the whole process as
+    /// pointer messages instead (EnableMouseInPointer), which the drag never hears: it stood still, and letting go dropped
+    /// nothing (13 Dec 2026). While it lasts, the pointer and the button are read every 15 ms and posted to the thread as
+    /// the mouse messages the drag waits for.
+    /// </summary>
+    private sealed class Feeder(uint thread, nint window)
+    {
+        public volatile bool Done;
+
+        public void Run()
+        {
+            (int X, int Y) last = (int.MinValue, 0);
+            while (!Done)
+            {
+                Thread.Sleep(15);
+                if (Done || !GetCursorPos(out Point p)) continue;
+                // To the drag's own window, which has the mouse; the drag takes them from any of the thread's windows.
+                GuiThreadInfo info = new() { Size = Marshal.SizeOf<GuiThreadInfo>() };
+                nint to = GetGUIThreadInfo(thread, ref info) && info.Capture != 0 ? info.Capture : window;
+                Point client = p;
+                ScreenToClient(to, ref client);
+                nint at = unchecked((int)((((uint)client.Y & 0xFFFF) << 16) | ((uint)client.X & 0xFFFF)));
+                if (!ButtonHeld())
+                {
+                    PostMessageW(to, MouseUp, 0, at);
+                    // Once is enough; again later only if the drag is still going.
+                    Thread.Sleep(200);
+                }
+                else if ((p.X, p.Y) != last)
+                {
+                    PostMessageW(to, MouseMove, LeftHeld, at);
+                    last = (p.X, p.Y);
+                }
+            }
+        }
+    }
+
+    /// <summary>The mouse's main button is down now (the right one, physically, when Windows swaps them).</summary>
+    private static bool ButtonHeld() => (GetAsyncKeyState(GetSystemMetrics(SwapButtons) != 0 ? 0x02 : 0x01) & 0x8000) != 0;
+
+    private const uint DropCopy = 1, DropMove = 2, DropLink = 4, MouseMove = 0x0200, MouseUp = 0x0202;
+    private const nint LeftHeld = 1;
+    private const int SwapButtons = 23;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size, Flags;
+        public nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public int CaretLeft, CaretTop, CaretRight, CaretBottom;
+    }
+
     /// <summary>The items as Explorer hands them to an app (an IDataObject of the shell's), or 0.</summary>
     private static unsafe nint DataObject(IReadOnlyList<string> paths)
     {
@@ -287,6 +377,38 @@ internal static partial class ShellCommands
 
     [LibraryImport("shell32.dll")]
     private static unsafe partial int SHCreateShellItemArrayFromIDLists(uint count, nint* lists, out nint array);
+
+    [LibraryImport("ole32.dll")]
+    private static partial int OleInitialize(nint reserved);
+
+    /// <summary>Windows' drag of a data object; with no drop source of the caller's, Windows' own is used.</summary>
+    [LibraryImport("shell32.dll")]
+    private static partial int SHDoDragDrop(nint window, nint data, nint source, uint allowed, out uint effect);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorPos(out Point p);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ScreenToClient(nint window, ref Point p);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PostMessageW(nint window, uint message, nint wParam, nint lParam);
+
+    [LibraryImport("user32.dll")]
+    private static partial short GetAsyncKeyState(int key);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetSystemMetrics(int index);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

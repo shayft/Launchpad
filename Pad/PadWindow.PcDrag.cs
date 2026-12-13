@@ -6,9 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using PersonalApps;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
-using Windows.Storage;
 
 namespace Launchpad.Pad;
 
@@ -78,7 +76,7 @@ internal sealed partial class PadWindow
             // Out of the panel: out of the Launchpad, into whichever program is under it.
             if (!_folderPanelRect.Contains(p))
             {
-                PcDragOut(d, e);
+                PcDragOut(d);
                 return;
             }
             PcDragOver(d, p);
@@ -219,45 +217,26 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>
-    /// Out of the panel: the items go on as a drag of Windows' own, which any program takes, and the Launchpad steps
-    /// aside so the program under the pointer can be seen.
+    /// Out of the panel: the items go on as Windows' own drag, as Explorer's, which any program takes, and the Launchpad
+    /// steps aside so the program under the pointer can be seen and takes the drop (see <see cref="ShellCommands.DragOut"/>).
     /// </summary>
-    private async void PcDragOut(PcDragState d, PointerRoutedEventArgs e)
+    private async void PcDragOut(PcDragState d)
     {
         _pcDrag = null;
         if (d.Ghost != null) _overlay.Children.Remove(d.Ghost);
         PcDragMark(d, false);
+        _pcRowsHost.ReleasePointerCaptures();
         Steps.Note("pc drag out");
         List<string> paths = d.Items.Select(i => i.FullPath).ToList();
-        List<IStorageItem> items = new();
-        foreach (string p in paths)
-        {
-            try
-            {
-                items.Add(Directory.Exists(p) ? await StorageFolder.GetFolderFromPathAsync(p) : await StorageFile.GetFileFromPathAsync(p));
-            }
-            catch (Exception) { }
-        }
-        if (items.Count == 0) return;
-        TypedEventHandler<UIElement, DragStartingEventArgs> starting = null!;
-        starting = (_, args) =>
-        {
-            _pcRowsHost.DragStarting -= starting;
-            args.Data.SetStorageItems(items);
-            args.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move | DataPackageOperation.Link;
-            args.AllowedOperations = DataPackageOperation.Copy | DataPackageOperation.Move | DataPackageOperation.Link;
-            // The Launchpad steps aside, so the drop lands in the window under it.
-            DispatcherQueue.TryEnqueue(() => Close(returnFocus: false));
-        };
-        _pcRowsHost.DragStarting += starting;
-        try
-        {
-            await _pcRowsHost.StartDragAsync(e.GetCurrentPoint(_pcRowsHost));
-        }
-        catch (Exception ex)
-        {
-            ThisApp.Log($"pc drag out: {ex.Message}");
-        }
+        Close(returnFocus: false);
+        // Windows' drag holds this thread, and WinUI's work on it, until the drop: so the Launchpad steps aside first, or
+        // the drop would land on its own window, faded out but still there (13 Dec 2026).
+        long until = Environment.TickCount64 + 1000;
+        while (!IsCloaked(Handle) && Environment.TickCount64 < until) await Task.Delay(15);
+        // Opened again meanwhile: no drag.
+        if (IsOpen && !_closing) return;
+        if (!ShellCommands.DragOut(Handle, paths)) ThisApp.Log("pc drag out: Windows made nothing to drag");
+        Steps.Note("pc drag out ends");
     }
 
     // A box drawn from the empty space picks the rows it touches (with Ctrl, as well as those picked before).
