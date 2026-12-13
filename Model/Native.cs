@@ -202,4 +202,16 @@ internal static partial class Native
         CoTaskMemFree(p);
         return s;
     }
+
+    /// <summary>Where a known folder is (Downloads, or one an app's id starts with), wherever it was moved to; null when Windows can't say.</summary>
+    public static string? KnownFolder(Guid id)
+    {
+        int result = SHGetKnownFolderPath(id, 0, 0, out nint path);
+        // Freed whether it worked or not, as Windows asks.
+        string? found = TakeString(path);
+        return result == 0 ? found : null;
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath([In, MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, nint token, out nint path);
 }

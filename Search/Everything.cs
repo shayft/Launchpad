@@ -8,7 +8,8 @@ namespace Launchpad.Search;
 /// <summary>One file or folder Everything found.</summary>
 public sealed record Hit(string Name, string Folder, bool IsFolder, DateTime Modified, int RunCount)
 {
-    public string FullPath => Folder.Length == 0 ? Name : Path.Combine(Folder, Name);
+    /// <summary>Made once: a search reads it several times for each of hundreds of hits.</summary>
+    public string FullPath { get; } = Folder.Length == 0 ? Name : Path.Combine(Folder, Name);
 }
 
 /// <summary>

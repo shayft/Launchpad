@@ -388,20 +388,13 @@ internal static class Apps
         string p = app.Parsing;
         if (p.Length > 38 && p[0] == '{' && p[37] == '}')
         {
-            if (Guid.TryParse(p[1..37], out Guid folder) && SHGetKnownFolderPath(folder, 0, 0, out nint path) == 0)
+            if (Guid.TryParse(p[1..37], out Guid folder) && KnownFolder(folder) is { } root)
             {
-                string? root = TakeString(path);
-                if (root != null)
-                {
-                    string full = Path.Combine(root, p[39..]);
-                    if (File.Exists(full)) return full;
-                }
+                string full = Path.Combine(root, p[39..]);
+                if (File.Exists(full)) return full;
             }
         }
         if (File.Exists(p)) return p;
         return null;
     }
-
-    [DllImport("shell32.dll")]
-    private static extern int SHGetKnownFolderPath([In, MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint flags, nint token, out nint path);
 }

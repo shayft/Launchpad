@@ -83,7 +83,7 @@ internal sealed class PcQuery
         _text = text.Trim();
         int version = ++Version;
         _timer?.Stop();
-        bool wanted = _settings().ThisPc && (_text.Length >= 2 || _text.Any(NameKey.IsChinese));
+        bool wanted = _settings().ThisPc && (_text.Length >= 2 || NameKey.HasChinese(_text));
         if (!wanted)
         {
             Running = false;

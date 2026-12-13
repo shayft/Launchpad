@@ -62,7 +62,7 @@ internal static class Usage
 
     public static void Opened(string key, string typed)
     {
-        _history.Add(new HistoryEntry { K = key, T = DateTimeOffset.Now.ToUnixTimeMilliseconds(), Q = typed.Trim().ToLowerInvariant() });
+        _history.Add(new HistoryEntry { K = key, T = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Q = typed.Trim().ToLowerInvariant() });
         if (_history.Count > MaxHistory) _history.RemoveRange(0, _history.Count - MaxHistory);
         // Made anew rather than changed in place: a This PC search may still be reading the old one on another thread.
         // (Small: 154 entries on Gu's PC on 7 Dec 2026, at most 5,000.)
@@ -92,13 +92,13 @@ internal static class Usage
     /// Each open through Launchpad +0.3, halving every 14 days (at most 1.2), and +0.8 when what has
     /// been typed so far begins an earlier search after which this was opened.
     /// </summary>
-    public static double You(string key, string typed)
+    public static double You(string key, Typed typed)
     {
+        if (!_byKey.TryGetValue(key, out List<HistoryEntry>? entries)) return 0;
         double opens = 0;
         bool searched = false;
-        string q = typed.Trim().ToLowerInvariant();
-        long now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
-        if (!_byKey.TryGetValue(key, out List<HistoryEntry>? entries)) return 0;
+        string q = typed.Text;
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (HistoryEntry entry in entries)
         {
             double days = (now - entry.T) / 86_400_000.0;
@@ -112,22 +112,22 @@ internal static class Usage
     /// Whether this was opened after typing something that begins with what is typed now ("pws" after
     /// "pwsh"): a guess picked so is a proper match from then on (6 Dec 2026).
     /// </summary>
-    public static bool Searched(string key, string typed)
+    public static bool Searched(string key, Typed typed)
     {
-        string q = typed.Trim().ToLowerInvariant();
-        return q.Length > 0 && _byKey.TryGetValue(key, out List<HistoryEntry>? entries) && entries.Any(e => e.Q.StartsWith(q, StringComparison.Ordinal));
+        string q = typed.Text;
+        return q.Length > 0 && _byKey.TryGetValue(key, out List<HistoryEntry>? entries) && entries.Exists(e => e.Q.StartsWith(q, StringComparison.Ordinal));
     }
 
     /// <summary>
     /// Files opened through Launchpad whose names match (holding the text, or by their initials or words run
     /// together, as <see cref="Match.Score"/> finds them), so anything opened lately is always a candidate.
     /// </summary>
-    public static IEnumerable<string> PathsMatching(string typed)
+    public static IEnumerable<string> PathsMatching(Typed typed)
     {
-        string q = typed.Trim();
+        string q = typed.Trimmed;
         if (q.Length == 0) return Array.Empty<string>();
         return _byKey.Keys.Where(k => k.Length > 2 && k[1] == ':' && Path.GetFileName(k) is { Length: > 0 } name
-            && (name.Contains(q, StringComparison.OrdinalIgnoreCase) || Match.Score(q, NameKey.Of(name, true, pinyin: false)) >= Match.Proper));
+            && (name.Contains(q, StringComparison.OrdinalIgnoreCase) || Match.Score(typed, NameKey.Of(name, true, pinyin: false)) >= Match.Proper));
     }
 
     public static bool IsRecent(string fileName)
@@ -138,9 +138,9 @@ internal static class Usage
 
 internal static class Ranker
 {
-    private static readonly string[] GoodKinds = { ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic" };
-    private static readonly string[] JunkKinds = { ".dll", ".sys", ".tmp", ".log", ".cache", ".pyc", ".obj", ".pdb" };
-    private static readonly string[] BuildFolders = { "bin", "obj", "build", "dist", "target" };
+    private static readonly NameSet GoodKinds = new(".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".txt", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic");
+    private static readonly NameSet JunkKinds = new(".dll", ".sys", ".tmp", ".log", ".cache", ".pyc", ".obj", ".pdb");
+    private static readonly NameSet BuildFolders = new("bin", "obj", "build", "dist", "target");
 
     private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     /// <summary>Where Windows is, asked rather than taken to be C:\Windows.</summary>
@@ -156,24 +156,9 @@ internal static class Ranker
     };
 
     /// <summary>The Downloads folder, wherever it was moved to (.NET has no name for it).</summary>
-    private static string Downloads()
-    {
-        if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, 0, out nint path) == 0)
-        {
-            try
-            {
-                if (System.Runtime.InteropServices.Marshal.PtrToStringUni(path) is { Length: > 0 } found) return found;
-            }
-            finally
-            {
-                System.Runtime.InteropServices.Marshal.FreeCoTaskMem(path);
-            }
-        }
-        return Path.Combine(Profile, "Downloads");
-    }
+    private static string Downloads() =>
+        Native.KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B")) is { Length: > 0 } found ? found : Path.Combine(Profile, "Downloads");
 
-    [System.Runtime.InteropServices.DllImport("shell32.dll")]
-    private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.In, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid id, uint flags, nint token, out nint path);
     private static readonly string[] ProgramFolders =
     {
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -215,6 +200,7 @@ internal static class Ranker
         int max = all ? 2000 : most > 0 ? most : 200;
         List<Query> queries = Queries(typed, settings);
         if (queries.Count == 0) return new();
+        Typed q = typed;
         // Settings may change this list while the ranking runs on another thread.
         string[] boost = settings.Boost.ToArray();
         Task<List<Hit>?> Ask(int n) =>
@@ -231,7 +217,7 @@ internal static class Ranker
         // Files opened through Launchpad are candidates even when Everything didn't find them; they
         // were just found on the disk, so they skip the check below.
         HashSet<string> fromHistory = new(StringComparer.OrdinalIgnoreCase);
-        foreach (string path in Usage.PathsMatching(typed))
+        foreach (string path in Usage.PathsMatching(q))
         {
             if (pool.ContainsKey(path)) continue;
             try
@@ -248,7 +234,7 @@ internal static class Ranker
         List<Ranked> ranked = new(pool.Count);
         foreach (Hit hit in pool.Values)
         {
-            Ranked r = Score(hit, typed, boost);
+            Ranked r = Score(hit, q, boost);
             if (r.Match > 0 && !(bar && r.Never)) ranked.Add(r);
         }
         // The letters in order only when the rest found no more than the first rows of names that start with the text
@@ -262,7 +248,7 @@ internal static class Ranker
             foreach (Hit hit in more ?? new())
             {
                 if (!pool.TryAdd(hit.FullPath, hit)) continue;
-                Ranked r = Score(hit, typed, boost);
+                Ranked r = Score(hit, q, boost);
                 if (r.Match > 0 && !(bar && r.Never)) ranked.Add(r);
             }
         }
@@ -299,10 +285,11 @@ internal static class Ranker
     {
         string words = Clean(typed);
         if (words.Length == 0) return new();
-        string first = words.Split(' ', StringSplitOptions.RemoveEmptyEntries)[0];
+        string[] each = words.Split(' ');
+        string first = each[0];
         // Each word in quotes, so it is only ever text to find: unquoted, "content:" made Everything read
         // inside every file, and "size:", "dupe:" and the like started its other slow searches.
-        string quoted = string.Join(' ', words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => $"\"{w}\""));
+        string quoted = string.Join(' ', each.Select(w => $"\"{w}\""));
         string exclude = Exclusions(settings.Skip);
         string places = string.Join("|", new[] { Profile }.Concat(settings.Boost.ToArray()).Select(f => $"\"{f.TrimEnd('\\')}\\\""));
         List<Query> queries = new()
@@ -409,42 +396,43 @@ internal static class Ranker
     private static string Clean(string typed) =>
         string.Join(' ', new string(typed.Where(c => c is not ('"' or '<' or '>' or '|' or '!' or '*' or '?')).ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
-    public static Ranked Score(Hit hit, string typed, Settings settings) => Score(hit, typed, settings.Boost);
+    public static Ranked Score(Hit hit, Typed typed, Settings settings) => Score(hit, typed, settings.Boost.ToArray());
 
-    private static Ranked Score(Hit hit, string typed, IEnumerable<string> boost)
+    /// <summary>One file found: run for each of the hundreds a search brings, so it makes no strings beyond the name's key.</summary>
+    private static Ranked Score(Hit hit, Typed typed, string[] boost)
     {
-        NameKey key = NameKey.Of(hit.Name, !hit.IsFolder, pinyin: false);
-        double match = Match.Score(typed, key, hit.Folder);
         string full = hit.FullPath;
-
-        double you = Usage.You(full, typed) + Math.Min(0.3, hit.RunCount * 0.1);
-        you = Math.Min(2, you);
+        double match = Match.Score(typed, NameKey.Of(hit.Name, !hit.IsFolder, pinyin: false), hit.Folder);
+        double you = Math.Min(2, Usage.You(full, typed) + Math.Min(0.3, hit.RunCount * 0.1));
 
         double recent;
         if (Usage.IsRecent(hit.Name)) recent = 0.6;
         else
         {
-            TimeSpan age = DateTime.Now - hit.Modified;
-            recent = hit.Modified.Date == DateTime.Today ? 0.4 : age.TotalDays < 7 ? 0.2 : age.TotalDays < 31 ? 0.1 : 0;
+            DateTime now = DateTime.Now;
+            double days = (now - hit.Modified).TotalDays;
+            recent = hit.Modified.Date == now.Date ? 0.4 : days < 7 ? 0.2 : days < 31 ? 0.1 : 0;
         }
 
-        double place = 0;
-        if (HomeFolders.Concat(boost).Any(f => Under(full, f))) place += 0.4;
-        string[] parts = full.Split('\\', StringSplitOptions.RemoveEmptyEntries);
-        bool rare = ProgramFolders.Any(f => Under(full, f)) || parts.Any(p => BuildFolders.Contains(p, StringComparer.OrdinalIgnoreCase));
+        // How deep it is, and whether it is in (or is) a build folder.
+        int depth = -1;
+        bool build = false;
+        foreach (Range range in full.AsSpan().Split('\\'))
+        {
+            ReadOnlySpan<char> part = full.AsSpan(range);
+            if (part.IsEmpty) continue;
+            depth++;
+            build = build || BuildFolders.Contains(part);
+        }
+        bool rare = Places.UnderAny(full, ProgramFolders) || build;
+        double place = Places.UnderAny(full, HomeFolders) || Places.UnderAny(full, boost) ? 0.4 : 0;
         if (rare) place -= 0.5;
-        int depth = parts.Length - 1;
         if (depth > 5) place -= Math.Min(0.3, 0.05 * (depth - 5));
 
-        double kind = 0;
-        string ext = Path.GetExtension(hit.Name).ToLowerInvariant();
-        if (hit.IsFolder || GoodKinds.Contains(ext)) kind = 0.2;
-        else if (JunkKinds.Contains(ext)) kind = -0.4;
+        ReadOnlySpan<char> ext = Path.GetExtension(hit.Name.AsSpan());
+        double kind = hit.IsFolder || GoodKinds.Contains(ext) ? 0.2 : JunkKinds.Contains(ext) ? -0.4 : 0;
         // Opened, or in Gu's own or put-first folders: always kept, wherever it is.
-        bool kept = you > 0 || recent >= 0.6 || Places.Own.Concat(boost).Any(f => Under(full, f));
+        bool kept = you > 0 || recent >= 0.6 || Places.UnderAny(full, Places.Own) || Places.UnderAny(full, boost);
         return new Ranked(hit, match, you, recent, place, kind, rare || kind < 0, !kept && Places.Clutter(full, hit.IsFolder), Places.Never(full, hit.IsFolder));
     }
-
-    private static bool Under(string path, string folder) =>
-        folder.Length > 0 && path.StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
 }

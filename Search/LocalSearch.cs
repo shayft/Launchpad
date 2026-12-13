@@ -19,7 +19,7 @@ internal static class LocalSearch
     {
         List<Found> best = Weighed(board, text, most, folders);
         proper = best.Count(h => h.Proper);
-        return best.Select(h => h.Item).ToList();
+        return best.ConvertAll(h => h.Item);
     }
 
     /// <summary>An item found, with how well its name matched (<see cref="Match"/>'s scale) and how much it was used for this.</summary>
@@ -28,18 +28,18 @@ internal static class LocalSearch
     /// <summary>As <see cref="Find(Board, string, int, out int, bool)"/>, each with its match and use, for the search bar's one order (see BarRows).</summary>
     public static List<Found> Weighed(Board board, string text, int most, bool folders = true)
     {
+        Typed typed = text;
         HashSet<string> hidden = new(board.Layout.Hidden, StringComparer.OrdinalIgnoreCase);
         HashSet<string> placed = new(board.AllPlacedIds(), StringComparer.OrdinalIgnoreCase);
         List<(Found Hit, double Score)> hits = new();
         foreach (Item item in board.Items.Values)
         {
-            if (hidden.Contains(item.Id) || !placed.Contains(item.Id)) continue;
-            if (!folders && item.Kind == ItemKind.Folder) continue;
-            double match = OtherNames.Score(text, item);
+            if ((!folders && item.Kind == ItemKind.Folder) || hidden.Contains(item.Id) || !placed.Contains(item.Id)) continue;
+            double match = OtherNames.Score(typed, item);
             if (match <= 0) continue;
             // A guess counts as a proper match once it was opened after typing this (see Usage.Searched).
-            bool real = match >= Match.Proper || Usage.Searched(item.Id, text);
-            double use = Usage.You(item.Id, text);
+            bool real = match >= Match.Proper || Usage.Searched(item.Id, typed);
+            double use = Usage.You(item.Id, typed);
             hits.Add((new Found(item, match, use, real), match * (1 + use)));
         }
         return hits.OrderByDescending(h => h.Hit.Proper).ThenByDescending(h => h.Score).ThenBy(h => h.Hit.Item.Name.Length).Take(most).Select(h => h.Hit).ToList();

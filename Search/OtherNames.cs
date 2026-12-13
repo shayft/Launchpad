@@ -110,33 +110,31 @@ internal static partial class OtherNames
     /// How well an item matches what was typed, by its name and its other names: the best proper match
     /// (see <see cref="Match"/>), or else the best loose one.
     /// </summary>
-    public static double Score(string text, Item item)
+    public static double Score(Typed typed, Item item)
     {
-        double best = Match.Score(text, item.Key);
+        double best = Match.Score(typed, item.Key);
         Extra? extra = item.Extra;
-        string q = text.Trim().ToLowerInvariant();
         if (extra != null)
         {
             // A little below the name shown, so "mi" still finds Microsoft Edge before Command Prompt, whose
             // Chinese name 命令提示符 starts with "ming".
-            foreach (NameKey name in extra.Names) best = Math.Max(best, 0.9 * Match.Score(text, name));
+            foreach (NameKey name in extra.Names) best = Math.Max(best, 0.9 * Match.Score(typed, name));
             if (extra.Words != null)
             {
-                double word = Match.Score(text, extra.Words);
+                double word = Match.Score(typed, extra.Words);
                 if (word >= 65) best = Math.Max(best, 0.8 * word);
             }
-            foreach (string name in extra.Technical)
-                if (name == q) best = Math.Max(best, 80);
+            if (extra.Technical.Contains(typed.Text)) best = Math.Max(best, 80);
         }
         if (best >= Match.Proper) return best;
-        double loose = Match.Loose(text, item.Key);
+        double loose = Match.Loose(typed, item.Key);
         if (extra != null)
         {
-            foreach (NameKey name in extra.Names) loose = Math.Max(loose, Match.Loose(text, name));
-            if (extra.Words != null) loose = Math.Max(loose, Match.Loose(text, extra.Words, inOrder: false));
-            if (q.Length >= 3)
+            foreach (NameKey name in extra.Names) loose = Math.Max(loose, Match.Loose(typed, name));
+            if (extra.Words != null) loose = Math.Max(loose, Match.Loose(typed, extra.Words, inOrder: false));
+            if (typed.Text.Length >= 3)
                 foreach (NameKey name in extra.TechnicalKeys)
-                    if (Match.Score(q, name) >= 65) loose = Math.Max(loose, 20);
+                    if (Match.Score(typed, name) >= 65) loose = Math.Max(loose, 20);
         }
         return Math.Max(best, loose);
     }

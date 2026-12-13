@@ -18,10 +18,13 @@ namespace Launchpad.Search;
 /// <item>caches, logs and temp folders, and build and package folders (bin, obj, site-packages), anywhere.</item>
 /// </list>
 /// </summary>
-internal static class Places
+internal static partial class Places
 {
     private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
     private static readonly string Users = Path.GetDirectoryName(Profile) ?? "";
+    private static readonly string Public = Path.Combine(Users, "Public");
+    /// <summary>Where tools' settings folders in the user folder start (.cache, .vscode).</summary>
+    private static readonly string ProfileDot = Profile + "\\.";
 
     /// <summary>Gu's own folders: never a program's folder, and what is in them is always kept (see Ranker).</summary>
     public static readonly string[] Own = new[]
@@ -44,17 +47,13 @@ internal static class Places
     }.Where(f => f.Length > 3).Select(f => f.TrimEnd('\\')).ToArray();
 
     /// <summary>Folders named so are no one's documents, wherever they are.</summary>
-    private static readonly HashSet<string> Segments = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly NameSet Segments = new(
         "WindowsApps", "WpSystem", "cache", "caches", "code cache", "gpucache", "shadercache", "webcache", "cache_data", "temp", "tmp", ".tmp",
-        "log", "logs", "crashpad", "crashdumps", "dumps", "bin", "obj", "site-packages", ".venv", "venv", "packages", ".nuget", "__pycache__", ".git",
-    };
+        "log", "logs", "crashpad", "crashdumps", "dumps", "bin", "obj", "site-packages", ".venv", "venv", "packages", ".nuget", "__pycache__", ".git");
 
-    private static readonly HashSet<string> MachineKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly NameSet MachineKinds = new(
         ".dll", ".sys", ".tmp", ".log", ".cache", ".pyc", ".pyd", ".obj", ".pdb", ".mui", ".pri", ".pak", ".dat", ".bin", ".h", ".lib", ".winmd",
-        ".map", ".etl", ".idx", ".manifest", ".cat", ".admx", ".adml", ".mo", ".qm", ".dlg", ".lock", ".ldb",
-    };
+        ".map", ".etl", ".idx", ".manifest", ".cat", ".admx", ".adml", ".mo", ".qm", ".dlg", ".lock", ".ldb");
 
     private static readonly object Gate = new();
     private static string[] _appFolders = Array.Empty<string>();
@@ -128,50 +127,46 @@ internal static class Places
         return installed;
     }
 
-    /// <summary>Whether a file or folder is in a place, or of a kind, Gu would never open from a search (see the class).</summary>
+    /// <summary>
+    /// Whether a file or folder is in a place, or of a kind, Gu would never open from a search (see the class). Run for
+    /// every file Everything finds, so it reads the path in place, making no strings of its parts.
+    /// </summary>
     public static bool Clutter(string fullPath, bool isFolder)
     {
-        string path = fullPath.TrimEnd('\\');
-        if (Always.Any(f => Under(path, f))) return true;
+        ReadOnlySpan<char> path = fullPath.AsSpan().TrimEnd('\\');
         string[] apps;
         lock (Gate) apps = _appFolders;
-        if (apps.Any(f => Under(path, f) || string.Equals(path, f, StringComparison.OrdinalIgnoreCase))) return true;
-        if (Installed().Any(f => Under(path, f) || string.Equals(path, f, StringComparison.OrdinalIgnoreCase))) return true;
-        string[] parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (UnderAny(path, Always) || AtOrUnderAny(path, apps) || AtOrUnderAny(path, Installed())) return true;
+        Span<Range> parts = Parts(path, stackalloc Range[128]);
         // D:\MinGW64\..., D:\Windows Kits\10\...: a drive's folder, or one in it, that looks like a program's.
-        if (parts.Length >= 2 && parts[0].Length == 2 && parts[0][1] == ':' && !Under(path, Users))
+        if (parts.Length >= 2 && path[parts[0]] is [_, ':'] && !Under(path, Users))
         {
-            string first = parts[0] + "\\" + parts[1];
+            string first = string.Concat(path[parts[0]], "\\", path[parts[1]]);
             if (LooksLikeProgram(first)) return true;
-            if (parts.Length >= 3 && LooksLikeProgram(first + "\\" + parts[2])) return true;
+            if (parts.Length >= 3 && LooksLikeProgram(string.Concat(first, "\\", path[parts[2]]))) return true;
         }
         // %USERPROFILE%\.cache, \.vscode: tools keep their settings in folders whose names start with a dot.
-        if (path.Length > Profile.Length + 2 && path.StartsWith(Profile + "\\.", StringComparison.OrdinalIgnoreCase)) return true;
+        if (path.Length > Profile.Length + 2 && path.StartsWith(ProfileDot, StringComparison.OrdinalIgnoreCase)) return true;
         // Another account's folder, not the shared Public one.
-        if (Users.Length > 3 && Under(path, Users) && !Under(path, Profile) && !string.Equals(path, Profile, StringComparison.OrdinalIgnoreCase)
-            && !Under(path, Path.Combine(Users, "Public"))) return true;
+        if (Users.Length > 3 && Under(path, Users) && !Under(path, Profile) && !path.Equals(Profile, StringComparison.OrdinalIgnoreCase) && !Under(path, Public)) return true;
         for (int i = 1; i < parts.Length - 1; i++)
-            if (Segments.Contains(parts[i])) return true;
-        string name = parts.Length > 0 ? parts[^1] : path;
+            if (Segments.Contains(path[parts[i]])) return true;
+        ReadOnlySpan<char> name = parts.Length > 0 ? path[parts[^1]] : path;
         if (!isFolder && MachineKinds.Contains(Path.GetExtension(name))) return true;
         return MachineMade(isFolder ? name : Path.GetFileNameWithoutExtension(name));
     }
 
     /// <summary>Kinds of file only programs read: no one opens one by hand (8 Dec 2026).</summary>
-    private static readonly HashSet<string> NeverKinds = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly NameSet NeverKinds = new(
         ".dll", ".sys", ".mui", ".mun", ".pri", ".lib", ".a", ".pdb", ".pyc", ".pyd", ".pyo", ".winmd", ".cat", ".etl", ".pf", ".ldb",
-        ".tlog", ".ilk", ".exp", ".ipch", ".pch", ".tmp", ".node", ".manifest", ".admx", ".adml", ".mo", ".qm",
-    };
+        ".tlog", ".ilk", ".exp", ".ipch", ".pch", ".tmp", ".node", ".manifest", ".admx", ".adml", ".mo", ".qm");
 
     /// <summary>Folders, anywhere, whose insides only programs read: browsers' and apps' storage, code's packages, Windows' own.</summary>
-    private static readonly HashSet<string> NeverSegments = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly NameSet NeverSegments = new(
         "$Recycle.Bin", "System Volume Information", "$WinREAgent", "$SysReset", "$Windows.~BT", "$Windows.~WS", "WinSxS", "DriverStore",
         "IndexedDB", "Local Storage", "Session Storage", "Service Worker", "CacheStorage", "Cache", "Code Cache", "Cache_Data", "GPUCache",
         "GrShaderCache", "ShaderCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "blob_storage", "INetCache", "WebCache",
-        "Crashpad", "CrashDumps", ".tmp", "node_modules", "site-packages", "dist-packages", "__pycache__", ".git", ".svn", ".hg",
-    };
+        "Crashpad", "CrashDumps", ".tmp", "node_modules", "site-packages", "dist-packages", "__pycache__", ".git", ".svn", ".hg");
 
     /// <summary>Windows' own folders no one opens anything in (System32 itself isn't one: cmd, notepad and the hosts file are there).</summary>
     private static readonly string[] WindowsInsides = new[]
@@ -190,15 +185,14 @@ internal static class Places
     /// </summary>
     public static bool Never(string fullPath, bool isFolder)
     {
-        string path = fullPath.TrimEnd('\\');
-        string name = Path.GetFileName(path);
+        ReadOnlySpan<char> path = fullPath.AsSpan().TrimEnd('\\');
+        ReadOnlySpan<char> name = Path.GetFileName(path);
         if (!isFolder && NeverKinds.Contains(Path.GetExtension(name))) return true;
-        string[] parts = path.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        Span<Range> parts = Parts(path, stackalloc Range[128]);
         // The folders it is in, not its own name: a folder called Cache can still be found.
         for (int i = 1; i < parts.Length - 1; i++)
-            if (NeverSegments.Contains(parts[i])) return true;
-        if (WindowsInsides.Any(f => Under(path, f))) return true;
-        return !Own.Any(f => Under(path, f)) && MachineMade(isFolder ? name : Path.GetFileNameWithoutExtension(name));
+            if (NeverSegments.Contains(path[parts[i]])) return true;
+        return UnderAny(path, WindowsInsides) || (!UnderAny(path, Own) && MachineMade(isFolder ? name : Path.GetFileNameWithoutExtension(name)));
     }
 
     /// <summary>What <see cref="LooksLikeProgram"/> found for each folder, until the apps are read again.</summary>
@@ -235,7 +229,7 @@ internal static class Places
     });
 
     /// <summary>A name a machine made: 16 or more hex digits in a row with a digit among them (WeChat's 080c7066…), or a GUID.</summary>
-    internal static bool MachineMade(string name)
+    internal static bool MachineMade(ReadOnlySpan<char> name)
     {
         int run = 0, best = 0;
         bool digit = false, bestDigit = false;
@@ -257,10 +251,45 @@ internal static class Places
                 digit = false;
             }
         }
-        if (best >= 16 && bestDigit) return true;
-        return System.Text.RegularExpressions.Regex.IsMatch(name, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        return (best >= 16 && bestDigit) || (name.Length >= 36 && GuidPattern().IsMatch(name));
     }
 
-    private static bool Under(string path, string folder) =>
-        folder.Length > 0 && path.Length > folder.Length && path[folder.Length] == '\\' && path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex GuidPattern();
+
+    /// <summary>The path's parts between backslashes, empty ones left out: in <paramref name="room"/> when they fit, as they nearly always do.</summary>
+    private static Span<Range> Parts(ReadOnlySpan<char> path, Span<Range> room)
+    {
+        if (path.Length >= 2 * room.Length) room = new Range[path.Length / 2 + 1];
+        return room[..path.Split(room, '\\', StringSplitOptions.RemoveEmptyEntries)];
+    }
+
+    /// <summary>Whether the path is inside the folder, written with a backslash at its end or without.</summary>
+    internal static bool Under(ReadOnlySpan<char> path, string folder)
+    {
+        ReadOnlySpan<char> f = folder.AsSpan().TrimEnd('\\');
+        return folder.Length > 0 && path.Length > f.Length && path[f.Length] == '\\' && path.StartsWith(f, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool UnderAny(ReadOnlySpan<char> path, string[] folders)
+    {
+        foreach (string folder in folders)
+            if (Under(path, folder)) return true;
+        return false;
+    }
+
+    private static bool AtOrUnderAny(ReadOnlySpan<char> path, string[] folders)
+    {
+        foreach (string folder in folders)
+            if (Under(path, folder) || path.Equals(folder, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+}
+
+/// <summary>Names looked up whatever their case, also by a piece of a longer text (a path's part), which then needn't become a string.</summary>
+internal sealed class NameSet(params string[] names)
+{
+    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _names = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+
+    public bool Contains(ReadOnlySpan<char> name) => _names.Contains(name);
 }

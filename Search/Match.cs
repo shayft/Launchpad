@@ -1,3 +1,4 @@
+using System.Text;
 using ToolGood.Words.Pinyin;
 
 namespace Launchpad.Search;
@@ -63,18 +64,14 @@ public sealed class NameKey
 
     private void MakeLetters()
     {
-        System.Text.StringBuilder letters = new();
-        List<bool> starts = new();
+        string letters = string.Concat(Words);
+        bool[] starts = new bool[letters.Length];
+        int at = 0;
         foreach (string word in Words)
-        {
-            for (int i = 0; i < word.Length; i++)
-            {
-                starts.Add(i == 0 || IsChinese(word[i]) || IsChinese(word[i - 1]));
-                letters.Append(word[i]);
-            }
-        }
-        _letterStarts = starts.ToArray();
-        _letters = letters.ToString();
+            for (int i = 0; i < word.Length; i++, at++)
+                starts[at] = i == 0 || IsChinese(word[i]) || IsChinese(word[i - 1]);
+        _letterStarts = starts;
+        _letters = letters;
     }
 
     /// <summary>
@@ -84,7 +81,7 @@ public sealed class NameKey
     internal static NameKey WithPinyin(string text, IReadOnlyDictionary<string, string> pinyin)
     {
         NameKey key = Of(text, false, pinyin: false);
-        if (!text.Any(IsChinese)) return key;
+        if (!HasChinese(text)) return key;
         IEnumerable<string> pieces = pinyin.TryGetValue(text, out string? whole)
             ? whole.Split(' ')
             : text.Split(' ', StringSplitOptions.RemoveEmptyEntries).SelectMany(w => pinyin.TryGetValue(w, out string? py) ? py.Split(' ') : new[] { w.ToLowerInvariant() });
@@ -164,19 +161,13 @@ public sealed class NameKey
     /// </summary>
     public static NameKey Of(string name, bool isFile, bool pinyin = true)
     {
-        NameKey key = new() { Lower = name.ToLowerInvariant() };
-        string stem = name;
-        if (isFile)
-        {
-            int dot = name.LastIndexOf('.');
-            if (dot > 0) stem = name[..dot];
-        }
-        key.Stem = stem.ToLowerInvariant();
-        List<(int At, string Word)> words = SplitWords(stem).ToList();
-        key.Words = words.Select(w => w.Word.ToLowerInvariant()).ToArray();
-        key.WordAt = words.Select(w => w.At).ToArray();
-        key.Initials = string.Concat(key.Words.Select(w => w[0]));
-        if (pinyin && name.Any(IsChinese))
+        // Lowered once: the stem and the words are pieces of it (lower case keeps every character in its place).
+        string lower = name.ToLowerInvariant();
+        int dot = isFile ? name.LastIndexOf('.') : -1;
+        string stem = dot > 0 ? name[..dot] : name;
+        NameKey key = new() { Lower = lower, Stem = dot > 0 ? lower[..dot] : lower };
+        key.SplitWords(stem);
+        if (pinyin && HasChinese(name))
         {
             // One entry per character: a Chinese character's pinyin, anything else as it is.
             string[] parts = PinyinOf(stem);
@@ -215,36 +206,78 @@ public sealed class NameKey
 
     public static bool IsChinese(char c) => c is >= '㐀' and <= '鿿' or >= '豈' and <= '﫿';
 
+    /// <summary>Whether any character is Chinese (see <see cref="IsChinese"/>).</summary>
+    public static bool HasChinese(ReadOnlySpan<char> text) => text.ContainsAnyInRange('㐀', '鿿') || text.ContainsAnyInRange('豈', '﫿');
+
     /// <summary>
-    /// Words, each with where it starts, split at spaces and punctuation, at a small letter followed by a capital,
-    /// and between letters and digits (so "2024" is a word of 年度报告2024, where Listary counts digits as part of
-    /// the word before).
+    /// The stem's words, each with where it starts, and their initials: split at spaces and punctuation, at a small
+    /// letter followed by a capital, and between letters and digits (so "2024" is a word of 年度报告2024, where Listary
+    /// counts digits as part of the word before). Each word is its piece of <see cref="Stem"/>, already in lower case.
     /// </summary>
-    private static IEnumerable<(int At, string Word)> SplitWords(string text)
+    private void SplitWords(string text)
     {
-        System.Text.StringBuilder word = new();
+        Span<int> starts = text.Length <= 256 ? stackalloc int[text.Length] : new int[text.Length];
+        Span<int> ends = text.Length <= 256 ? stackalloc int[text.Length] : new int[text.Length];
+        int count = 0, start = -1;
         char previous = ' ';
-        int at = 0;
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
-            bool boundary = !char.IsLetterOrDigit(c)
-                || (char.IsUpper(c) && char.IsLower(previous))
-                || (char.IsDigit(c) != char.IsDigit(previous) && char.IsLetterOrDigit(previous));
-            if (boundary && word.Length > 0)
+            bool letter = char.IsLetterOrDigit(c);
+            if (start >= 0 && (!letter || (char.IsUpper(c) && char.IsLower(previous)) || (char.IsDigit(c) != char.IsDigit(previous) && char.IsLetterOrDigit(previous))))
             {
-                yield return (at, word.ToString());
-                word.Clear();
+                starts[count] = start;
+                ends[count++] = i;
+                start = -1;
             }
-            if (char.IsLetterOrDigit(c))
-            {
-                if (word.Length == 0) at = i;
-                word.Append(c);
-            }
+            if (letter && start < 0) start = i;
             previous = c;
         }
-        if (word.Length > 0) yield return (at, word.ToString());
+        if (start >= 0)
+        {
+            starts[count] = start;
+            ends[count++] = text.Length;
+        }
+        Words = new string[count];
+        WordAt = starts[..count].ToArray();
+        Span<char> initials = count <= 256 ? stackalloc char[count] : new char[count];
+        for (int w = 0; w < count; w++)
+        {
+            Words[w] = Stem.Substring(starts[w], ends[w] - starts[w]);
+            initials[w] = Stem[starts[w]];
+        }
+        Initials = new string(initials);
     }
+}
+
+/// <summary>
+/// What was typed, prepared once for all the names it is matched against (see <see cref="Match"/>): trimmed, in
+/// lower case, its words and its letters alone. A string becomes one by itself; a search makes one and passes it
+/// on, so the text isn't prepared again for each name.
+/// </summary>
+public sealed class Typed
+{
+    /// <summary>As typed, without the spaces around it.</summary>
+    public readonly string Trimmed;
+    /// <summary><see cref="Trimmed"/> in lower case.</summary>
+    public readonly string Text;
+    /// <summary>The words of <see cref="Text"/> when there are several; none for one.</summary>
+    public readonly string[] Words;
+    /// <summary>Its letters and digits alone, in lower case: no spaces, marks or syllable apostrophes.</summary>
+    public readonly string Letters;
+    /// <summary>Whether <see cref="Letters"/> are all Latin.</summary>
+    public readonly bool Latin;
+
+    public Typed(string typed)
+    {
+        Trimmed = typed.Trim();
+        Text = Trimmed.ToLowerInvariant();
+        Words = Text.Contains(' ') ? Text.Split(' ', StringSplitOptions.RemoveEmptyEntries) : [];
+        Letters = new string(Text.Where(char.IsLetterOrDigit).ToArray());
+        Latin = Ascii.IsValid(Letters);
+    }
+
+    public static implicit operator Typed(string typed) => new(typed);
 }
 
 /// <summary>
@@ -269,27 +302,18 @@ public static class Match
     /// neither. <paramref name="inOrder"/> false allows only the slip (for a long run of words, whose
     /// scattered letters would match almost anything).
     /// </summary>
-    public static double Loose(string query, NameKey key, bool inOrder = true)
+    public static double Loose(Typed typed, NameKey key, bool inOrder = true)
     {
-        string q = LettersOf(query);
+        string q = typed.Letters;
         if (q.Length < 3) return 0;
         double best = 0;
         if (inOrder)
         {
             best = InOrder(q, key.Letters, key.LetterStarts, strict: false);
-            if (key.Pinyin is { } py && IsLatin(q)) best = Math.Max(best, InOrder(q, py, key.SyllableFlags, strict: true));
+            if (key.Pinyin is { } py && typed.Latin) best = Math.Max(best, InOrder(q, py, key.SyllableFlags, strict: true));
         }
-        if (best == 0 && q.Length >= 4 && IsLatin(q) && Slipped(q, key.Letters, key.LetterStarts, out bool atStart)) best = atStart ? 14 : 12;
+        if (best == 0 && q.Length >= 4 && typed.Latin && Slipped(q, key.Letters, key.LetterStarts, out bool atStart)) best = atStart ? 14 : 12;
         return best;
-    }
-
-    /// <summary>What was typed, lower case, without spaces, marks and syllable apostrophes.</summary>
-    private static string LettersOf(string query)
-    {
-        System.Text.StringBuilder letters = new(query.Length);
-        foreach (char c in query)
-            if (char.IsLetterOrDigit(c)) letters.Append(char.ToLowerInvariant(c));
-        return letters.ToString();
     }
 
     /// <summary>
@@ -397,16 +421,16 @@ public static class Match
         return row1[m];
     }
 
-    public static double Score(string query, NameKey key, string? folderPath = null)
+    public static double Score(Typed typed, NameKey key, string? folderPath = null)
     {
-        string q = query.Trim().ToLowerInvariant();
+        string q = typed.Text;
         if (q.Length == 0) return 0;
         double score = Single(q, key);
-        if (score == 0 && q.Contains(' '))
+        if (score == 0 && typed.Words.Length > 0)
         {
             // Several words: each has to be found; the weakest decides.
             double weakest = 100;
-            foreach (string word in q.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string word in typed.Words)
             {
                 double s = Single(word, key);
                 if (s == 0 && folderPath != null && folderPath.Contains(word, StringComparison.OrdinalIgnoreCase)) s = 10;
@@ -417,7 +441,7 @@ public static class Match
         if (score == 0 && q.Length >= 3)
         {
             // The name typed without its spaces ("visualstudio", "gitbash") is the name, not a guess.
-            string letters = LettersOf(q);
+            string letters = typed.Letters;
             if (letters.Length >= 3 && key.Letters.StartsWith(letters, StringComparison.Ordinal)) score = letters.Length == key.Letters.Length ? 100 : 80;
             // The starts of its words, each as long as wanted ("vscode" for Visual Studio Code, "vstudio"): as
             // sure as the initials (6 Dec 2026). Not pinyin's: "bizhi" would find 鼠标指针 by bi(ao) zhi.
@@ -442,7 +466,7 @@ public static class Match
         double best = k.Lower.Contains(q, StringComparison.Ordinal) ? 35 : 0;
         // Pinyin typed in the input method's Chinese mode can come with its syllable marks ("lan'ya").
         if (q.Contains('\'')) q = q.Replace("'", "");
-        if (k.Pinyin is { } py && q.Length > 0 && IsLatin(q))
+        if (k.Pinyin is { } py && q.Length > 0 && Ascii.IsValid(q))
         {
             if (py == q) return 100;
             if (py.StartsWith(q, StringComparison.Ordinal)) return Math.Max(best, 80);
@@ -453,6 +477,4 @@ public static class Match
         }
         return best;
     }
-
-    private static bool IsLatin(string q) => q.All(c => c < 128);
 }

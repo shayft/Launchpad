@@ -18,13 +18,13 @@ internal static partial class SettingsPages
         public string In => Strings.Chinese ? InZh : InEn;
 
         /// <summary>What its opening is remembered under (see Usage), beside apps' ids and files' paths.</summary>
-        public string Key => "settings:" + Uri;
+        public string Key { get; } = "settings:" + Uri;
 
         public string Address => "ms-settings:" + Uri;
     }
 
-    /// <summary>Made at the first search: each page's names, and its words as one more name.</summary>
-    private static List<(Page Page, NameKey En, NameKey Zh, NameKey Words)>? _keys;
+    /// <summary>Made at the first search: each page's names, its words as one more name, and its words between spaces (see <see cref="Weighed"/>).</summary>
+    private static List<(Page Page, NameKey En, NameKey Zh, NameKey Words, string Spaced)>? _keys;
 
     /// <summary>
     /// Pages for what was typed, best first: from two letters or one Chinese character. A name counts
@@ -42,21 +42,19 @@ internal static partial class SettingsPages
         return found.Select(h => h.Page).ToList();
     }
 
-    /// <summary>Whether the text is one or more of the words, whole and in a row, whatever the case.</summary>
-    private static bool WholeWord(string q, string words) =>
-        (" " + words + " ").Contains(" " + string.Join(' ', q.Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>A page found, with how well it matched (<see cref="Match"/>'s scale, a word's at 0.8) and how much it was used for this.</summary>
     public readonly record struct Found(Page Page, double Match, double Use, bool Proper);
 
     /// <summary>As <see cref="Find(string, int, out int)"/>, each with its match and use, for the search bar's one order (see BarRows).</summary>
     public static List<Found> Weighed(string typed, int most)
     {
-        string q = typed.Trim();
-        if (q.Length < 2 && !q.Any(NameKey.IsChinese)) return new();
-        _keys ??= List.Select(p => (p, NameKey.Of(p.En, false, pinyin: false), NameKey.WithPinyin(p.Zh, Pinyin), NameKey.WithPinyin(p.Words, Pinyin))).ToList();
+        Typed q = typed;
+        if (q.Trimmed.Length < 2 && !NameKey.HasChinese(q.Trimmed)) return new();
+        _keys ??= List.Select(p => (p, NameKey.Of(p.En, false, pinyin: false), NameKey.WithPinyin(p.Zh, Pinyin), NameKey.WithPinyin(p.Words, Pinyin), " " + p.Words + " ")).ToList();
+        // One or more of a page's words typed whole and in a row, whatever the case: the text between spaces, found in its words between spaces.
+        string whole = " " + string.Join(' ', q.Trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries)) + " ";
         List<(Found Hit, double Score)> hits = new();
-        foreach ((Page page, NameKey en, NameKey zh, NameKey words) in _keys)
+        foreach ((Page page, NameKey en, NameKey zh, NameKey words, string spaced) in _keys)
         {
             double name = Math.Max(Match.Score(q, en), Match.Score(q, zh));
             if (name < 50) name = 0;
@@ -64,7 +62,7 @@ internal static partial class SettingsPages
             word = word < 65 ? 0 : 0.8 * word;
             // One of its words typed whole ("bluetooth", "wallpaper", "dark mode") is as sure as its name's start:
             // the words are chosen by hand (8 Dec 2026; counted from a word's start, they came after files so named).
-            if (WholeWord(q, page.Words)) word = Math.Max(word, 85);
+            if (spaced.Contains(whole, StringComparison.OrdinalIgnoreCase)) word = Math.Max(word, 85);
             double best = Math.Max(name, word);
             bool loose = best == 0;
             if (loose) best = Math.Max(Math.Max(Match.Loose(q, en), Match.Loose(q, zh)), Match.Loose(q, words, inOrder: false));
