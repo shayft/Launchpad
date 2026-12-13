@@ -83,7 +83,7 @@ internal static unsafe class Websites
         if (t.Length < 3 || t.Any(char.IsWhiteSpace)) return null;
         if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return Uri.TryCreate(t, UriKind.Absolute, out Uri? uri) && uri.Host.Length > 0 && (uri.Host.Contains('.') || uri.IsLoopback) ? t : null;
-        int end = t.IndexOfAny(new[] { '/', '?', '#' });
+        int end = t.IndexOfAny(HostEnd);
         string host = end < 0 ? t : t[..end];
         int colon = host.LastIndexOf(':');
         if (colon >= 0)
@@ -148,7 +148,7 @@ internal static unsafe class Websites
     public static string HostOf(string text)
     {
         string t = Bare(text.Trim());
-        int end = t.IndexOfAny(new[] { '/', '?', '#' });
+        int end = t.IndexOfAny(HostEnd);
         return (end < 0 ? t : t[..end]).ToLowerInvariant();
     }
 
@@ -266,11 +266,13 @@ internal static unsafe class Websites
             into[key] = (was.Visits + visits, was.Typed + typed, was.Marked || marked);
         }
 
+        // Each address is read into this, not into a string of its own: thousands are read, and few are kept.
+        char[] chars = new char[1024];
         WithCopy(Path.Combine(profile, "History"), db => Db.Each(db, "select url, visit_count, typed_count from urls", row =>
         {
             long visits = Db.Int(row, 1), typed = Db.Int(row, 2);
             // An address counts only once typed (or bookmarked, below): most of the history's are never offered.
-            if (Split(Db.Text(row, 0), whole: typed > 0) is not { } u) return;
+            if (Split(Db.Chars(row, 0, ref chars), whole: typed > 0) is not { } u) return;
             Count(hosts, u.Host, visits, typed, false);
             if (u.Address != null) Count(addresses, u.Address, visits, typed, false);
         }));
@@ -315,13 +317,14 @@ internal static unsafe class Websites
     /// By hand rather than with Uri: thousands of addresses are read each time, and Uri made 16 MB of passing
     /// objects for this PC's history. <paramref name="whole"/> false skips the address (the site alone is wanted).
     /// </remarks>
-    private static (string Host, string? Address, bool Home)? Split(string url, bool whole = true)
+    private static (string Host, string? Address, bool Home)? Split(ReadOnlySpan<char> url, bool whole = true)
     {
         bool https = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         if (!https && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return null;
         int start = https ? 8 : 7;
-        int end = url.IndexOfAny(HostEnd, start);
-        ReadOnlySpan<char> host = end < 0 ? url.AsSpan(start) : url.AsSpan(start, end - start);
+        int end = url[start..].IndexOfAny(HostEnd);
+        if (end >= 0) end += start;
+        ReadOnlySpan<char> host = end < 0 ? url[start..] : url[start..end];
         int at = host.LastIndexOf('@');
         if (at >= 0) host = host[(at + 1)..];
         if (host.EndsWith(https ? ":443" : ":80", StringComparison.Ordinal)) host = host[..^(https ? 4 : 3)];
@@ -329,9 +332,11 @@ internal static unsafe class Websites
         if (host.IsEmpty || host[0] == ':') return null;
         string site = host.ToString().ToLowerInvariant();
         if (end < 0) return (site, null, true);
-        int hash = url.IndexOf('#', end);
-        ReadOnlySpan<char> rest = (hash < 0 ? url.AsSpan(end) : url.AsSpan(end, hash - end)).TrimEnd('/');
-        return rest.IsEmpty ? (site, null, true) : (site, whole ? site + rest.ToString() : null, false);
+        ReadOnlySpan<char> rest = url[end..];
+        int hash = rest.IndexOf('#');
+        if (hash >= 0) rest = rest[..hash];
+        rest = rest.TrimEnd('/');
+        return rest.IsEmpty ? (site, null, true) : (site, whole ? string.Concat(site, rest) : null, false);
     }
 
     private static readonly char[] HostEnd = { '/', '?', '#' };
@@ -345,11 +350,12 @@ internal static unsafe class Websites
         Dictionary<string, byte[]> found = new(StringComparer.Ordinal);
         HashSet<string> wanted = new(sites, StringComparer.Ordinal);
         Dictionary<string, (long Id, bool Home)> iconOf = new(StringComparer.Ordinal);
+        char[] chars = new char[1024];
         WithCopy(Path.Combine(profile, "Favicons"), db =>
         {
             Db.Each(db, "select page_url, icon_id from icon_mapping", row =>
             {
-                if (Split(Db.Text(row, 0), whole: false) is not { } u || !wanted.Contains(u.Host)) return;
+                if (Split(Db.Chars(row, 0, ref chars), whole: false) is not { } u || !wanted.Contains(u.Host)) return;
                 bool home = u.Home;
                 if (!iconOf.TryGetValue(u.Host, out var had) || home && !had.Home) iconOf[u.Host] = (Db.Int(row, 1), home);
             });
@@ -457,6 +463,16 @@ internal static unsafe class Websites
         {
             nint p = sqlite3_column_text(row, column);
             return p == 0 ? "" : Marshal.PtrToStringUTF8(p, sqlite3_column_bytes(row, column));
+        }
+
+        /// <summary>A column's text decoded into <paramref name="buffer"/>, made larger when it must be, rather than into a new string.</summary>
+        public static ReadOnlySpan<char> Chars(nint row, int column, ref char[] buffer)
+        {
+            nint p = sqlite3_column_text(row, column);
+            if (p == 0) return default;
+            int bytes = sqlite3_column_bytes(row, column);
+            if (buffer.Length < bytes) buffer = new char[bytes];
+            return buffer.AsSpan(0, Encoding.UTF8.GetChars(new ReadOnlySpan<byte>((void*)p, bytes), buffer));
         }
 
         public static long Int(nint row, int column) => sqlite3_column_int64(row, column);

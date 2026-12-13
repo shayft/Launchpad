@@ -19,7 +19,7 @@ public sealed record Hit(string Name, string Folder, bool IsFolder, DateTime Mod
 /// the queries go one after another on a thread of their own, which sleeps until there is
 /// something to ask.
 /// </summary>
-internal static class Everything
+internal static unsafe class Everything
 {
     private const int WmCopyData = 0x004A;
     private const uint Query2W = 18, IncRunCountW = 24, WmUser = 0x400, IpcIsDbLoaded = 401;
@@ -32,7 +32,9 @@ internal static class Everything
     private static WndProc? _proc;
     private static nint _window;
     private static uint _expected;
-    private static byte[]? _reply;
+    /// <summary>The answer to the query asked, read as it came (see <see cref="OnMessage"/>): null if it couldn't be read.</summary>
+    private static List<Hit>? _answer;
+    private static bool _answered;
     private static readonly nint[] WakeHandle = { Wake.SafeWaitHandle.DangerousGetHandle() };
 
     /// <summary>How long queries have waited for Everything's index to load, in milliseconds, since Launchpad started (for the log).</summary>
@@ -127,21 +129,27 @@ internal static class Everything
         Jobs.Add(() =>
         {
             nint everything = Window();
-            if (everything == 0) return;
-            byte[] text = Encoding.Unicode.GetBytes(path + "\0");
-            nint memory = Marshal.AllocHGlobal(text.Length);
-            try
-            {
-                Marshal.Copy(text, 0, memory, text.Length);
-                CopyData data = new() { Data = (nint)IncRunCountW, Size = text.Length, Pointer = memory };
-                SendMessageTimeout(everything, WmCopyData, _window, ref data, 2, 1000, out _);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(memory);
-            }
+            if (everything != 0) Send(everything, IncRunCountW, [], path);
         });
         Wake.Set();
+    }
+
+    /// <summary>
+    /// Hands Everything a request as its SDK lays it out: the numbers of its header, then the text with a closing null.
+    /// True when Everything took it. Windows copies it across while it is sent, so it can be on the stack.
+    /// </summary>
+    private static bool Send(nint everything, uint request, ReadOnlySpan<int> header, string text)
+    {
+        int size = header.Length * 4 + (text.Length + 1) * 2;
+        Span<byte> message = size <= 2048 ? stackalloc byte[size] : new byte[size];
+        MemoryMarshal.AsBytes(header).CopyTo(message);
+        Encoding.Unicode.GetBytes(text, message[(header.Length * 4)..]);
+        message[^2..].Clear();
+        fixed (byte* p = message)
+        {
+            CopyData data = new() { Data = (nint)request, Size = size, Pointer = (nint)p };
+            return SendMessageTimeout(everything, WmCopyData, _window, ref data, 2, 1000, out nint accepted) != 0 && accepted != 0;
+        }
     }
 
     /// <summary>Everything.exe, from where it was installed.</summary>
@@ -301,27 +309,14 @@ internal static class Everything
         // 2026). Hidden and system files are left out by Launchpad, for the rows it can show
         // (Ranker.SearchAsync). No sizes either: nothing reads them.
         uint flags = RequestName | RequestPath | RequestModified | RequestRunCount;
-        byte[] text = Encoding.Unicode.GetBytes(search + "\0");
-        int size = 28 + text.Length;
-        nint memory = Marshal.AllocHGlobal(size);
         uint id = ++_expected;
-        _reply = null;
-        try
-        {
-            int[] header = { (int)_window, (int)id, 0, 0, max, (int)flags, sort };
-            Marshal.Copy(header, 0, memory, header.Length);
-            Marshal.Copy(text, 0, memory + 28, text.Length);
-            CopyData data = new() { Data = (nint)Query2W, Size = size, Pointer = memory };
-            if (SendMessageTimeout(everything, WmCopyData, _window, ref data, 2, 1000, out nint accepted) == 0 || accepted == 0) return null;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(memory);
-        }
+        _answer = null;
+        _answered = false;
+        if (!Send(everything, Query2W, [(int)_window, (int)id, 0, 0, max, (int)flags, sort], search)) return null;
         // The wake-up for a newer search ends the wait as well; it is never lost, as the loop takes
         // every job there is before it sleeps.
         long deadline = Environment.TickCount64 + 8000;
-        while (_reply == null)
+        while (!_answered)
         {
             long left = deadline - Environment.TickCount64;
             if (left <= 0 || Stale())
@@ -333,49 +328,49 @@ internal static class Everything
             MsgWaitForMultipleObjects(1, WakeHandle, false, (uint)Math.Min(left, 100), 0x04FF);
             Pump();
         }
-        byte[] reply = _reply;
-        _reply = null;
-        return Parse(reply);
+        List<Hit>? answer = _answer;
+        _answer = null;
+        _answered = false;
+        return answer;
     }
 
+    /// <summary>
+    /// Everything's answer, read where Windows put it while Everything waits (a fraction of a millisecond), rather than
+    /// copied first: an answer is tens of kilobytes, hundreds for Show more.
+    /// </summary>
     private static nint OnMessage(nint window, uint message, nint wParam, nint lParam)
     {
+        CopyData* data = (CopyData*)lParam;
+        if (message != WmCopyData || data->Data != _expected || data->Size <= 0) return DefWindowProc(window, message, wParam, lParam);
         try
         {
-            if (message == WmCopyData)
-            {
-                CopyData data = Marshal.PtrToStructure<CopyData>(lParam);
-                if (data.Data == _expected && data.Size > 0)
-                {
-                    byte[] bytes = new byte[data.Size];
-                    Marshal.Copy(data.Pointer, bytes, 0, data.Size);
-                    _reply = bytes;
-                    return 1;
-                }
-            }
+            _answer = Parse(new ReadOnlySpan<byte>((void*)data->Pointer, data->Size));
         }
         catch (Exception e)
         {
-            // Out of a window procedure it would end the app (see Safe).
-            PersonalApps.Safe.Report(e, "everything");
+            // Out of a window procedure it would end the app; the search gets no answer, as when it isn't read.
+            PersonalApps.ThisApp.Log($"everything: {e}");
         }
-        return DefWindowProc(window, message, wParam, lParam);
+        _answered = true;
+        return 1;
     }
 
     /// <summary>How many Everything found in all for the last answer, more than it sent when they were over the most asked (for the tests).</summary>
     public static int LastTotal { get; private set; }
 
-    private static List<Hit> Parse(byte[] b)
+    private static readonly long LatestFileTime = DateTime.MaxValue.ToFileTimeUtc();
+
+    private static List<Hit> Parse(ReadOnlySpan<byte> b)
     {
-        LastTotal = (int)BitConverter.ToUInt32(b, 0);
-        uint count = BitConverter.ToUInt32(b, 4);
-        uint flags = BitConverter.ToUInt32(b, 12);
+        LastTotal = (int)BitConverter.ToUInt32(b);
+        uint count = BitConverter.ToUInt32(b[4..]);
+        uint flags = BitConverter.ToUInt32(b[12..]);
         List<Hit> hits = new((int)count);
         for (int i = 0; i < count; i++)
         {
             int at = 20 + i * 8;
-            uint itemFlags = BitConverter.ToUInt32(b, at);
-            int p = (int)BitConverter.ToUInt32(b, at + 4);
+            uint itemFlags = BitConverter.ToUInt32(b[at..]);
+            int p = (int)BitConverter.ToUInt32(b[(at + 4)..]);
             string name = "", folder = "";
             long modified = 0;
             int runs = 0;
@@ -384,23 +379,22 @@ internal static class Everything
             if ((flags & RequestFullPath) != 0) Text(b, ref p);
             if ((flags & RequestSize) != 0) p += 8;
             if ((flags & RequestCreated) != 0) p += 8;
-            if ((flags & RequestModified) != 0) { modified = BitConverter.ToInt64(b, p); p += 8; }
+            if ((flags & RequestModified) != 0) { modified = BitConverter.ToInt64(b[p..]); p += 8; }
             if ((flags & RequestAccessed) != 0) p += 8;
             if ((flags & RequestAttributes) != 0) p += 4;
             if ((flags & RequestFileList) != 0) Text(b, ref p);
-            if ((flags & RequestRunCount) != 0) { runs = (int)BitConverter.ToUInt32(b, p); p += 4; }
-            DateTime when = modified > 0 && modified < DateTime.MaxValue.ToFileTimeUtc() ? DateTime.FromFileTimeUtc(modified).ToLocalTime() : DateTime.MinValue;
+            if ((flags & RequestRunCount) != 0) { runs = (int)BitConverter.ToUInt32(b[p..]); p += 4; }
+            DateTime when = modified > 0 && modified < LatestFileTime ? DateTime.FromFileTimeUtc(modified).ToLocalTime() : DateTime.MinValue;
             hits.Add(new Hit(name, folder, (itemFlags & 1) != 0, when, runs));
         }
         return hits;
     }
 
-    private static string Text(byte[] b, ref int p)
+    private static string Text(ReadOnlySpan<byte> b, ref int p)
     {
-        int length = (int)BitConverter.ToUInt32(b, p);
-        p += 4;
-        string s = Encoding.Unicode.GetString(b, p, length * 2);
-        p += (length + 1) * 2;
+        int length = (int)BitConverter.ToUInt32(b[p..]);
+        string s = Encoding.Unicode.GetString(b.Slice(p + 4, length * 2));
+        p += 4 + (length + 1) * 2;
         return s;
     }
 

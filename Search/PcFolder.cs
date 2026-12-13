@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 
 namespace Launchpad.Search;
@@ -47,20 +48,13 @@ internal static partial class PcFolder
             RecurseSubdirectories = false,
             ReturnSpecialDirectories = false,
         };
-        List<PcEntry> list = new();
-        foreach (FileSystemInfo info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", options))
+        // Each item straight from what Windows lists, with no FileInfo or DirectoryInfo made for it on the way.
+        List<PcEntry> list = new FileSystemEnumerable<PcEntry>(folder, (ref FileSystemEntry e) => new PcEntry(e.FileName.ToString(), e.ToFullPath(),
+            e.IsDirectory, e.LastWriteTimeUtc.LocalDateTime, e.IsDirectory ? 0 : e.Length, e.CreationTimeUtc.LocalDateTime, Hidden: (e.Attributes & FileAttributes.Hidden) != 0), options)
         {
-            try
-            {
-                if (!Shows(info.Attributes, hidden)) continue;
-                list.Add(new PcEntry(info.Name, info.FullName, info is DirectoryInfo, info.LastWriteTime, info is FileInfo file ? file.Length : 0,
-                    info.CreationTime, Hidden: (info.Attributes & FileAttributes.Hidden) != 0));
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        if (list.Count > most) list = list.OrderByDescending(e => e.Modified).Take(most).ToList();
-        return list;
+            ShouldIncludePredicate = (ref FileSystemEntry e) => Shows(e.Attributes, hidden),
+        }.ToList();
+        return list.Count > most ? list.OrderByDescending(e => e.Modified).Take(most).ToList() : list;
     }
 
     /// <summary>
@@ -129,55 +123,58 @@ internal static partial class PcFolder
     /// </summary>
     public static List<PcRowData> Rows(IEnumerable<PcEntry> entries, PcSort by, bool descending, Func<PcEntry, string> type, PcGroup groupBy, DateTime now)
     {
-        List<PcEntry> list = entries.ToList();
-        Comparison<PcEntry> compare = by switch
-        {
-            PcSort.Date => (a, b) => a.Modified.CompareTo(b.Modified),
-            PcSort.Created => (a, b) => a.Created.CompareTo(b.Created),
-            PcSort.Type => (a, b) => Then(Logical(type(a), type(b)), a, b),
-            PcSort.Size => (a, b) => Then(a.Size.CompareTo(b.Size), a, b),
-            _ => (a, b) => Logical(a.Name, b.Name),
-        };
+        PcEntry[] items = entries.ToArray();
+        // Each item's type and group (a rank, its place among the groups, and a word key) worked out once: the sort below
+        // compares every item about twenty times. It sorts the items' places, so it can read them by place.
+        string[] types = by == PcSort.Type || groupBy == PcGroup.Type ? Array.ConvertAll(items, e => type(e)) : [];
         DayOfWeek first = FirstDayOfWeek();
-        // Each item's group as a rank (its place among the groups) and a word key.
-        (int Rank, string Key) GroupOf(PcEntry e) => groupBy switch
-        {
-            PcGroup.Date => (GroupRank(e.Modified, now, first), Groups[GroupRank(e.Modified, now, first)]),
-            PcGroup.Size => SizeGroup(e),
-            PcGroup.Name => NameGroup(e.Name),
-            PcGroup.Type => (0, "=" + type(e)),
-            _ => (0, ""),
-        };
         bool grouped = groupBy != PcGroup.None;
+        (int Rank, string Key)[] groups = new (int, string)[grouped ? items.Length : 0];
+        for (int i = 0; i < groups.Length; i++)
+            groups[i] = groupBy switch
+            {
+                PcGroup.Date => DateGroup(items[i].Modified),
+                PcGroup.Size => SizeGroup(items[i]),
+                PcGroup.Name => NameGroup(items[i].Name),
+                _ => (0, "=" + types[i]),
+            };
+        Comparison<int> compare = by switch
+        {
+            PcSort.Date => (a, b) => items[a].Modified.CompareTo(items[b].Modified),
+            PcSort.Created => (a, b) => items[a].Created.CompareTo(items[b].Created),
+            PcSort.Type => (a, b) => Then(Logical(types[a], types[b]), a, b),
+            PcSort.Size => (a, b) => Then(items[a].Size.CompareTo(items[b].Size), a, b),
+            _ => (a, b) => Logical(items[a].Name, items[b].Name),
+        };
         // A date group's rank counts from the newest; the others' from the smallest or A.
         bool newestFirst = groupBy == PcGroup.Date;
-        list.Sort((a, b) =>
+        int[] order = Enumerable.Range(0, items.Length).ToArray();
+        Array.Sort(order, (a, b) =>
         {
             if (grouped)
             {
-                (int ra, string ka) = GroupOf(a);
-                (int rb, string kb) = GroupOf(b);
-                int g = groupBy == PcGroup.Type ? Logical(ka, kb) : ra.CompareTo(rb);
+                int g = groupBy == PcGroup.Type ? Logical(groups[a].Key, groups[b].Key) : groups[a].Rank.CompareTo(groups[b].Rank);
                 if (newestFirst) g = -g;
                 if (g != 0) return descending ? -g : g;
             }
-            if (a.IsFolder != b.IsFolder) return a.IsFolder ? -1 : 1;
+            if (items[a].IsFolder != items[b].IsFolder) return items[a].IsFolder ? -1 : 1;
             return descending ? compare(b, a) : compare(a, b);
         });
-        List<PcRowData> rows = new(list.Count + 8);
+        List<PcRowData> rows = new(items.Length + 8);
         string? group = null;
-        foreach (PcEntry e in list)
+        foreach (int i in order)
         {
-            if (grouped && GroupOf(e).Key is var g && g != group)
-            {
-                rows.Add(new PcRowData(g, null));
-                group = g;
-            }
-            rows.Add(new PcRowData(null, e));
+            if (grouped && groups[i].Key != group) rows.Add(new PcRowData(group = groups[i].Key, null));
+            rows.Add(new PcRowData(null, items[i]));
         }
         return rows;
 
-        static int Then(int first, PcEntry a, PcEntry b) => first != 0 ? first : Logical(a.Name, b.Name);
+        int Then(int byFirst, int a, int b) => byFirst != 0 ? byFirst : Logical(items[a].Name, items[b].Name);
+        (int, string) DateGroup(DateTime t)
+        {
+            int rank = GroupRank(t, now, first);
+            return (rank, Groups[rank]);
+        }
     }
 
     /// <summary>
