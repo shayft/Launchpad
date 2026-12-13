@@ -283,7 +283,6 @@ internal sealed partial class PadWindow : Window
         _searchWord.Text = Strings.Get("Search");
         IsOpen = true;
         _hadFocus = false;
-        if (!Soaking && !fadingOut) FrameLog.Watch("open", 300, Handle);
         if (!fadingOut)
         {
             Motion2.Fade(_root, ClosedOpacity, 0);
@@ -489,7 +488,6 @@ internal sealed partial class PadWindow : Window
         if (above == 0) return;
         // HWND_TOPMOST, without moving, sizing or activating.
         SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
-        FrameLog.Event("the taskbar was above the Launchpad: put back under it");
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -559,7 +557,6 @@ internal sealed partial class PadWindow : Window
         _winKeys?.Stop();
         // Before the fade-out starts: the desktop shows through the Launchpad again.
         _backing.Hide();
-        FrameLog.Interrupt();
         _strip.Hide();
         _glass?.Show(false);
         // The display is kept awake until the fade-out has ended (below): stopped here, it slowed down during the
@@ -806,7 +803,7 @@ internal sealed partial class PadWindow : Window
             case 0x001A when wParam == 0x43:
                 DispatcherQueue.Post(() =>
                 {
-                    if (PadColors.Changed && !ThisApp.IsTestRun) FreshStart.WhenAtRest(DispatcherQueue, "fresh start: high contrast changed");
+                    if (PadColors.Changed && !ThisApp.IsTestRun) FreshStart.WhenAtRest(DispatcherQueue);
                 });
                 break;
             // Windows' colours changed, perhaps between light and dark: the finished icons follow the theme.
@@ -930,11 +927,7 @@ internal sealed partial class PadWindow : Window
             // HWND_TOPMOST, without moving, sizing or activating.
             SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
             // Noted only once it was settled there (see _topSettled): before the window was first shown, it never was.
-            if (_topSettled)
-            {
-                Steps.Note("always on top again");
-                FrameLog.Event("the window had lost always-on-top: put back");
-            }
+            if (_topSettled) Steps.Note("always on top again");
         }
         GetCursorPos(out PointInt32 pointer);
         DisplayArea area = DisplayArea.GetFromPoint(pointer, DisplayAreaFallback.Nearest);

@@ -38,9 +38,6 @@ internal static unsafe class Everything
     private static bool _answered;
     private static readonly nint[] WakeHandle = { Wake.SafeWaitHandle.DangerousGetHandle() };
 
-    /// <summary>How long queries have waited for Everything's index to load, in milliseconds, since Launchpad started (for the log).</summary>
-    public static long LoadingMs { get; private set; }
-
     public static bool IsRunning => Window() != 0;
 
     /// <summary>
@@ -295,13 +292,8 @@ internal static unsafe class Everything
             if (loaded != 0 || Environment.TickCount64 - began > 120_000) break;
             MsgWaitForMultipleObjects(1, WakeHandle, false, 50, 0x04FF);
             Pump();
-            if (Stale())
-            {
-                LoadingMs += Environment.TickCount64 - began;
-                return new();
-            }
+            if (Stale()) return new();
         }
-        LoadingMs += Environment.TickCount64 - began;
         // No attributes: Everything doesn't index them unless told to, so it read each result's from the
         // disk, up to 800 per keystroke, about half the time of a new word (measured 24 Nov
         // 2026). Hidden and system files are left out by Launchpad, for the rows it can show

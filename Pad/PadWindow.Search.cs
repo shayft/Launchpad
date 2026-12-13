@@ -380,7 +380,6 @@ internal sealed partial class PadWindow
         ShowResults(true);
         ShowLocal(text);
         _lastLocalMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (_lastLocalMs > 100) FrameLog.Search($"the Launchpad items took {_lastLocalMs:0} ms");
         Pc.Ask(text);
     }
 

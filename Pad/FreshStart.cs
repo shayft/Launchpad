@@ -50,11 +50,11 @@ internal static class FreshStart
         TimeSpan running = DateTime.Now - me.StartTime;
         if (running < NotBefore || pad.ScreenOff || SinceInput() < Untouched || SomethingFullScreen()) return;
         _timer?.Stop();
-        Restart($"fresh start at {held / 1_000_000} MB{(Safe.Errors > 0 ? ", after an error" : "")}");
+        Restart();
     }
 
     /// <summary>Starts a new copy that waits for this one to end, then quits. False when the new copy couldn't be started.</summary>
-    private static bool Restart(string why)
+    private static bool Restart()
     {
         try
         {
@@ -76,7 +76,6 @@ internal static class FreshStart
             ThisApp.Log($"fresh start: {e.Message}");
             return false;
         }
-        FrameLog.Event(why);
         App.Quit();
         return true;
     }
@@ -87,7 +86,7 @@ internal static class FreshStart
     /// Starts again as soon as the Launchpad and Settings are closed, whatever the hour or the memory: for a
     /// change every color depends on, such as Windows' high contrast turned on or off (see PadColors).
     /// </summary>
-    public static void WhenAtRest(Microsoft.UI.Dispatching.DispatcherQueue queue, string why)
+    public static void WhenAtRest(Microsoft.UI.Dispatching.DispatcherQueue queue)
     {
         if (_soon != null) return;
         _soon = queue.CreateTimer();
@@ -96,7 +95,7 @@ internal static class FreshStart
         {
             if (App.Pad is not { AtRest: true } || App.Busy) return;
             timer.Stop();
-            if (!Restart(why)) _soon = null;
+            if (!Restart()) _soon = null;
         });
         _soon.Start();
     }

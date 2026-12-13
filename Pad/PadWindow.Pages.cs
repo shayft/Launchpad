@@ -465,7 +465,6 @@ internal sealed partial class PadWindow
         _trackerBusy = true;
         _trackerInteracting = true;
         _trackerToPages = false;
-        FrameLog.Interrupt();
         // The fingers took the tracker off its course after the pages.
         _trackerAlong = false;
         _glide = null;
@@ -717,7 +716,6 @@ internal sealed partial class PadWindow
         _slideSlope = start;
         _slideSkip = skip;
         _slideStartMs = NowMs;
-        if (!Soaking) FrameLog.Watch(fromMotion ? "swipe settle" : "page turn", (int)(seconds * 1000 * (1 - skip)), Handle);
         CompositionScopedBatch batch = _compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
         _view.StartAnimation("X", shown);
         if (skip > 0 && _view.TryGetAnimationController("X") is { } playing) playing.Progress = (float)skip;
@@ -776,7 +774,6 @@ internal sealed partial class PadWindow
         float at = (float)(ShownPos() * _m.W);
         int startPage = Math.Clamp((int)Math.Round(at / _m.W), 0, LastPage);
         int id = ++_slideId;
-        FrameLog.Interrupt();
         _held = true;
         _following = false;
         _slideShown = false;

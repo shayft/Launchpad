@@ -212,7 +212,6 @@ internal sealed partial class PadWindow
             _openedIcon.ShowPlate(false, turned ? 80 : 0);
         }
         else ms = Motion2.Rise(_folderPanel, _folderPanelRect, turned);
-        if (!Soaking) FrameLog.Watch("folder open", ms, Handle);
         ShowPageBehind(false, ms);
         if (!turned) Motion2.Fade(_folderNameRow, 0, 0);
         Motion2.Fade(_folderNameRow, 1, ms, slowing: true);
@@ -270,7 +269,6 @@ internal sealed partial class PadWindow
         _openedIcon?.ShowPlate(true, ms / 2, ms / 2);
         _openedIcon = null;
         if (!animate) Gone();
-        else if (!Soaking) FrameLog.Watch("folder close", ms, Handle);
 
         void Gone()
         {

@@ -1,5 +1,4 @@
 using Launchpad.Model;
-using Launchpad.Pad;
 using Microsoft.UI.Dispatching;
 using PersonalApps;
 
@@ -20,8 +19,8 @@ internal sealed class PcQuery
     private readonly bool _bar;
     private DispatcherQueueTimer? _timer;
     private string _text = "";
-    /// <summary>When the text changed (milliseconds since Windows started), and how long Everything had loaded by then: for the log.</summary>
-    private long _askedAt, _loadingBefore;
+    /// <summary>When the text changed (milliseconds since Windows started): a busy Everything is asked again for 30 s from then.</summary>
+    private long _askedAt;
 
     /// <param name="above">What the caller already shows above, left out of the rows.</param>
     /// <param name="name">Who asks, for the log.</param>
@@ -51,9 +50,7 @@ internal sealed class PcQuery
     /// <summary>The text changed: This PC is asked for it.</summary>
     public void Ask(string text)
     {
-        LogGivenUp();
         _askedAt = Environment.TickCount64;
-        _loadingBefore = Everything.LoadingMs;
         Queue(text, 0);
     }
 
@@ -63,20 +60,10 @@ internal sealed class PcQuery
     /// <summary>The search went away: whatever is on its way is dropped.</summary>
     public void Stop()
     {
-        LogGivenUp();
         Version++;
         Running = false;
         _timer?.Stop();
     }
-
-    /// <summary>For the log: the text changed, or the search went, while This PC had kept Gu waiting.</summary>
-    private void LogGivenUp()
-    {
-        if (Running && Environment.TickCount64 - _askedAt > 1000) Log("given up after");
-    }
-
-    private void Log(string what) =>
-        FrameLog.Search($"{_name} {what} {Environment.TickCount64 - _askedAt} ms, Everything loading for {Everything.LoadingMs - _loadingBefore} of them{(Everything.IsRunning ? "" : ", not running")}");
 
     private void Queue(string text, int ms)
     {
@@ -119,7 +106,6 @@ internal sealed class PcQuery
                     return;
                 }
                 Running = false;
-                Log("not answered after");
                 Answered?.Invoke(Everything.ExePath() == null ? "NotInstalled" : "NotRunning", null);
                 return;
             }
@@ -138,11 +124,9 @@ internal sealed class PcQuery
             Running = false;
             if (found == null)
             {
-                Log("not answered after");
                 Answered?.Invoke(Everything.Refused ? "NotAnswering" : "NotRunning", null);
                 return;
             }
-            if (Environment.TickCount64 - _askedAt > 500) Log("answered after");
             Answered?.Invoke("", found);
         }
         catch (Exception e)
