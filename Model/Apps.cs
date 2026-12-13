@@ -99,10 +99,15 @@ internal sealed record AppEntry(string Parsing, string Name, string? Target)
     public bool? Admin { get; init; }
 }
 
-internal static class Apps
+internal static partial class Apps
 {
-    /// <summary>Words of names left out, matched as whole words, plural too ("help" and "Manuals", not "Helper"; 4 Dec 2026).</summary>
-    private static readonly string[] SkipWords = { "readme", "read me", "help", "帮助", "documentation", "manual", "website", "web site", "license", "release notes", "changelog" };
+    /// <summary>
+    /// Words of names left out, matched as whole words, plural too ("help" and "Manuals", not "Helper"; 4 Dec 2026), in a
+    /// name in lower case; and 帮助 anywhere (see <see cref="Wanted"/>).
+    /// </summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<![\p{L}\p{N}])(?:readme|read me|help|documentation|manual|website|web site|license|release notes|changelog)s?(?![\p{L}\p{N}])")]
+    private static partial System.Text.RegularExpressions.Regex SkipWords();
+
     private static readonly string[] UninstallWords = { "uninstall", "卸载" };
     private static readonly string[] SkipEndings = { ".url", ".txt", ".chm", ".htm", ".html", ".pdf", ".rtf", ".md", ".ini", ".log", ".hlp", ".xml" };
 
@@ -178,8 +183,10 @@ internal static class Apps
     /// Whether a shortcut's arguments name a file or folder: a drive or network path, an environment
     /// variable, or a name with a script's or document's extension.
     /// </summary>
-    internal static bool NamesFile(string arguments) =>
-        System.Text.RegularExpressions.Regex.IsMatch(arguments, @"[A-Za-z]:\\|\\\\|%\w+%|\.(bat|cmd|ps1|psm1|dll|py|pyw|js|vbs|msc|cpl|exe|lnk|ahk|jar|txt|html?|xml|json)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    internal static bool NamesFile(string arguments) => FileArgument().IsMatch(arguments);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[A-Za-z]:\\|\\\\|%\w+%|\.(bat|cmd|ps1|psm1|dll|py|pyw|js|vbs|msc|cpl|exe|lnk|ahk|jar|txt|html?|xml|json)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex FileArgument();
 
     /// <summary>
     /// Store apps' command names by package family: Windows keeps one small file for each, named as typed
@@ -240,15 +247,12 @@ internal static class Apps
         string file = Path.GetFileName(path).ToLowerInvariant();
         if (!file.EndsWith(".exe", StringComparison.Ordinal)) return false;
         string stem = file[..^4];
-        return System.Text.RegularExpressions.Regex.IsMatch(stem, @"^unins\d*$") || stem.EndsWith("uninst", StringComparison.Ordinal)
+        return Unins().IsMatch(stem) || stem.EndsWith("uninst", StringComparison.Ordinal)
             || stem.EndsWith("uninstall", StringComparison.Ordinal) || stem.EndsWith("uninstaller", StringComparison.Ordinal);
     }
 
-    private static bool HasWord(string lower, string word) =>
-        word.Any(NameKeyIsChinese) ? lower.Contains(word, StringComparison.Ordinal)
-            : System.Text.RegularExpressions.Regex.IsMatch(lower, $@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(word)}s?(?![\p{{L}}\p{{N}}])");
-
-    private static bool NameKeyIsChinese(char c) => Launchpad.Search.NameKey.IsChinese(c);
+    [System.Text.RegularExpressions.GeneratedRegex(@"^unins\d*$")]
+    private static partial System.Text.RegularExpressions.Regex Unins();
 
     internal static bool Wanted(string name, string parsing, string? target)
     {
@@ -259,7 +263,7 @@ internal static class Apps
         if (SkipEndings.Any(ending.EndsWith)) return false;
         if (IsUninstallerFile(target ?? parsing)) return false;
         // Store apps are real apps whatever they are called ("Get Help" is one).
-        if (!store && SkipWords.Any(w => HasWord(lower, w))) return false;
+        if (!store && (SkipWords().IsMatch(lower) || lower.Contains("帮助", StringComparison.Ordinal))) return false;
         if (lower == "launchpad") return false;
         return true;
     }

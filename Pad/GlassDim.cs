@@ -67,11 +67,13 @@ internal static class GlassDim
     {
         int count = bgra.Length / 4;
         if (count == 0) return First;
+        // Each value's light worked out once, not with Math.Pow for every pixel.
+        Span<double> linear = stackalloc double[256];
+        for (int v = 0; v < 256; v++) linear[v] = Linear(v * keeps);
         double[] light = new double[count];
         for (int i = 0; i < count; i++)
-            light[i] = 0.2126 * Linear(bgra[i * 4 + 2] * keeps) + 0.7152 * Linear(bgra[i * 4 + 1] * keeps) + 0.0722 * Linear(bgra[i * 4] * keeps);
-        Array.Sort(light);
-        double bright = light[Math.Min(count - 1, (int)(count * 0.95))];
+            light[i] = 0.2126 * linear[bgra[i * 4 + 2]] + 0.7152 * linear[bgra[i * 4 + 1]] + 0.0722 * linear[bgra[i * 4]];
+        double bright = Launchpad.Model.Wallpaper.Nth<double>(light, Math.Min(count - 1, (int)(count * 0.95)));
         // White on it at 4.5:1: 1.05 / (L + 0.05) >= 4.5.
         const double most = 1.05 / 4.5 - 0.05;
         if (bright <= most) return 0;

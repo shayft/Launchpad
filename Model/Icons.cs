@@ -71,8 +71,20 @@ internal static class Icons
             PersonalApps.ThisApp.Log($"icon index: {e.Message}");
         }
         // Light Store logos from before their tile colour was read are made again, and so is a picture left
-        // empty (written as the power went, before saves were flushed to the disk).
-        _index = _index.Where(pair => new FileInfo(pair.Value.File) is { Exists: true, Length: > 0 } && (pair.Value.Kind != IconKind.Light || pair.Value.Format >= 2))
+        // empty (written as the power went, before saves were flushed to the disk). The pictures' sizes come from
+        // one listing of the folder, not a look at the disk for each of them (10 ms on the window thread at every
+        // start); one elsewhere, from a data folder that was moved, is looked at itself.
+        Dictionary<string, long> sizes = new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (FileInfo file in new DirectoryInfo(_folder).EnumerateFiles()) sizes[Path.Combine(_folder, file.Name)] = file.Length;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+        long SizeOf(string file) => sizes.TryGetValue(file, out long size) ? size
+            : !string.Equals(Path.GetDirectoryName(file), _folder, StringComparison.OrdinalIgnoreCase) && new FileInfo(file) is { Exists: true } other ? other.Length : 0;
+        _index = _index.Where(pair => SizeOf(pair.Value.File) > 0 && (pair.Value.Kind != IconKind.Light || pair.Value.Format >= 2))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
         Directory.CreateDirectory(OwnFolder);
     }
@@ -97,8 +109,11 @@ internal static class Icons
     public static string? KeepOwn(string file)
     {
         if (FromShell(file, 256, thumbnail: true) is not { } picture) return null;
-        byte[] size = BitConverter.GetBytes(picture.Width).Concat(BitConverter.GetBytes(picture.Height)).ToArray();
-        string name = Convert.ToHexString(SHA1.HashData(size.Concat(picture.Pixels).ToArray()))[..20] + ".png";
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        hash.AppendData(BitConverter.GetBytes(picture.Width));
+        hash.AppendData(BitConverter.GetBytes(picture.Height));
+        hash.AppendData(picture.Pixels);
+        string name = Convert.ToHexString(hash.GetHashAndReset())[..20] + ".png";
         string copy = Path.Combine(OwnFolder, name);
         if (!System.IO.File.Exists(copy)) Png.Write(copy, picture);
         return OwnPrefix + name;
