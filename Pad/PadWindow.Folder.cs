@@ -344,12 +344,7 @@ internal sealed partial class PadWindow
                 _folderTiles[id] = tile;
                 _folderCanvas.Children.Add(tile);
             }
-            string look = $"{_m.Icon}|{_m.Text}|{_folderCellW}|{_m.CellH}|{_board.Settings.Icons}|{AppIcons.Key}|{item.Name}|{item.Icon?.File}|{_board.LookKey(item.Id)}|{_board.IsNew(item.Id)}";
-            if (tile.Tag as string != look)
-            {
-                tile.Build(_board, item, _folderCellW, _m.CellH, _m.Icon, Math.Min(_m.LabelW, _folderCellW - 8), Plain, _m.Scale, text: _m.Text);
-                tile.Tag = look;
-            }
+            tile.Build(_board, item, _folderCellW, _m.CellH, _m.Icon, Math.Min(_m.LabelW, _folderCellW - 8), Plain, _m.Scale, text: _m.Text);
             int local = s - _folderPage * perPage;
             double x = left + local % cols * _folderCellW, y = local / cols * _m.CellH;
             if (animate && !fresh && tile.Visibility == Visibility.Visible)
@@ -615,8 +610,6 @@ internal sealed partial class PadWindow
         {
             _board.SetName(id, box.Text);
             _board.Save();
-            if (_tiles.TryGetValue(id, out Tile? tile)) tile.Tag = null;
-            if (_folderTiles.TryGetValue(id, out Tile? inner)) inner.Tag = null;
             PlaceTiles(animate: false);
             if (_openFolder != null) LayoutFolder();
         }

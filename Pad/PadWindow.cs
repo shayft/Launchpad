@@ -1140,25 +1140,21 @@ internal sealed partial class PadWindow : Window
         _searchBox.Margin = new Thickness(0, m.SearchTop + (m.SearchRow - SearchHeight) / 2, 0, 0);
         _dots.Margin = new Thickness(0, m.DotsTop - 4, 0, 0);
         LayoutResults();
-        if (resized) foreach (Tile tile in _tiles.Values) tile.Tag = null;
         PlaceTiles(animate && !resized);
         if (_openFolder != null) LayoutFolder();
     }
+
+    /// <summary>The items <see cref="PlaceTiles"/> found on the pages, kept for the next time.</summary>
+    private readonly HashSet<string> _placed = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Every item on the pages gets a tile in its cell; tiles that moved slide there when <paramref name="animate"/>.</summary>
     private void PlaceTiles(bool animate)
     {
         List<List<string>> pages = _board.Layout.Pages;
         int count = pages.Count + (_drag?.ExtraPage == true ? 1 : 0);
-        // The page each tile is on, so one that moves to another page slides over from there (9 Dec 2026).
-        Dictionary<Tile, int> pageOf = new();
-        if (animate)
-            for (int q = 0; q < _pages.Count; q++)
-                foreach (UIElement child in _pages[q].Children)
-                    if (child is Tile t) pageOf[t] = q;
         while (_pages.Count < count)
         {
-            Canvas canvas = new() { Background = new SolidColorBrush(Colors.Transparent) };
+            Canvas canvas = new() { Background = PadBrushes.Clear };
             _pages.Add(canvas);
             _pagesHost.Children.Add(canvas);
             FollowTracker(canvas, _pages.Count - 1);
@@ -1175,27 +1171,27 @@ internal sealed partial class PadWindow : Window
             canvas.Width = _m.W;
             canvas.Height = _m.H;
         }
-        HashSet<string> shown = new(StringComparer.OrdinalIgnoreCase);
+        _placed.Clear();
         for (int p = 0; p < count; p++)
         {
-            List<string> ids = p < pages.Count ? pages[p] : new List<string>();
-            List<string?> slots = SlotsFor(p, ids);
+            List<string?> slots = SlotsFor(p, p < pages.Count ? pages[p] : new List<string>());
             for (int s = 0; s < slots.Count; s++)
             {
                 if (slots[s] is not { } id || _board.Get(id) is not { } item) continue;
-                shown.Add(id);
+                _placed.Add(id);
                 Tile tile = TileFor(item);
-                Point at = _m.Cell(s);
+                Point at = _m.Cell(s), was = tile.At;
                 bool visible = s < _m.Capacity;
-                double oldX = Canvas.GetLeft(tile), oldY = Canvas.GetTop(tile);
-                if (tile.Parent != _pages[p])
+                if (tile.Page != _pages[p])
                 {
-                    (tile.Parent as Panel)?.Children.Remove(tile);
+                    Canvas? from = tile.Page;
+                    from?.Children.Remove(tile);
                     _pages[p].Children.Add(tile);
+                    tile.Page = _pages[p];
                     // Moved forward to fill a place, or pushed on, across pages: it doesn't fly across the screen from one
                     // page to the other (Gu, 11 Dec 2026: an icon flew from under the grid to the top right corner). Onto
                     // the page shown it fades in where it goes; leaving it, it is simply gone.
-                    if (animate && visible && p == _page && pageOf.ContainsKey(tile)) Motion2.Appear(tile);
+                    if (animate && visible && p == _page && from != null) Motion2.Appear(tile);
                 }
                 else if (animate)
                 {
@@ -1205,19 +1201,23 @@ internal sealed partial class PadWindow : Window
                     {
                         if (p == _page) Motion2.Appear(tile);
                     }
-                    else if (oldX != at.X || oldY != at.Y) Motion2.SlideFrom(tile, new Vector2((float)(oldX - at.X), (float)(oldY - at.Y)), further: true);
+                    else if (was != at) Motion2.SlideFrom(tile, new Vector2((float)(was.X - at.X), (float)(was.Y - at.Y)), further: true);
                 }
-                Canvas.SetLeft(tile, at.X);
-                Canvas.SetTop(tile, at.Y);
+                if (was != at)
+                {
+                    Canvas.SetLeft(tile, at.X);
+                    Canvas.SetTop(tile, at.Y);
+                    tile.At = at;
+                }
                 tile.Opacity = visible ? (item.Missing ? 0.4 : 1) : 0;
             }
         }
-        foreach (string id in _tiles.Keys.Where(id => !shown.Contains(id)).ToList())
-        {
-            Tile gone = _tiles[id];
-            (gone.Parent as Panel)?.Children.Remove(gone);
-            _tiles.Remove(id);
-        }
+        foreach ((string id, Tile gone) in _tiles)
+            if (!_placed.Contains(id))
+            {
+                gone.Page?.Children.Remove(gone);
+                _tiles.Remove(id);
+            }
         if (_page > LastPage) _page = LastPage;
         UpdateDots();
         // A slide or a swipe in progress keeps going; otherwise the strip sits on the current page (the window's width may have changed).
@@ -1238,18 +1238,9 @@ internal sealed partial class PadWindow : Window
             };
             _tiles[item.Id] = tile;
         }
-        // Built again only when its size or look changed.
-        string look = $"{_m.Icon}|{_m.CellW}|{_m.CellH}|{_board.Settings.Icons}|{AppIcons.Key}|{item.Name}|{item.Icon?.File}|{_board.LookKey(item.Id)}|{item.Missing}|{_board.IsNew(item.Id)}|{FolderLook(item)}";
-        if (tile.Tag as string != look)
-        {
-            tile.Build(_board, item, _m.CellW, _m.CellH, _m.Icon, _m.LabelW, Plain, _m.Scale, text: _m.Text);
-            tile.Tag = look;
-        }
+        tile.Build(_board, item, _m.CellW, _m.CellH, _m.Icon, _m.LabelW, Plain, _m.Scale, text: _m.Text);
         return tile;
     }
-
-    private string FolderLook(Item item) =>
-        item.Kind == ItemKind.Folder ? string.Join(",", (_board.Folder(item.Id)?.Items ?? new()).Take(Plates.InFolderIcon).Select(id => id + _board.Get(id)?.Icon?.File + _board.LookKey(id))) : "";
 
     private bool Plain => _board.Settings.Icons == "plain";
 
@@ -1259,8 +1250,8 @@ internal sealed partial class PadWindow : Window
     /// <summary>Redraws every tile, after the icon style or the grid changed.</summary>
     public void RefreshTiles()
     {
-        foreach (Tile tile in _tiles.Values) tile.Tag = null;
-        foreach (Tile tile in _folderTiles.Values) tile.Tag = null;
+        foreach (Tile tile in _tiles.Values) tile.DrawAgain();
+        foreach (Tile tile in _folderTiles.Values) tile.DrawAgain();
         _m = default;
         Relayout();
     }

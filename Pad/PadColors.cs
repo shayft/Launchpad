@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.ViewManagement;
 
@@ -80,4 +81,17 @@ internal static class PadColors
 
     /// <summary>Selected letters in a text box: a clear blue, white letters on it at about 5:1; Windows' own in high contrast.</summary>
     public static Color TextSelection => High ? Sys(UIElementType.Highlight) : Color.FromArgb(255, 0x2F, 0x6F, 0xD6);
+}
+
+/// <summary>
+/// The brushes every tile, page and dot shares, one of each rather than one per tile. Made on the window's
+/// thread when a tile first needs them, so touch them nowhere else.
+/// </summary>
+internal static class PadBrushes
+{
+    /// <summary>See-through, but it takes clicks.</summary>
+    public static readonly SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
+    public static readonly SolidColorBrush Text = new(PadColors.Text), Muted = new(PadColors.Muted), Selected = new(PadColors.Selected), NewDot = new(PadColors.NewDot);
+    /// <summary>A folder's icon, and the plate behind an icon about to become one; an icon not built yet.</summary>
+    public static readonly SolidColorBrush Frost = new(Plates.White(0.5)), Empty = new(Plates.White(0.16));
 }

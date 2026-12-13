@@ -1,5 +1,4 @@
 using Launchpad.Model;
-using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -8,6 +7,7 @@ using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -19,19 +19,19 @@ internal static class Plates
     private static readonly Dictionary<string, BitmapImage> Pictures = new();
 
     /// <summary>The pictures asked for while an icon is being made, folders' small icons included (see <see cref="Make"/>).</summary>
-    private static List<string>? _making;
+    private static readonly List<string> Making = new();
 
     public static Color Rgb(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
     public static Color White(double alpha) => Color.FromArgb((byte)(alpha * 255), 255, 255, 255);
 
     /// <summary>The trimmed PNG, decoded at the size it is shown and shared by every place that shows it.</summary>
-    public static BitmapImage Picture(string file, int pixels)
+    private static BitmapImage Picture(string file, int pixels)
     {
         // Rounded up to steps of 16 px, so a small change in size doesn't decode the file again.
         int step = Math.Max(16, (pixels + 15) / 16 * 16);
         string key = file + "|" + step;
-        _making?.Add(key);
+        Making.Add(key);
         if (!Pictures.TryGetValue(key, out BitmapImage? image))
         {
             image = new BitmapImage { DecodePixelWidth = step, DecodePixelType = DecodePixelType.Physical, UriSource = new Uri(file) };
@@ -51,9 +51,10 @@ internal static class Plates
     public static int Keep(IEnumerable<string> used)
     {
         HashSet<string> keep = new(used);
-        List<string> gone = Pictures.Keys.Where(k => !keep.Contains(k)).ToList();
-        foreach (string key in gone) Pictures.Remove(key);
-        return gone.Count;
+        int gone = 0;
+        foreach (string key in Pictures.Keys)
+            if (!keep.Contains(key) && Pictures.Remove(key)) gone++;
+        return gone;
     }
 
     /// <summary>The pictures the icon made last by <see cref="Make"/> on this thread shows, for whoever keeps it (see <see cref="Keep"/>).</summary>
@@ -67,18 +68,36 @@ internal static class Plates
     /// </summary>
     public static FrameworkElement Make(Board board, Item item, double size, bool plain, double scale, double? decodeAs = null)
     {
-        List<string>? outer = _making;
-        List<string> keys = _making = new();
+        Making.Clear();
         try
         {
             return MakeOne(board, item, size, plain, scale, decodeAs);
         }
         finally
         {
-            _making = outer;
-            outer?.AddRange(keys);
-            LastKeys = keys.ToArray();
+            LastKeys = Making.ToArray();
         }
+    }
+
+    /// <summary>What a folder's icon shows (see <see cref="Folder"/>), so its tile knows to draw again; "" for anything else.</summary>
+    public static string FolderKey(Board board, Item item)
+    {
+        if (item.Kind != ItemKind.Folder) return "";
+        // Written straight into one pooled buffer: only the key itself is made.
+        DefaultInterpolatedStringHandler key = new(0, 0);
+        int n = 0;
+        foreach (string id in board.Folder(item.Id)?.Items ?? [])
+        {
+            if (n == InFolderIcon) break;
+            if (board.Get(id) is not { } child) continue;
+            key.AppendFormatted(id);
+            key.AppendFormatted(child.Icon?.File);
+            key.AppendFormatted(board.LookKey(id));
+            key.AppendFormatted(board.HasOwnPicture(id));
+            key.AppendLiteral(",");
+            n++;
+        }
+        return key.ToStringAndClear();
     }
 
     private static FrameworkElement MakeOne(Board board, Item item, double size, bool plain, double scale, double? decodeAs)
@@ -103,9 +122,9 @@ internal static class Plates
         if (icon == null)
         {
             // Not built yet, or nothing to show: an empty frosted plate keeps the grid even.
-            Border empty = new() { Width = size, Height = size, CornerRadius = new CornerRadius(radius), Background = new SolidColorBrush(White(0.16)) };
+            Border empty = new() { Width = size, Height = size, CornerRadius = new CornerRadius(radius), Background = PadBrushes.Empty };
             if (item.Kind == ItemKind.Url)
-                empty.Child = new FontIcon { Glyph = "", FontSize = size * 0.42, Foreground = new SolidColorBrush(PadColors.Text) };
+                empty.Child = new FontIcon { Glyph = "", FontSize = size * 0.42, Foreground = PadBrushes.Text };
             return empty;
         }
         int largest = Math.Max(icon.Width, icon.Height);
@@ -198,7 +217,7 @@ internal static class Plates
         {
             if (n == InFolderIcon) break;
             if (board.Get(id) is not { } child) continue;
-            FrameworkElement small = Make(board, child, mini, plain, scale, miniDecode);
+            FrameworkElement small = MakeOne(board, child, mini, plain, scale, miniDecode);
             Canvas.SetLeft(small, first + n % 3 * pitch);
             Canvas.SetTop(small, first + n / 3 * pitch);
             items.Children.Add(small);
@@ -209,7 +228,7 @@ internal static class Plates
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size * 0.225),
-            Background = new SolidColorBrush(White(0.5)),
+            Background = PadBrushes.Frost,
             Child = items,
         };
     }
@@ -228,12 +247,12 @@ internal sealed partial class Tile : Grid
     public TileText Text { get; private set; } = TileText.Usual;
 
     public string Id { get; }
-    public Grid Block { get; } = new() { Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    public Grid Block { get; } = new() { Background = PadBrushes.Clear, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     public Grid PlateHost { get; } = new() { HorizontalAlignment = HorizontalAlignment.Center };
     public TextBlock Label { get; } = new()
     {
         FontSize = LabelSize,
-        Foreground = new SolidColorBrush(PadColors.Text),
+        Foreground = PadBrushes.Text,
         TextAlignment = TextAlignment.Center,
         TextWrapping = TextWrapping.NoWrap,
         TextTrimming = TextTrimming.CharacterEllipsis,
@@ -262,6 +281,19 @@ internal sealed partial class Tile : Grid
     private TextBlock? _sub;
     private readonly StackPanel _stack = new() { HorizontalAlignment = HorizontalAlignment.Center };
     private double _icon;
+
+    /// <summary>
+    /// Everything <see cref="Build"/> and the icon it draws read: a tile is drawn again only when this changes. Every
+    /// change of the layout asks each tile, so it is plain values, compared without making text (14 Dec 2026).
+    /// </summary>
+    private readonly record struct Drawn(double CellW, double CellH, double Icon, double LabelW, bool Plain, double Scale, string? FolderName,
+        double? DecodeAs, TileText Text, bool Dark, string Name, string? File, string Look, bool Own, bool Missing, bool New, string Folder);
+
+    private Drawn? _drawn;
+
+    /// <summary>The page the grid put the tile on and its place there, kept here so a layout that moves nothing needn't ask WinUI where each tile is.</summary>
+    public Canvas? Page;
+    public Point At;
 
     public Tile(string id)
     {
@@ -327,10 +359,15 @@ internal sealed partial class Tile : Grid
         if (_sub != null) Motion2.Fade(_sub, on ? 1 : 0, 120, exit: !on);
     }
 
-    /// <summary>Lays the tile out for a cell of this size and draws its icon.</summary>
+    /// <summary>Lays the tile out for a cell of this size and draws its icon, unless nothing it shows has changed since the last time.</summary>
     public void Build(Board board, Item item, double cellWidth, double cellHeight, double icon, double labelWidth, bool plain, double scale, string? folderName = null, double? decodeAs = null, TileText? text = null)
     {
-        TileText t = Text = text ?? TileText.Usual;
+        TileText t = text ?? TileText.Usual;
+        Drawn drawn = new(cellWidth, cellHeight, icon, labelWidth, plain, scale, folderName, decodeAs, t, AppIcons.Dark, item.Name, item.Icon?.File,
+            board.LookKey(item.Id), board.HasOwnPicture(item.Id), item.Missing, board.IsNew(item.Id), Plates.FolderKey(board, item));
+        if (drawn == _drawn) return;
+        _drawn = drawn;
+        Text = t;
         Width = cellWidth;
         Height = cellHeight;
         _icon = icon;
@@ -355,7 +392,7 @@ internal sealed partial class Tile : Grid
         Label.Margin = new Thickness(0, t.Gap, 0, 0);
         if (folderName != null && _sub == null)
         {
-            _sub = new TextBlock { Foreground = new SolidColorBrush(PadColors.Muted), TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center };
+            _sub = new TextBlock { Foreground = PadBrushes.Muted, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center };
             _stack.Children.Add(_sub);
         }
         if (_sub != null)
@@ -378,8 +415,8 @@ internal sealed partial class Tile : Grid
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Block, item.Name);
     }
 
-    /// <summary>macOS's blue, as it shows on a dark background.</summary>
-    private static readonly SolidColorBrush NewDot = new(PadColors.NewDot);
+    /// <summary>The next <see cref="Build"/> draws the tile again, though nothing it reads has changed: its icon was built anew in the same file.</summary>
+    public void DrawAgain() => _drawn = null;
 
     /// <summary>The name, after a blue dot while the app is new, as on macOS; centred and cut short together.</summary>
     private void ShowName(string name, bool isNew)
@@ -390,7 +427,7 @@ internal sealed partial class Tile : Grid
             return;
         }
         Label.Inlines.Clear();
-        Label.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "\u25CF ", Foreground = NewDot });
+        Label.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "\u25CF ", Foreground = PadBrushes.NewDot });
         Label.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = name });
     }
 
@@ -415,7 +452,7 @@ internal sealed partial class Tile : Grid
                 // Over the hover highlight, under the icon and the name.
                 Block.Children.Insert(1, _highlight);
             }
-            _highlight.Background = value ? new SolidColorBrush(PadColors.Selected) : null;
+            _highlight.Background = value ? PadBrushes.Selected : null;
         }
     }
 
@@ -424,7 +461,7 @@ internal sealed partial class Tile : Grid
     {
         if (on && _target == null)
         {
-            _target = new Border { Background = new SolidColorBrush(Plates.White(0.5)), IsHitTestVisible = false };
+            _target = new Border { Background = PadBrushes.Frost, IsHitTestVisible = false };
             SizeTarget();
             PlateHost.Children.Insert(0, _target);
             ElementCompositionPreview.GetElementVisual(_target).Opacity = 0;

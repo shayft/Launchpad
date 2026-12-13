@@ -1,4 +1,3 @@
-using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.Interactions;
 using Microsoft.UI.Dispatching;
@@ -61,6 +60,9 @@ internal sealed partial class PadWindow
     /// </summary>
     private CompositionPropertySet _latch = null!;
     private ExpressionAnimation _follow = null!, _copySlide = null!, _copyTracker = null!;
+    /// <summary>Motions that are the same every time, made once (see <see cref="SetUpPages"/>).</summary>
+    private ScalarKeyFrameAnimation _hold = null!, _unlatch = null!, _press = null!;
+    private Vector3KeyFrameAnimation _probe = null!;
     private bool _following = true;
     /// <summary>Counts slides, so a finished one that has since been replaced is ignored.</summary>
     private int _slideId;
@@ -268,6 +270,32 @@ internal sealed partial class PadWindow
         _copyTracker = _compositor.CreateExpressionAnimation("tracker.Position.X");
         _copyTracker.SetReferenceParameter("tracker", _tracker);
         _view.StartAnimation("X", _follow);
+        // Holds a property at the value it has when it starts. (A keyframe that is an expression is worked out again on
+        // every frame; "this.StartingValue" is fixed at the start.)
+        _hold = _compositor.CreateScalarKeyFrameAnimation();
+        _hold.InsertExpressionKeyFrame(0f, "this.StartingValue");
+        _hold.InsertExpressionKeyFrame(1f, "this.StartingValue");
+        _hold.Duration = TimeSpan.FromMilliseconds(100);
+        // The difference between the frozen copies fading out (see Follow).
+        _unlatch = _compositor.CreateScalarKeyFrameAnimation();
+        _unlatch.InsertKeyFrame(0f, 1f);
+        _unlatch.InsertKeyFrame(1f, 0f, _compositor.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1f)));
+        _unlatch.Duration = TimeSpan.FromMilliseconds(150);
+        // A press holding the pages (see HoldPages): "this.StartingValue" is where they are in the frame the hold starts,
+        // and the keyframes, being expressions, show the drag as it changes.
+        const string place = "Clamp(this.StartingValue + latch.D, latch.Lo, latch.Hi)";
+        _press = _compositor.CreateScalarKeyFrameAnimation();
+        _press.InsertExpressionKeyFrame(0f, place, _compositor.CreateLinearEasingFunction());
+        _press.InsertExpressionKeyFrame(1f, place, _compositor.CreateLinearEasingFunction());
+        _press.SetReferenceParameter("latch", _latch);
+        _press.Duration = TimeSpan.FromHours(1);
+        // The tracker sent to where a press holds the pages, to report it.
+        _probe = _compositor.CreateVector3KeyFrameAnimation();
+        _probe.InsertExpressionKeyFrame(0f, "Vector3(view.X - latch.D, 0, 0)");
+        _probe.InsertExpressionKeyFrame(1f, "Vector3(view.X - latch.D, 0, 0)");
+        _probe.SetReferenceParameter("view", _view);
+        _probe.SetReferenceParameter("latch", _latch);
+        _probe.Duration = TimeSpan.FromMilliseconds(34);
         _root.PointerWheelChanged += OnWheel;
     }
 
@@ -310,8 +338,8 @@ internal sealed partial class PadWindow
         // First frame: freeze the copies of the slide and of the tracker (or let them go).
         if (blend)
         {
-            _latch.StartAnimation("S", Hold());
-            _latch.StartAnimation("T", Hold());
+            _latch.StartAnimation("S", _hold);
+            _latch.StartAnimation("T", _hold);
         }
         else
         {
@@ -322,14 +350,7 @@ internal sealed partial class PadWindow
         AfterFrames(1, () =>
         {
             if (id != _slideId) return;
-            if (blend)
-            {
-                ScalarKeyFrameAnimation fade = _compositor.CreateScalarKeyFrameAnimation();
-                fade.InsertKeyFrame(0f, 1f);
-                fade.InsertKeyFrame(1f, 0f, _compositor.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1f)));
-                fade.Duration = TimeSpan.FromMilliseconds(150);
-                _latch.StartAnimation("E", fade);
-            }
+            if (blend) _latch.StartAnimation("E", _unlatch);
             else
             {
                 _latch.StopAnimation("E");
@@ -337,16 +358,6 @@ internal sealed partial class PadWindow
             }
             _view.StartAnimation("X", _follow);
         });
-    }
-
-    /// <summary>Holds a property at the value it has when this starts. (A keyframe that is an expression is worked out again on every frame; "this.StartingValue" is fixed at the start.)</summary>
-    private ScalarKeyFrameAnimation Hold()
-    {
-        ScalarKeyFrameAnimation hold = _compositor.CreateScalarKeyFrameAnimation();
-        hold.InsertExpressionKeyFrame(0f, "this.StartingValue");
-        hold.InsertExpressionKeyFrame(1f, "this.StartingValue");
-        hold.Duration = TimeSpan.FromMilliseconds(100);
-        return hold;
     }
 
     /// <summary>Once a slide has finished on screen and the tracker has arrived too, the pages show the tracker again.</summary>
@@ -785,28 +796,14 @@ internal sealed partial class PadWindow
         _probeRequest = -1;
         SetHeldBounds(startPage);
         _latch.InsertScalar("D", 0);
-        // "this.StartingValue" is where the pages are in the frame the hold starts; a keyframe made
-        // from an expression is worked out again on every frame, so the drag shows as it changes.
-        const string place = "Clamp(this.StartingValue + latch.D, latch.Lo, latch.Hi)";
-        ScalarKeyFrameAnimation held = _compositor.CreateScalarKeyFrameAnimation();
-        held.InsertExpressionKeyFrame(0f, place, _compositor.CreateLinearEasingFunction());
-        held.InsertExpressionKeyFrame(1f, place, _compositor.CreateLinearEasingFunction());
-        held.SetReferenceParameter("latch", _latch);
-        held.Duration = TimeSpan.FromHours(1);
-        _view.StartAnimation("X", held);
+        _view.StartAnimation("X", _press);
         StartCopies(id, () =>
         {
             if (!_held || _heldExact) return;
             // Mid-motion, Launchpad only estimated the place: the tracker is sent there (it holds
             // the place exactly, as long as the drag hasn't reached a bound) and reports it.
-            Vector3KeyFrameAnimation probe = _compositor.CreateVector3KeyFrameAnimation();
-            probe.InsertExpressionKeyFrame(0f, "Vector3(view.X - latch.D, 0, 0)");
-            probe.InsertExpressionKeyFrame(1f, "Vector3(view.X - latch.D, 0, 0)");
-            probe.SetReferenceParameter("view", _view);
-            probe.SetReferenceParameter("latch", _latch);
-            probe.Duration = TimeSpan.FromMilliseconds(34);
             _trackerAlong = false;
-            _probeRequest = _tracker.TryUpdatePositionWithAnimation(probe);
+            _probeRequest = _tracker.TryUpdatePositionWithAnimation(_probe);
         });
         return startPage;
     }
@@ -871,8 +868,8 @@ internal sealed partial class PadWindow
         {
             int index = _dots.Children.Count;
             // An 8 px dot inside a larger target, so it is easy to click.
-            Grid target = new() { Width = 20, Height = 20, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
-            target.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(PadColors.Text) });
+            Grid target = new() { Width = 20, Height = 20, Background = PadBrushes.Clear, Tag = "solid" };
+            target.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = PadBrushes.Text });
             target.PointerPressed += (_, e) =>
             {
                 e.Handled = true;
@@ -1003,7 +1000,8 @@ internal sealed partial class PadWindow
         }
         long now = NowMs;
         s.Samples.Add((now, p.X));
-        s.Samples.RemoveAll(x => now - x.Ms > 100);
+        // The last 100 ms, oldest first.
+        while (now - s.Samples[0].Ms > 100) s.Samples.RemoveAt(0);
         // The pointer moving left brings the next page.
         s.Offset = -dx;
         DragHeld(s.Offset);
@@ -1023,9 +1021,11 @@ internal sealed partial class PadWindow
             return;
         }
         long now = NowMs;
-        List<(long Ms, double X)> recent = s.Samples.Where(x => now - x.Ms <= 80).ToList();
-        // The strip's speed in pages per second; the pointer moving left brings the next page.
-        double pointer = recent.Count >= 2 && recent[^1].Ms > recent[0].Ms ? (recent[^1].X - recent[0].X) / (recent[^1].Ms - recent[0].Ms) : 0;
+        List<(long Ms, double X)> samples = s.Samples;
+        // The pointer's speed over its last 80 ms, and from it the strip's in pages per second; the pointer moving left brings the next page.
+        int first = 0;
+        while (first < samples.Count && now - samples[first].Ms > 80) first++;
+        double pointer = samples.Count - first >= 2 && samples[^1].Ms > samples[first].Ms ? (samples[^1].X - samples[first].X) / (samples[^1].Ms - samples[first].Ms) : 0;
         double speed = -pointer * 1000 / _m.W;
         // The settle carries on from where the pointer last put the pages, as if they had kept going since.
         // (A longer wait means the pointer had stopped before letting go.)

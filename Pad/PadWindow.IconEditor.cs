@@ -411,8 +411,6 @@ internal sealed partial class PadWindow
         _board.SetName(_editId, wanted);
         _board.Save();
         _editName.Text = item.Name;
-        foreach (Tile? tile in new[] { _tiles.GetValueOrDefault(_editId), _folderTiles.GetValueOrDefault(_editId), _resultTiles.GetValueOrDefault(_editId) })
-            if (tile != null) tile.Tag = null;
         PlaceTiles(animate: false);
         if (_openFolder != null) LayoutFolder();
     }

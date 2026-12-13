@@ -24,8 +24,21 @@ internal readonly record struct Curve(float X1, float Y1, float X2, float Y2)
     /// <summary>A panel going back into its icon: it leaves at once and lands softly.</summary>
     public static readonly Curve Landing = new(0.3f, 0f, 0.2f, 1f);
 
-    public CompositionEasingFunction Easing(Compositor c) =>
-        this == Even ? c.CreateLinearEasingFunction() : c.CreateCubicBezierEasingFunction(new Vector2(X1, Y1), new Vector2(X2, Y2));
+    /// <summary>Each curve's easing, made once: any number of animations can share one (14 Dec 2026, a new one for every motion before).</summary>
+    private static readonly Dictionary<Curve, CompositionEasingFunction> Made = new();
+    private static Compositor? _madeBy;
+
+    public CompositionEasingFunction Easing(Compositor c)
+    {
+        if (c != _madeBy)
+        {
+            Made.Clear();
+            _madeBy = c;
+        }
+        if (!Made.TryGetValue(this, out CompositionEasingFunction? easing))
+            Made[this] = easing = this == Even ? c.CreateLinearEasingFunction() : c.CreateCubicBezierEasingFunction(new Vector2(X1, Y1), new Vector2(X2, Y2));
+        return easing;
+    }
 
     /// <summary>How far along the motion is (0 to 1) at this share of its time (0 to 1).</summary>
     public float At(float time)
@@ -152,11 +165,12 @@ internal static class Motion2
         return motions[what] = new Going(from, to, ms, delay, curve);
     }
 
-    /// <summary>Runs <paramref name="done"/> once what <paramref name="play"/> started has finished, unless another motion has taken over that property by then.</summary>
-    private static void Then(object thing, Visual visual, What what, Func<Going?> play, Action done)
+    /// <summary>Gathers the motions started from now on, for <see cref="Then"/>.</summary>
+    private static CompositionScopedBatch Batch(Visual visual) => visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+    /// <summary>Runs <paramref name="done"/> once the motions started since <paramref name="batch"/> was made have finished, unless another motion has taken over from <paramref name="going"/> by then.</summary>
+    private static void Then(CompositionScopedBatch batch, object thing, What what, Going? going, Action done)
     {
-        CompositionScopedBatch batch = visual.Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
-        Going? going = play();
         batch.End();
         if (going == null) done();
         else
@@ -229,10 +243,9 @@ internal static class Motion2
     private static void Fade(object thing, float to, int ms, Curve curve, int delay, Action? done)
     {
         Visual visual = VisualOf(thing);
-        Vector3 from = Now(thing, visual, What.Opacity);
-        Going? Start() => Play(thing, visual, What.Opacity, from, new Vector3(to), ms, curve, delay);
-        if (done == null) Start();
-        else Then(thing, visual, What.Opacity, Start, done);
+        CompositionScopedBatch? batch = done != null ? Batch(visual) : null;
+        Going? going = Play(thing, visual, What.Opacity, Now(thing, visual, What.Opacity), new Vector3(to), ms, curve, delay);
+        if (batch != null) Then(batch, thing, What.Opacity, going, done!);
     }
 
     /// <summary>
@@ -291,12 +304,10 @@ internal static class Motion2
         int ms = TimeLeft(FolderCloseMs, size, small, Vector3.One);
         // Seen until it is over a third of the way.
         int seen = ms * 35 / 100;
-        Then(element, visual, What.Opacity, () =>
-        {
-            Play(element, visual, What.Scale, size, small, ms, Curve.Landing);
-            Play(element, visual, What.Place, from, offset, ms, Curve.Landing);
-            return Play(element, visual, What.Opacity, shown, Vector3.Zero, ms - seen, Curve.Even, seen);
-        }, done);
+        CompositionScopedBatch batch = Batch(visual);
+        Play(element, visual, What.Scale, size, small, ms, Curve.Landing);
+        Play(element, visual, What.Place, from, offset, ms, Curve.Landing);
+        Then(batch, element, What.Opacity, Play(element, visual, What.Opacity, shown, Vector3.Zero, ms - seen, Curve.Even, seen), done);
         return ms;
     }
 
@@ -318,11 +329,9 @@ internal static class Motion2
     {
         Visual visual = Panel(element, place);
         Vector3 size = Now(element, visual, What.Scale), shown = Now(element, visual, What.Opacity);
-        Then(element, visual, What.Opacity, () =>
-        {
-            Play(element, visual, What.Scale, size, Size(size.X * PanelAway), 150, Curve.Leaving);
-            return Play(element, visual, What.Opacity, shown, Vector3.Zero, 150, Curve.Even);
-        }, done);
+        CompositionScopedBatch batch = Batch(visual);
+        Play(element, visual, What.Scale, size, Size(size.X * PanelAway), 150, Curve.Leaving);
+        Then(batch, element, What.Opacity, Play(element, visual, What.Opacity, shown, Vector3.Zero, 150, Curve.Even), done);
         return 150;
     }
 

@@ -411,14 +411,8 @@ internal sealed partial class PadWindow
             string? folderId = _board.FolderOf(item.Id);
             string? folderName = folderId != null ? _board.Folder(folderId)?.Name : null;
             Tile tile = ResultTile(item.Id);
-            // Built again only when its size or look changed. Decoded at the grid's size, so the
-            // result shares the grid's picture instead of keeping a smaller copy of its own.
-            string look = $"{cellW}|{cellH}|{icon}|{_m.Icon}|{ResultText}|{_board.Settings.Icons}|{AppIcons.Key}|{item.Name}|{item.Icon?.File}|{_board.LookKey(item.Id)}|{item.Missing}|{_board.IsNew(item.Id)}|{folderName}|{FolderLook(item)}";
-            if (tile.Tag as string != look)
-            {
-                tile.Build(_board, item, cellW, cellH, icon, cellW - 12, Plain, _m.Scale, folderName, decodeAs: _m.Icon, text: ResultText);
-                tile.Tag = look;
-            }
+            // Decoded at the grid's size, so the result shares the grid's picture instead of keeping a smaller copy of its own.
+            tile.Build(_board, item, cellW, cellH, icon, cellW - 12, Plain, _m.Scale, folderName, decodeAs: _m.Icon, text: ResultText);
             _localRowPanels[Math.Min(1, index / _tilesPerRow)].Children.Add(tile);
             Item target = item;
             _tileEntries.Add(new TileEntry(tile, ctrl =>
