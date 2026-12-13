@@ -676,9 +676,7 @@ internal static partial class FileOps
                             // whole path, so it goes back under its own name and Redo finds it there; a move into the
                             // folder alone would keep the new name.
                             bool sameName = string.Equals(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase);
-                            any |= c.Kind == "rename"
-                                ? Run(owner, FoRename, new[] { a }, b, FofAllowUndo)
-                                : Run(owner, FoMove, new[] { a }, sameName ? Path.GetDirectoryName(b) : b, FofAllowUndo | FofNoConfirmMkdir);
+                            any |= Run(owner, FoMove, new[] { a }, sameName ? Path.GetDirectoryName(b) : b, FofAllowUndo | FofNoConfirmMkdir);
                         }
                         return any;
                     case "new":

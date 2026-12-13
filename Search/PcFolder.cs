@@ -281,8 +281,11 @@ internal static partial class PcFolder
     /// <summary>Names compared as Explorer compares them: numbers by their value, so "2" comes before "10".</summary>
     public static int Logical(string a, string b) => StrCmpLogicalW(a, b);
 
-    /// <summary>A date and time in Windows' own short format, as Explorer writes them ("2026/12/10 0:07").</summary>
-    public static unsafe string When(DateTime t)
+    /// <summary>
+    /// A date and time in Windows' own short format, as Explorer writes them ("2026/12/10 0:07"); <paramref name="full"/>,
+    /// as Windows' Properties write them: the long date and the time with seconds.
+    /// </summary>
+    public static unsafe string When(DateTime t, bool full = false)
     {
         SystemTime s = new()
         {
@@ -290,10 +293,11 @@ internal static partial class PcFolder
             Hour = (ushort)t.Hour, Minute = (ushort)t.Minute, Second = (ushort)t.Second,
         };
         char* buffer = stackalloc char[128];
-        int date = GetDateFormatEx(null, 1 /* DATE_SHORTDATE */, &s, null, buffer, 128, null);
+        // DATE_LONGDATE or DATE_SHORTDATE; TIME_NOSECONDS when short.
+        int date = GetDateFormatEx(null, full ? 2u : 1u, &s, null, buffer, 128, null);
         string day = date > 1 ? new string(buffer, 0, date - 1) : t.ToString("yyyy-MM-dd");
-        int time = GetTimeFormatEx(null, 2 /* TIME_NOSECONDS */, &s, null, buffer, 128);
-        return time > 1 ? day + " " + new string(buffer, 0, time - 1) : day + t.ToString(" HH:mm");
+        int time = GetTimeFormatEx(null, full ? 0u : 2u, &s, null, buffer, 128);
+        return time > 1 ? day + (full ? ", " : " ") + new string(buffer, 0, time - 1) : day + t.ToString(full ? ", HH:mm:ss" : " HH:mm");
     }
 
     /// <summary>A size as Explorer's Size column writes it: kilobytes, rounded up ("1 KB", "5,120 KB"). Empty for a folder.</summary>

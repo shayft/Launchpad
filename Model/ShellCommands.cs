@@ -169,9 +169,9 @@ internal static partial class ShellCommands
                 IAssocHandler h = (IAssocHandler)Com.Wrap(handlerPtr);
                 try
                 {
-                    string? name = h.GetName(out nint n) >= 0 ? Take(n) : null;
-                    string? shown = h.GetUIName(out nint u) >= 0 ? Take(u) : null;
-                    string? icon = h.GetIconLocation(out nint i, out int _) >= 0 ? Take(i) : null;
+                    string? name = h.GetName(out nint n) >= 0 ? Native.TakeString(n) : null;
+                    string? shown = h.GetUIName(out nint u) >= 0 ? Native.TakeString(u) : null;
+                    string? icon = h.GetIconLocation(out nint i, out int _) >= 0 ? Native.TakeString(i) : null;
                     if (name != null && shown != null && !list.Any(x => x.Shown == shown)) list.Add(new Handler(name, shown, icon));
                 }
                 finally
@@ -199,7 +199,7 @@ internal static partial class ShellCommands
                 IAssocHandler h = (IAssocHandler)Com.Wrap(handlerPtr);
                 try
                 {
-                    if (h.GetName(out nint n) < 0 || Take(n) != handlerName) continue;
+                    if (h.GetName(out nint n) < 0 || Native.TakeString(n) != handlerName) continue;
                     nint data = DataObject(paths);
                     if (data == 0) return false;
                     try
@@ -339,14 +339,6 @@ internal static partial class ShellCommands
         {
             foreach (nint l in lists) if (l != 0) Marshal.FreeCoTaskMem(l);
         }
-    }
-
-    private static string? Take(nint p)
-    {
-        if (p == 0) return null;
-        string s = Marshal.PtrToStringUni(p) ?? "";
-        Marshal.FreeCoTaskMem(p);
-        return s;
     }
 
     [GeneratedComInterface, Guid("973810ae-9599-4b88-9e4d-6ee98c9552da")]

@@ -357,8 +357,7 @@ internal static class Icons
         {
             Native.PropertyKey key = new() { Fmtid = fmtid, Pid = pid };
             if (item.GetString(ref key, out nint p) != 0 || p == 0) return null;
-            string s = Marshal.PtrToStringUni(p) ?? "";
-            Marshal.FreeCoTaskMem(p);
+            string s = TakeString(p) ?? "";
             // Explorer's own text has invisible direction marks around the numbers.
             return new string(s.Where(c => c is not ('‎' or '‏' or '‪' or '‬')).ToArray());
         }

@@ -11,7 +11,6 @@ namespace Launchpad.Model;
 internal static partial class FilePicker
 {
     private const uint NoDereferenceLinks = 0x00100000, ForceFileSystem = 0x40, FileMustExist = 0x1000;
-    private const uint FileSystemPath = 0x80058000;
 
     /// <summary>The dialog's usual size on this laptop (1440 x 900 pixels at 175%), in units: where it is centred.</summary>
     private const int UsualWidth = 823, UsualHeight = 514;
@@ -32,7 +31,7 @@ internal static partial class FilePicker
             Native.IShellItem item = (Native.IShellItem)Com.Wrap(pointer);
             try
             {
-                return item.GetDisplayName(FileSystemPath, out nint p) == 0 ? TakeString(p) : null;
+                return item.GetDisplayName(Native.SigdnFileSysPath, out nint p) == 0 ? Native.TakeString(p) : null;
             }
             finally
             {
@@ -122,13 +121,6 @@ internal static partial class FilePicker
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enable);
-
-    private static string? TakeString(nint p)
-    {
-        string? s = Marshal.PtrToStringUni(p);
-        Marshal.FreeCoTaskMem(p);
-        return s;
-    }
 
     /// <summary>IFileOpenDialog, as far as GetResult; the methods after it aren't called, so aren't listed.</summary>
     [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16), Guid("d57c7288-d4ad-4768-be02-9d969532d960")]

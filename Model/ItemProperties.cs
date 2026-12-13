@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
@@ -63,14 +64,17 @@ internal static partial class ItemProperties
             long cluster = Cluster(folder);
             try
             {
-                foreach (FileSystemInfo info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }))
+                // Each item's size (-1 for a folder) straight from what Windows lists: a folder of tens of thousands of files
+                // made a FileInfo and its path for each (11 MB passing for System32).
+                foreach (long length in new FileSystemEnumerable<long>(folder, (ref FileSystemEntry e) => e.IsDirectory ? -1 : e.Length,
+                    new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }))
                 {
                     if (stop.IsCancellationRequested) return (bytes, onDisk, files, subfolders);
-                    if (info is FileInfo f)
+                    if (length >= 0)
                     {
                         files++;
-                        bytes += f.Length;
-                        onDisk += (f.Length + cluster - 1) / cluster * cluster;
+                        bytes += length;
+                        onDisk += (length + cluster - 1) / cluster * cluster;
                     }
                     else subfolders++;
                     // As Windows' counts up while it reads, five times a second.
@@ -132,20 +136,7 @@ internal static partial class ItemProperties
     public static bool Unblock(string path) => DeleteFileW(path + Zone);
 
     /// <summary>A date and time as Windows' Properties write them: the long date and the time with seconds.</summary>
-    public static unsafe string LongWhen(DateTime t)
-    {
-        if (t == default) return "";
-        SystemTime s = new()
-        {
-            Year = (ushort)t.Year, Month = (ushort)t.Month, Day = (ushort)t.Day, DayOfWeek = (ushort)t.DayOfWeek,
-            Hour = (ushort)t.Hour, Minute = (ushort)t.Minute, Second = (ushort)t.Second,
-        };
-        char* buffer = stackalloc char[128];
-        int date = GetDateFormatEx(null, 2 /* DATE_LONGDATE */, &s, null, buffer, 128, null);
-        string day = date > 1 ? new string(buffer, 0, date - 1) : t.ToString("yyyy-MM-dd");
-        int time = GetTimeFormatEx(null, 0, &s, null, buffer, 128);
-        return time > 1 ? day + ", " + new string(buffer, 0, time - 1) : day + t.ToString(", HH:mm:ss");
-    }
+    public static string LongWhen(DateTime t) => t == default ? "" : Search.PcFolder.When(t, full: true);
 
     /// <summary>A size as Windows' Properties write it: "1.23 KB (1,264 bytes)".</summary>
     public static string LongBytes(long size, string bytesWord) =>
@@ -167,15 +158,14 @@ internal static partial class ItemProperties
     {
         List<Detail> lines = new();
         Guid iid = Native.IidShellItem2;
-        if (SHCreateItemFromParsingName(path, 0, ref iid, out nint pointer) != 0) return lines;
+        if (Native.SHCreateItemFromParsingName(path, 0, ref iid, out nint pointer) != 0) return lines;
         Native.IShellItem2 item = (Native.IShellItem2)Com.Wrap(pointer);
         nint value = Marshal.AllocCoTaskMem(32);
         try
         {
             Native.PropertyKey listKey = FullDetails;
             if (item.GetString(ref listKey, out nint listText) != 0 || listText == 0) return lines;
-            string list = Marshal.PtrToStringUni(listText) ?? "";
-            Marshal.FreeCoTaskMem(listText);
+            string list = Native.TakeString(listText) ?? "";
             if (list.StartsWith("prop:", StringComparison.OrdinalIgnoreCase)) list = list[5..];
             Detail? heading = null;
             foreach (string raw in list.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -193,11 +183,7 @@ internal static partial class ItemProperties
                 for (int i = 0; i < 32; i++) Marshal.WriteByte(value, i, 0);
                 if (item.GetProperty(ref key, value) != 0) continue;
                 string shown = "";
-                if (PSFormatForDisplayAlloc(ref key, value, 0, out nint text) == 0 && text != 0)
-                {
-                    shown = Marshal.PtrToStringUni(text) ?? "";
-                    Marshal.FreeCoTaskMem(text);
-                }
+                if (PSFormatForDisplayAlloc(ref key, value, 0, out nint text) == 0 && text != 0) shown = Native.TakeString(text) ?? "";
                 PropVariantClear(value);
                 // Windows' own text has invisible direction marks around numbers.
                 shown = new string(shown.Where(c => c is not ('‎' or '‏' or '‪' or '‬')).ToArray()).Trim();
@@ -230,10 +216,7 @@ internal static partial class ItemProperties
         IPropertyDescription description = (IPropertyDescription)Com.Wrap(pointer);
         try
         {
-            if (description.GetDisplayName(out nint text) != 0 || text == 0) return null;
-            string name = Marshal.PtrToStringUni(text) ?? "";
-            Marshal.FreeCoTaskMem(text);
-            return name;
+            return description.GetDisplayName(out nint text) != 0 || text == 0 ? null : Native.TakeString(text) ?? "";
         }
         finally
         {
@@ -249,15 +232,6 @@ internal static partial class ItemProperties
         [PreserveSig] int GetPropertyType(out ushort type);
         [PreserveSig] int GetDisplayName(out nint name);
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SystemTime
-    {
-        public ushort Year, Month, DayOfWeek, Day, Hour, Minute, Second, Milliseconds;
-    }
-
-    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial int SHCreateItemFromParsingName(string path, nint bindContext, ref Guid iid, out nint item);
 
     [LibraryImport("propsys.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int PSGetPropertyKeyFromName(string name, out Native.PropertyKey key);
@@ -288,9 +262,4 @@ internal static partial class ItemProperties
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DeleteFileW(string path);
 
-    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial int GetDateFormatEx(string? locale, uint flags, SystemTime* time, string? format, char* buffer, int length, string? calendar);
-
-    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    private static unsafe partial int GetTimeFormatEx(string? locale, uint flags, SystemTime* time, string? format, char* buffer, int length);
 }
