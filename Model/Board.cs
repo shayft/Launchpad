@@ -709,19 +709,32 @@ internal sealed class Board
             return targetId;
         }
         if (Find(targetId).Page < 0) return null;
-        int number = 1;
-        while (Layout.Folders.ContainsKey($"folder:{number}")) number++;
-        string id = $"folder:{number}";
+        // Numbered before the item is lifted: a folder it leaves may give way, and its number isn't taken again.
+        string id = FreeFolderId();
         Lift(droppedId);
         (int page, int index) = Find(targetId);
-        Layout.Folders[id] = new FolderData { Name = PersonalApps.Strings.Get("Folder"), Items = new List<string> { targetId, droppedId } };
+        MakeFolder(id, [targetId, droppedId]);
         Layout.Pages[page][index] = id;
+        Normalize();
+        return id;
+    }
+
+    /// <summary>The first folder number not in use.</summary>
+    private string FreeFolderId()
+    {
+        int number = 1;
+        while (Layout.Folders.ContainsKey($"folder:{number}")) number++;
+        return $"folder:{number}";
+    }
+
+    /// <summary>A folder called "Folder" holding these items, with its own item; placing it is the caller's.</summary>
+    private void MakeFolder(string id, List<string> items)
+    {
+        Layout.Folders[id] = new FolderData { Name = PersonalApps.Strings.Get("Folder"), Items = items };
         Item folder = new() { Id = id, Kind = ItemKind.Folder };
         Items[id] = folder;
         Rename(folder);
         DoneNaming();
-        Normalize();
-        return id;
     }
 
     /// <summary>
@@ -760,14 +773,8 @@ internal sealed class Board
     /// <summary>A folder with nothing in it yet, at the end of a page, from the empty-space menu.</summary>
     public string NewFolder(int page)
     {
-        int number = 1;
-        while (Layout.Folders.ContainsKey($"folder:{number}")) number++;
-        string id = $"folder:{number}";
-        Layout.Folders[id] = new FolderData { Name = PersonalApps.Strings.Get("Folder") };
-        Item folder = new() { Id = id, Kind = ItemKind.Folder };
-        Items[id] = folder;
-        Rename(folder);
-        DoneNaming();
+        string id = FreeFolderId();
+        MakeFolder(id, []);
         Insert(Math.Min(page, Layout.Pages.Count - 1), Capacity, id);
         return id;
     }
@@ -1001,7 +1008,6 @@ internal sealed class Board
 
     public void RaiseChanged() => Changed?.Invoke();
 
-    /// <summary>Names are read: the pinyin dictionary can go until the next one.</summary>
     /// <summary>Names were given: the pinyin dictionary goes, and apps get their other names again (a rename can add Windows' own as one).</summary>
     private void DoneNaming()
     {

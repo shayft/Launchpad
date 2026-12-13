@@ -74,12 +74,23 @@ internal static partial class OtherNames
         if (names.Count == 0 && words == null && technical.Count == 0) return null;
         return new Extra
         {
-            Names = names.Select(n => NameKey.WithPinyin(n, Pinyin)).ToArray(),
-            Words = words == null ? null : NameKey.WithPinyin(words, Pinyin),
+            Names = names.Select(Listed).ToArray(),
+            Words = words == null ? null : Listed(words),
             Technical = technical.Select(t => t.ToLowerInvariant()).ToArray(),
-            TechnicalKeys = technical.Select(t => NameKey.Of(t, false, pinyin: false)).ToArray(),
+            TechnicalKeys = technical.Select(Technical).ToArray(),
         };
     }
+
+    /// <summary>
+    /// Each other name's key, made once and shared: the names are given again after every read of the Apps folder, rename
+    /// and new folder, and are nearly always the same ones (0.3 ms and 280 KB on the window thread each time, made anew).
+    /// Names are given on the window thread only.
+    /// </summary>
+    private static readonly Dictionary<string, NameKey> ListedKeys = new(), TechnicalKeys = new();
+
+    private static NameKey Listed(string name) => ListedKeys.TryGetValue(name, out NameKey? key) ? key : ListedKeys[name] = NameKey.WithPinyin(name, Pinyin);
+
+    private static NameKey Technical(string name) => TechnicalKeys.TryGetValue(name, out NameKey? key) ? key : TechnicalKeys[name] = NameKey.Of(name, false, pinyin: false);
 
     /// <summary>Programs that open what they are given: their names belong to no app that runs them with arguments.</summary>
     private static readonly HashSet<string> Openers = new(StringComparer.OrdinalIgnoreCase)

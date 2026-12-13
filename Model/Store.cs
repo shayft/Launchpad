@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -210,7 +211,7 @@ internal static class Store
     {
         if (TryRead(LayoutFile, StoreJson.Default.LayoutData) is { } layout)
         {
-            _savedLayout = JsonSerializer.Serialize(layout, StoreJson.Default.LayoutData);
+            _savedLayout = JsonSerializer.SerializeToUtf8Bytes(layout, StoreJson.Default.LayoutData);
             return layout;
         }
         foreach (string backup in Backups())
@@ -239,7 +240,7 @@ internal static class Store
         return SHFileOperation(ref op) == 0 && !op.Aborted && !File.Exists(file) && !Directory.Exists(file);
     }
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct FileOperation
     {
         public nint Window;
@@ -247,12 +248,12 @@ internal static class Store
         public string From;
         public string? To;
         public ushort Flags;
-        [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)] public bool Aborted;
+        [MarshalAs(UnmanagedType.Bool)] public bool Aborted;
         public nint NameMappings;
         public string? ProgressTitle;
     }
 
-    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
     private static extern int SHFileOperation(ref FileOperation op);
 
     /// <summary>The layout's backups, newest first.</summary>
@@ -260,8 +261,11 @@ internal static class Store
         Directory.Exists(BackupDir) ? Directory.GetFiles(BackupDir, "layout-*.json").OrderByDescending(f => f).ToList() : new();
 
     private static readonly object LayoutFileLock = new(), PendingLock = new();
-    /// <summary>The newest layout text waiting to be written, and the one last written or read.</summary>
-    private static string? _pendingLayout, _savedLayout;
+    /// <summary>
+    /// The newest layout waiting to be written, and the one last written or read, as the file's bytes: written as they
+    /// are made, with no text in between (the same holds for every file here).
+    /// </summary>
+    private static byte[]? _pendingLayout, _savedLayout;
     private static Task _layoutWriter = Task.CompletedTask;
 
     /// <summary>
@@ -272,10 +276,10 @@ internal static class Store
     /// </summary>
     public static void SaveLayoutSoon(LayoutData layout)
     {
-        string text = JsonSerializer.Serialize(layout, StoreJson.Default.LayoutData);
+        byte[] text = JsonSerializer.SerializeToUtf8Bytes(layout, StoreJson.Default.LayoutData);
         lock (PendingLock)
         {
-            if (text == (_pendingLayout ?? _savedLayout)) return;
+            if (text.AsSpan().SequenceEqual(_pendingLayout ?? _savedLayout)) return;
             bool idle = _pendingLayout == null;
             _pendingLayout = text;
             if (idle) _layoutWriter = Task.Run(WritePending);
@@ -286,7 +290,7 @@ internal static class Store
     {
         while (true)
         {
-            string? text;
+            byte[]? text;
             lock (PendingLock) text = _pendingLayout;
             if (text == null) return;
             try
@@ -322,17 +326,17 @@ internal static class Store
     public static void SaveLayout(LayoutData layout, bool forceBackup = false)
     {
         FlushLayout();
-        string text = JsonSerializer.Serialize(layout, StoreJson.Default.LayoutData);
+        byte[] text = JsonSerializer.SerializeToUtf8Bytes(layout, StoreJson.Default.LayoutData);
         WriteLayout(text, forceBackup);
         lock (PendingLock) _savedLayout = text;
     }
 
-    private static void WriteLayout(string text, bool forceBackup)
+    private static void WriteLayout(byte[] text, bool forceBackup)
     {
         lock (LayoutFileLock) WriteLayoutFile(text, forceBackup);
     }
 
-    private static void WriteLayoutFile(string text, bool forceBackup)
+    private static void WriteLayoutFile(byte[] text, bool forceBackup)
     {
         // At most one backup an hour, plus one before Reset, Import and Restore; the last 10 are kept.
         // The hour goes by when the newest backup was made, from its name: a copied file keeps the
@@ -385,23 +389,23 @@ internal static class Store
         data.Pinyin ??= new();
         if (data.Apps.Count == 0) return null;
         _keptApps = data.Apps;
-        _savedApps = _writtenApps = JsonSerializer.Serialize(data, StoreJson.Default.AppsData);
+        _savedApps = _writtenApps = JsonSerializer.SerializeToUtf8Bytes(data, StoreJson.Default.AppsData);
         return data;
     }
 
     private static readonly object AppsGate = new();
     private static List<AppEntry>? _keptApps;
     /// <summary>The newest apps.json, and the one last written: a write always takes the newest.</summary>
-    private static string? _savedApps, _writtenApps;
+    private static byte[]? _savedApps, _writtenApps;
 
     /// <summary>Keeps the apps just read, when they or the pinyin differ from the file. Written on the shell thread, off the window's.</summary>
     public static void SaveApps(List<AppEntry> apps, Dictionary<string, string[]> pinyin, bool now = false)
     {
-        string text = JsonSerializer.Serialize(new AppsData { Version = AppsData.CurrentVersion, Apps = apps, Pinyin = pinyin }, StoreJson.Default.AppsData);
+        byte[] text = JsonSerializer.SerializeToUtf8Bytes(new AppsData { Version = AppsData.CurrentVersion, Apps = apps, Pinyin = pinyin }, StoreJson.Default.AppsData);
         lock (AppsGate)
         {
             _keptApps = apps;
-            if (text == _savedApps) return;
+            if (text.AsSpan().SequenceEqual(_savedApps)) return;
             _savedApps = text;
         }
         if (now) WriteApps();
@@ -420,7 +424,7 @@ internal static class Store
     {
         lock (AppsGate)
         {
-            if (_savedApps == null || _savedApps == _writtenApps) return;
+            if (_savedApps == null || _savedApps.AsSpan().SequenceEqual(_writtenApps)) return;
             Write(AppsFile, _savedApps);
             _writtenApps = _savedApps;
         }
@@ -436,7 +440,7 @@ internal static class Store
         return settings ?? new Settings();
     }
 
-    public static void SaveSettings(Settings settings) => Write(SettingsFile, JsonSerializer.Serialize(settings, StoreJson.Default.Settings));
+    public static void SaveSettings(Settings settings) => Write(SettingsFile, JsonSerializer.SerializeToUtf8Bytes(settings, StoreJson.Default.Settings));
 
     public static List<HistoryEntry> LoadHistory() => TryRead(HistoryFile, StoreJson.Default.ListHistoryEntry) ?? new();
 
@@ -469,7 +473,7 @@ internal static class Store
             if (history == null) return;
             try
             {
-                Write(HistoryFile, JsonSerializer.Serialize(history, StoreJson.Default.ListHistoryEntry));
+                Write(HistoryFile, JsonSerializer.SerializeToUtf8Bytes(history, StoreJson.Default.ListHistoryEntry));
             }
             catch (Exception e)
             {
@@ -509,11 +513,11 @@ internal static class Store
         return null;
     }
 
-    private static void Write(string file, string text)
+    private static void Write(string file, byte[] bytes)
     {
         try
         {
-            PersonalApps.SafeFile.Write(file, text);
+            PersonalApps.SafeFile.Write(file, bytes);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
