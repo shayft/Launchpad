@@ -189,6 +189,12 @@ internal static partial class Native
     [DllImport("user32.dll")]
     public static extern bool AllowSetForegroundWindow(int processId);
 
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(nint window, out uint process);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 

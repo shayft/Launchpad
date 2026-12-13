@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Search;
 
@@ -175,9 +176,6 @@ internal static unsafe class Everything
             return null;
         }
     }
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
 
     /// <summary>The names Everything's program has: 1.4's, and 1.5's 64-bit one.</summary>
     private static readonly string[] ExeNames = { "Everything.exe", "Everything64.exe" };
@@ -428,9 +426,6 @@ internal static unsafe class Everything
         public uint Time;
         public int X, Y;
     }
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint FindWindow(string? className, string? windowName);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeout(nint window, uint message, nint wParam, ref CopyData lParam, uint flags, uint timeout, out nint result);

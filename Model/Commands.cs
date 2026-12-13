@@ -21,9 +21,7 @@ internal static class Commands
                 {
                     using NamedPipeServerStream pipe = new(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
                     pipe.WaitForConnection();
-                    using MemoryStream read = new();
-                    pipe.CopyTo(read);
-                    string message = Encoding.UTF8.GetString(read.ToArray());
+                    string message = new StreamReader(pipe, Encoding.UTF8).ReadToEnd();
                     int split = message.IndexOf('\n');
                     if (split > 0) ui.Post(() => run(message[..split], message[(split + 1)..]));
                 }

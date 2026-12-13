@@ -306,7 +306,7 @@ internal static partial class Setup
                 IShellLinkW link = (IShellLinkW)Com.Wrap(pointer);
                 try
                 {
-                    string file = PathOf(link), arguments = ArgumentsOf(link);
+                    string file = PathOf(link), arguments = LinkText(link.GetArguments, 1024);
                     if (commands.FirstOrDefault(c => c.File.Equals(file, StringComparison.OrdinalIgnoreCase) && c.Arguments == arguments) is { } command) keys.Add(command.Key);
                 }
                 finally
@@ -420,12 +420,13 @@ internal static partial class Setup
         }
     }
 
-    private static unsafe string LinkText(Action<nint, int> get)
+    /// <summary>A text a shortcut writes into a buffer of <paramref name="size"/> characters: where it points, its arguments, folder or comment.</summary>
+    private static unsafe string LinkText(Action<nint, int> get, int size = 2048)
     {
-        char[] buffer = new char[2048];
-        fixed (char* text = buffer) get((nint)text, buffer.Length);
-        int end = Array.IndexOf(buffer, '\0');
-        return new string(buffer, 0, end < 0 ? buffer.Length : end);
+        Span<char> buffer = stackalloc char[size];
+        fixed (char* text = buffer) get((nint)text, size);
+        int end = buffer.IndexOf('\0');
+        return new string(end < 0 ? buffer : buffer[..end]);
     }
 
     private static IShellLinkW NewLink() =>(IShellLinkW)Com.Create(new Guid("00021401-0000-0000-C000-000000000046"), new Guid("000214F9-0000-0000-C000-000000000046"));
@@ -434,22 +435,7 @@ internal static partial class Setup
         (ICustomDestinationList)Com.Create(new Guid("77f10cf0-3db5-4966-b520-b7c54fd35ed6"), new Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"));
 
     /// <summary>Where a shortcut points.</summary>
-    private static unsafe string PathOf(IShellLinkW link)
-    {
-        char[] buffer = new char[1024];
-        fixed (char* file = buffer) link.GetPath((nint)file, buffer.Length, 0, 0);
-        int end = Array.IndexOf(buffer, '\0');
-        return new string(buffer, 0, end < 0 ? buffer.Length : end);
-    }
-
-    /// <summary>What a shortcut hands what it points to.</summary>
-    private static unsafe string ArgumentsOf(IShellLinkW link)
-    {
-        char[] buffer = new char[1024];
-        fixed (char* args = buffer) link.GetArguments((nint)args, buffer.Length);
-        int end = Array.IndexOf(buffer, '\0');
-        return new string(buffer, 0, end < 0 ? buffer.Length : end);
-    }
+    private static string PathOf(IShellLinkW link) => LinkText((file, size) => link.GetPath(file, size, 0, 0), 1024);
 
     private static void SetString(IPropertyStore store, PropertyKey key, string value)
     {

@@ -25,7 +25,7 @@ internal static partial class ShellCommands
             ProcessStartInfo start = new(Helper) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
             foreach (string a in args) start.ArgumentList.Add(a);
             // The menu needs to come in front of the Launchpad to take the keyboard and the clicks.
-            AllowSetForegroundWindow(-1);
+            Native.AllowSetForegroundWindow(-1);
             using Process? p = Process.Start(start);
             if (p == null) return null;
             string? line = await p.StandardOutput.ReadLineAsync();
@@ -108,7 +108,7 @@ internal static partial class ShellCommands
             try
             {
                 // A window the command opens comes in front of the Launchpad.
-                AllowSetForegroundWindow(_process.Id);
+                Native.AllowSetForegroundWindow(_process.Id);
                 _process.StandardInput.WriteLine("pick " + id);
                 _process.StandardInput.Flush();
                 return await _process.StandardOutput.ReadLineAsync();
@@ -238,7 +238,7 @@ internal static partial class ShellCommands
         if (!ButtonHeld()) return true;
         nint data = DataObject(paths);
         if (data == 0) return false;
-        Feeder feeder = new(GetCurrentThreadId(), window);
+        Feeder feeder = new(Native.GetCurrentThreadId(), window);
         try
         {
             // Windows' drag needs OLE on the thread (S_FALSE when it is there already).
@@ -377,9 +377,6 @@ internal static partial class ShellCommands
     [LibraryImport("shell32.dll")]
     private static partial int SHDoDragDrop(nint window, nint data, nint source, uint allowed, out uint effect);
 
-    [LibraryImport("kernel32.dll")]
-    private static partial uint GetCurrentThreadId();
-
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetGUIThreadInfo(uint thread, ref GuiThreadInfo info);
@@ -402,7 +399,4 @@ internal static partial class ShellCommands
     [LibraryImport("user32.dll")]
     private static partial int GetSystemMetrics(int index);
 
-    [LibraryImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool AllowSetForegroundWindow(int pid);
 }

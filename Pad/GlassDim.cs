@@ -32,7 +32,7 @@ internal static class GlassDim
     public static double? Read(int x, int y, int width, int height)
     {
         if (width <= 0 || height <= 0) return null;
-        nint screen = GetDC(0);
+        nint screen = Launchpad.Model.Native.GetDC(0);
         if (screen == 0) return null;
         nint memory = CreateCompatibleDC(screen);
         nint bitmap = CreateCompatibleBitmap(screen, Across, Down);
@@ -52,9 +52,9 @@ internal static class GlassDim
         finally
         {
             if (old != 0) SelectObject(memory, old);
-            DeleteObject(bitmap);
+            Launchpad.Model.Native.DeleteObject(bitmap);
             DeleteDC(memory);
-            ReleaseDC(0, screen);
+            Launchpad.Model.Native.ReleaseDC(0, screen);
         }
     }
 
@@ -88,12 +88,6 @@ internal static class GlassDim
         return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
     }
 
-    [DllImport("user32.dll")]
-    private static extern nint GetDC(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(nint window, nint dc);
-
     [DllImport("gdi32.dll")]
     private static extern nint CreateCompatibleDC(nint dc);
 
@@ -111,7 +105,4 @@ internal static class GlassDim
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteDC(nint dc);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(nint thing);
 }

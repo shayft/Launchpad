@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using static Launchpad.Model.Native;
 
 namespace Launchpad.Model;
 
@@ -117,19 +118,7 @@ internal static class Front
     private static extern uint SendInput(uint count, Input[] inputs, int size);
 
     [DllImport("user32.dll")]
-    private static extern nint GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(nint window);
-
-    [DllImport("user32.dll")]
     private static extern bool BringWindowToTop(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 
     [DllImport("user32.dll")]
     private static extern bool AttachThreadInput(uint attach, uint to, bool on);
