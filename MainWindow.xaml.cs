@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using PersonalApps;
-using System.Runtime.InteropServices;
 using Windows.Graphics;
 
 namespace Launchpad;
@@ -70,7 +69,7 @@ public sealed partial class MainWindow : Window
             _shown = true;
             _place?.Shown();
         }
-        SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        Model.Native.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
         if (tag != null || Nav.SelectedItem == null)
         {
             void Select() => Nav.SelectedItem = ItemFor(tag ?? "General") ?? Nav.MenuItems[0];
@@ -125,7 +124,4 @@ public sealed partial class MainWindow : Window
         }
         RefreshPage();
     }
-
-    [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(nint hwnd);
 }

@@ -44,6 +44,8 @@ internal sealed partial class PadWindow
     private readonly List<(TextBlock Text, string Word)> _editWords = new();
     /// <summary>Each row's control carries its row's word for screen readers.</summary>
     private readonly List<(FrameworkElement Control, string Word)> _editNamed = new();
+    /// <summary>The language the panel's words are in, once put there.</summary>
+    private bool? _editWordsChinese;
     private string? _editId;
     private IconLook _edit = new();
     private Rect _editPanelRect;
@@ -60,7 +62,7 @@ internal sealed partial class PadWindow
     private Grid BuildEditLayer()
     {
         // Transparent but there, so it takes the clicks, the wheel and touchpad swipes meant for what's behind.
-        _editLayer.Children.Add(new Grid { Background = new SolidColorBrush(Colors.Transparent) });
+        _editLayer.Children.Add(new Grid { Background = PadBrushes.Clear });
         return _editLayer;
     }
 
@@ -87,7 +89,7 @@ internal sealed partial class PadWindow
 
         StackPanel stack = new();
         // The large preview: drag the picture to move it, the wheel to resize it.
-        _editPreview = new Border { Width = EditPreviewSize, Height = EditPreviewSize, Background = new SolidColorBrush(Colors.Transparent) };
+        _editPreview = new Border { Width = EditPreviewSize, Height = EditPreviewSize, Background = PadBrushes.Clear };
         Grid previewArea = new() { Height = EditPreviewSize + 24 };
         previewArea.Children.Add(_editPreview);
         _editPreview.PointerPressed += OnEditPreviewPressed;
@@ -284,10 +286,15 @@ internal sealed partial class PadWindow
             _editName.Text = item.Name;
             _editName.PlaceholderText = item.BaseName;
         }
-        foreach ((TextBlock text, string word) in _editWords) text.Text = Strings.Get(word);
-        foreach ((FrameworkElement control, string word) in _editNamed) AutomationProperties.SetName(control, Strings.Get(word));
-        _editPlate.SetWords();
-        _editEnd.SetWords();
+        // Its words, names and tooltips, when the language is another than they are in: each opening put every one again.
+        if (_editWordsChinese != Strings.Chinese)
+        {
+            _editWordsChinese = Strings.Chinese;
+            foreach ((TextBlock text, string word) in _editWords) text.Text = Strings.Get(word);
+            foreach ((FrameworkElement control, string word) in _editNamed) AutomationProperties.SetName(control, Strings.Get(word));
+            _editPlate.SetWords();
+            _editEnd.SetWords();
+        }
         tile.Selected = true;
         FillEditor();
         RefreshEditPreview();
@@ -500,6 +507,8 @@ internal sealed partial class PadWindow
         ApplyEdit();
     }
 
+    private static readonly string[] EditPictureKinds = { ".png", ".jpg", ".jpeg", ".ico", ".exe", ".lnk" };
+
     /// <summary>Change picture takes any PNG, JPG or ICO, or a program or shortcut's own icon, through the same steps as Windows' own icons.</summary>
     private async void PickEditPicture()
     {
@@ -508,7 +517,7 @@ internal sealed partial class PadWindow
         try
         {
             FileOpenPicker picker = new();
-            foreach (string type in new[] { ".png", ".jpg", ".jpeg", ".ico", ".exe", ".lnk" }) picker.FileTypeFilter.Add(type);
+            foreach (string type in EditPictureKinds) picker.FileTypeFilter.Add(type);
             StorageFile? chosen;
             // In the middle of the screen, not its corner (see FilePicker.Centred).
             using (FilePicker.Centred place = new(Handle))
@@ -535,7 +544,7 @@ internal sealed partial class PadWindow
         string? kept = null;
         if (file != null)
         {
-            if (!new[] { ".png", ".jpg", ".jpeg", ".ico", ".exe", ".lnk" }.Contains(System.IO.Path.GetExtension(file).ToLowerInvariant())) return;
+            if (!EditPictureKinds.Contains(System.IO.Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)) return;
             kept = await ShellThread.Run(() => Icons.KeepOwn(file));
             if (kept == null)
             {
@@ -571,6 +580,11 @@ internal sealed partial class PadWindow
         private readonly Action<uint?> _picked;
         private uint? _selected;
         private uint _customColor = 0xFFFFFF;
+        /// <summary>The ring round the chosen swatch.</summary>
+        private readonly SolidColorBrush _ring = new(Colors.White);
+        /// <summary>What the swatches show: marked once, which one, and the colour Auto stands for.</summary>
+        private bool _marked;
+        private uint? _shown, _auto;
 
         public static double WidthFor(int swatches) => swatches * Box + (swatches - 1) * Gap;
 
@@ -632,8 +646,9 @@ internal sealed partial class PadWindow
         public void Show(uint? selected, uint? auto)
         {
             _selected = selected;
-            if (_withAuto && auto is { } a)
+            if (_withAuto && auto is { } a && a != _auto)
             {
+                _auto = a;
                 _swatches[0].Swatch.Background = new SolidColorBrush(Plates.Rgb(a));
                 double light = 0.2126 * (a >> 16 & 0xFF) + 0.7152 * (a >> 8 & 0xFF) + 0.0722 * (a & 0xFF);
                 _autoMark.Foreground = new SolidColorBrush(light > 150 ? Color.FromArgb(255, 30, 30, 30) : Colors.White);
@@ -645,13 +660,15 @@ internal sealed partial class PadWindow
 
         private void Mark()
         {
-            SolidColorBrush on = new(Colors.White), off = new(Colors.Transparent);
-            foreach ((Border ring, _, uint? colour, _) in _swatches) ring.BorderBrush = colour == _selected ? on : off;
+            // Only when the choice changed: each step of a drag or a nudge in the panel set every ring, with new brushes.
+            if (_marked && _shown == _selected) return;
+            (_marked, _shown) = (true, _selected);
+            foreach ((Border ring, _, uint? colour, _) in _swatches) ring.BorderBrush = colour == _selected ? _ring : PadBrushes.Clear;
             bool custom = _selected != null && !IsListed(_selected);
             if (custom) _customColor = _selected!.Value;
-            _customRing.BorderBrush = custom ? on : off;
+            _customRing.BorderBrush = custom ? _ring : PadBrushes.Clear;
             // The custom swatch shows its colour once there is one; until then a plus on faint glass.
-            _custom.Background = custom ? new SolidColorBrush(Plates.Rgb(_customColor)) : new SolidColorBrush(Plates.White(0.16));
+            _custom.Background = custom ? new SolidColorBrush(Plates.Rgb(_customColor)) : PadBrushes.Empty;
             _plus.Visibility = custom ? Visibility.Collapsed : Visibility.Visible;
         }
 
