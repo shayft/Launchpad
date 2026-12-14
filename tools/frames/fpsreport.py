@@ -10,9 +10,10 @@ per tag adds up the shows and the hides.
 """
 import csv, os, re, statistics, sys
 
-def motion(path):
+def motion(path, after=None):
     rows = [(float(r['present_ms']), int(r['frames']), int(r['area'])) for r in csv.DictReader(open(path))]
-    big = [r for r in rows[1:] if r[2] >= 20000 or r[2] < 0]
+    # Only what came after the action: a folder opens as the button is let go, after the icon darkened under the press.
+    big = [r for r in rows[1:] if (r[2] >= 20000 or r[2] < 0) and (after is None or r[0] >= after)]
     if len(big) < 3: return None
     runs = [[big[0]]]
     for r in big[1:]:
@@ -37,7 +38,9 @@ def main():
         totals = {}
         for kind in kinds(folder, tag):
             p = os.path.join(folder, 'fps-%s-%s.csv' % (tag, kind))
-            run = motion(p)
+            at = os.path.join(folder, 'at-%s-%s.txt' % (tag, kind))
+            sent = float(open(at).read().strip()) if os.path.exists(at) else None
+            run = motion(p, sent)
             if not run: print('%-12s %-7s too few updates' % (tag, kind)); continue
             gaps = [b[0] - a[0] for a, b in zip(run, run[1:])]
             missed = sum(1 for r in run[1:] if r[1] > 1)
@@ -45,9 +48,8 @@ def main():
             line = '%-12s %-7s %3d updates in %4.0f ms, median %4.1f ms, held %2d %s' % (
                 tag, kind, len(run), run[-1][0] - run[0][0], statistics.median(gaps) if gaps else 0, len(held), [h[0] for h in held][:12])
             first = None
-            at = os.path.join(folder, 'at-%s-%s.txt' % (tag, kind))
-            if os.path.exists(at):
-                first = run[0][0] - float(open(at).read().strip())
+            if sent is not None:
+                first = run[0][0] - sent
                 line += ', first change %3.0f ms after the action' % first
             if missed: line += ', tool missed %d' % missed
             if where and held: line += ', at ' + ' '.join('%d' % h[1] for h in held) + ' ms'

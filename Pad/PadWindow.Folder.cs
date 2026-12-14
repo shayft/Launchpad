@@ -281,11 +281,12 @@ internal sealed partial class PadWindow
     /// <summary>The folder's items in order, with a gap where a dragged item would go.</summary>
     private List<string?> FolderSlots()
     {
-        // Hidden apps Windows no longer has have no item to show.
-        List<string> items = (PanelData(_openFolder)?.Items ?? new()).Where(id => _board.Get(id) != null).ToList();
-        if (_drag is not { InFolder: true } d) return items.Cast<string?>().ToList();
-        List<string?> slots = items.Where(x => !string.Equals(x, d.Id, StringComparison.OrdinalIgnoreCase)).Cast<string?>().ToList();
-        slots.Insert(Math.Clamp(d.FolderInsert, 0, slots.Count), null);
+        DragState? d = _drag is { InFolder: true } held ? held : null;
+        List<string?> slots = new();
+        foreach (string id in PanelData(_openFolder)?.Items ?? [])
+            // Hidden apps Windows no longer has have no item to show.
+            if (_board.Get(id) != null && (d == null || !string.Equals(id, d.Id, StringComparison.OrdinalIgnoreCase))) slots.Add(id);
+        if (d != null) slots.Insert(Math.Clamp(d.FolderInsert, 0, slots.Count), null);
         return slots;
     }
 
@@ -356,30 +357,30 @@ internal sealed partial class PadWindow
             Canvas.SetTop(tile, y);
             tile.Visibility = Visibility.Visible;
         }
-        foreach (string id in _folderTiles.Keys.Where(k => !shown.Contains(k)).ToList())
-        {
-            Tile gone = _folderTiles[id];
-            _folderCanvas.Children.Remove(gone);
-            _folderTiles.Remove(id);
-            KeepSpare(gone);
-        }
-
-        _folderDots.Children.Clear();
-        if (pages > 1)
-        {
-            for (int i = 0; i < pages; i++)
+        foreach ((string id, Tile gone) in _folderTiles)
+            if (!shown.Contains(id))
             {
-                int page = i;
-                Grid dot = new() { Width = 20, Height = 20, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
-                dot.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(PadColors.Text), Opacity = i == _folderPage ? 1 : 0.4 });
-                dot.PointerPressed += (_, e) =>
-                {
-                    e.Handled = true;
-                    if (!SecondOfDoubleClick(e)) TurnFolderPage(page);
-                };
-                _folderDots.Children.Add(dot);
+                _folderCanvas.Children.Remove(gone);
+                _folderTiles.Remove(id);
+                KeepSpare(gone);
             }
+
+        // A dot per page when there are several, made only when their number changes (it was every time the panel was laid out).
+        int dots = pages > 1 ? pages : 0;
+        while (_folderDots.Children.Count > dots) _folderDots.Children.RemoveAt(_folderDots.Children.Count - 1);
+        while (_folderDots.Children.Count < dots)
+        {
+            int page = _folderDots.Children.Count;
+            Grid dot = new() { Width = 20, Height = 20, Background = PadBrushes.Clear, Tag = "solid" };
+            dot.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = PadBrushes.Text });
+            dot.PointerPressed += (_, e) =>
+            {
+                e.Handled = true;
+                if (!SecondOfDoubleClick(e)) TurnFolderPage(page);
+            };
+            _folderDots.Children.Add(dot);
         }
+        for (int i = 0; i < dots; i++) ((Grid)_folderDots.Children[i]).Children[0].Opacity = i == _folderPage ? 1 : 0.4;
         // In the middle of the window, its name above it.
         double panelWidth = Math.Max(_m.W * FolderShare, width + 24);
         double panelHeight = _folderCanvas.Height + FolderRoom;
@@ -430,9 +431,11 @@ internal sealed partial class PadWindow
         Point local = new(p.X - panel.X - (panel.Width - _folderCanvas.Width) / 2, p.Y - panel.Y - (panel.Height - _folderCanvas.Height) / 2);
         int col = Math.Clamp((int)Math.Floor(local.X / _folderCellW), 0, FolderColumns - 1);
         int row = Math.Clamp((int)Math.Floor(local.Y / _m.CellH), 0, FolderMaxRows - 1);
-        List<string> items = (PanelData(_openFolder)?.Items ?? new()).Where(x => !string.Equals(x, d.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+        // The places there are: the panel's items but this one (not copied at each move of the pointer).
+        List<string> items = PanelData(_openFolder)?.Items ?? [];
+        int others = items.Count - (items.FindIndex(x => string.Equals(x, d.Id, StringComparison.OrdinalIgnoreCase)) >= 0 ? 1 : 0);
         int slot = _folderPage * FolderPerPage + row * FolderColumns + col;
-        SetInsert(d, Math.Clamp(slot, 0, items.Count));
+        SetInsert(d, Math.Clamp(slot, 0, others));
     }
 
     private void FolderDrop(DragState d, Point ghostAt)

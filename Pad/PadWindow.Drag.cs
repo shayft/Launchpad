@@ -230,20 +230,24 @@ internal sealed partial class PadWindow
             return;
         }
         int slot = row * _m.Cols + col;
-        List<string> ids = d.Page < _board.Layout.Pages.Count ? _board.Layout.Pages[d.Page] : new List<string>();
-        List<string?> slots = SlotsFor(d.Page, ids);
-        if (slot >= slots.Count)
+        List<string> ids = d.Page < _board.Layout.Pages.Count ? _board.Layout.Pages[d.Page] : [];
+        // The page as shown, its items with the gap where this one would go (see SlotsFor), worked out at each move
+        // of the pointer without copying the page.
+        int gap = Math.Clamp(d.Insert, 0, ids.Count);
+        if (slot > ids.Count)
         {
             // Empty space: the end of this page.
             ClearHover(d);
             SetInsert(d, ids.Count);
             return;
         }
-        if (slots[slot] is not { } over)
+        if (slot == gap)
         {
             ClearHover(d);
             return;
         }
+        int index = slot < gap ? slot : slot - 1;
+        string over = ids[index];
         Point cell = _m.Cell(slot);
         double blockHeight = _m.Icon + _m.Text.Gap + _m.Text.Line + 2 * _m.Text.Pad;
         double plateTop = cell.Y + (_m.CellH - blockHeight) / 2 + _m.Text.Pad, plateLeft = cell.X + (_m.CellW - _m.Icon) / 2;
@@ -258,7 +262,6 @@ internal sealed partial class PadWindow
             return;
         }
         ClearHover(d);
-        int index = ids.FindIndex(x => string.Equals(x, over, StringComparison.OrdinalIgnoreCase));
         SetInsert(d, index + (p.X > cell.X + _m.CellW / 2 ? 1 : 0));
     }
 

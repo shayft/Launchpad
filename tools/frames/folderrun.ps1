@@ -50,7 +50,9 @@ function Shot([string]$name) { $b = New-Object System.Drawing.Bitmap $screen.Wid
 $py = (Get-Command python).Source
 $recorder = if ($Pictures) { "$PSScriptRoot\framepix.py" } else { "$PSScriptRoot\framegaps.py" }
 $freq = [System.Diagnostics.Stopwatch]::Frequency
-function Record([string]$name, [double]$secs, [scriptblock]$act) {
+# -Released: the action is the button let go, as a folder opens then. The icon darkening under the press before it
+# isn't the motion's start; counted as one, it read as a held frame of 50-75 ms in every folder open (14 Dec 2026).
+function Record([string]$name, [double]$secs, [scriptblock]$act, [switch]$Released) {
   $file = if ($Pictures) { "$Out\pix-$name.npz" } else { "$Out\fps-$name.csv" }
   $ready = "$Out\ready.txt"
   Remove-Item $file, $ready -ErrorAction SilentlyContinue
@@ -59,6 +61,7 @@ function Record([string]$name, [double]$secs, [scriptblock]$act) {
   Start-Sleep -Milliseconds 250
   $at = [System.Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / $freq
   & $act
+  if ($Released) { $at = [System.Diagnostics.Stopwatch]::GetTimestamp() * 1000.0 / $freq }
   if ($Pictures) { "$at" | Set-Content "$Out\pix-$name.txt" }
   # When the action was sent (the recorder's clock), so fpsreport.py can say how long the first change took.
   "$at" | Set-Content "$Out\at-$name.txt"
@@ -102,7 +105,7 @@ foreach ($v in $Variants) {
     for ($k = 1; $k -le 3; $k++) {
       if (-not (Ours)) { Say "${tag}: the test copy isn't in front any more; stopping"; break }
       MouseTo $c[0] $c[1]; Start-Sleep -Milliseconds 500
-      Record "$tag-open$k" 1.3 { Click }
+      Record "$tag-open$k" 1.3 { Click } -Released
       Start-Sleep -Milliseconds 300
       Record "$tag-close$k" 0.9 { Key 0x1B }
       Start-Sleep -Milliseconds 600
