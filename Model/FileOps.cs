@@ -578,7 +578,8 @@ internal static partial class FileOps
     /// <summary>One change: what it made or deleted (<see cref="Paths"/>), or what it renamed or moved (<see cref="Pairs"/>).</summary>
     internal sealed record Change(string Kind, List<string>? Paths, List<(string From, string To)>? Pairs)
     {
-        public DateTime When { get; init; } = DateTime.Now;
+        /// <summary>When it was done: set again when it is redone (see <see cref="Journal.Redo"/>).</summary>
+        public DateTime When { get; set; } = DateTime.Now;
     }
 
     internal static class Journal
@@ -649,7 +650,14 @@ internal static partial class FileOps
             // what was deleted from then on, and a time taken after the deleting missed it (so Undo, Redo, Undo failed).
             DateTime when = DateTime.Now.AddSeconds(-2);
             bool ok = Replay(owner, c, back: false);
-            if (ok) lock (Done) Done.Add(c with { When = when });
+            // The same change again, not a copy: a deletion's toast undoes the one it names (see Undo), and after Undo
+            // and Redo it found nothing (15 Dec 2026).
+            if (ok)
+                lock (Done)
+                {
+                    c.When = when;
+                    Done.Add(c);
+                }
             return ok;
         }
 

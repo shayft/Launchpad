@@ -1953,6 +1953,10 @@ Test("deleted to the Recycle Bin and put back from it, as Restore does", () =>
     True(FileOps.Journal.Undo(0) && File.ReadAllText(file) == "kept" && File.Exists(Path.Combine(folder, "x.txt")), "undo: both back, the folder with what it held");
     True(FileOps.Journal.Redo(0) && !File.Exists(file), "redo: deleted again");
     True(FileOps.Journal.Undo(0) && File.ReadAllText(file) == "kept", "undo once more: back again (it stayed in the Recycle Bin)");
+    // The Deleted toast's Undo names its deletion: after Undo and Redo of it, the toast still finds it.
+    True(FileOps.Delete(0, new[] { file }, forGood: false, out FileOps.Change? noted) && noted != null && !File.Exists(file), "deleted, noted for the toast");
+    True(FileOps.Journal.Undo(0) && FileOps.Journal.Redo(0) && !File.Exists(file), "undone and redone");
+    True(FileOps.Journal.Undo(0, noted) && File.ReadAllText(file) == "kept", "the toast's Undo puts it back");
     True(FileOps.Delete(0, new[] { file }, forGood: true, ask: false) && !File.Exists(file), "deleted for good, not in the Recycle Bin");
     True(!FileOps.Restore(file, DateTime.Now.AddMinutes(-1)), "so it can't be put back");
 });
@@ -2179,6 +2183,16 @@ Test("e-books, Godot scripts, CUDA, PyTorch models and the like stay searches un
         Is("(none)", Addr(file), file);
     Is("https://book.mobi", Addr("book.mobi", new(Array.Empty<Websites.Site>(), new HashSet<string> { "book.mobi" })), "a site Chrome knows");
     Is("https://example.ru", Addr("example.ru"), "a domain that isn't a kind of file is still one");
+});
+Test("such a domain with a path, a query or a port after it is an address, known or not (no file's name goes on so)", () =>
+{
+    Is("https://aka.ms/wsl", Addr("aka.ms/wsl"), "Microsoft's short link");
+    Is("https://amazon.in/x", Addr("amazon.in/x"), "a path");
+    Is("https://example.ai?q=1", Addr("example.ai?q=1"), "a query");
+    Is("https://example.md:8443", Addr("example.md:8443"), "a port");
+    Is("https://aka.ms/wsl", Websites.For("aka.ms/wsl", Websites.Known.None).Address ?? "(none)", "the bar's top row opens it");
+    foreach (string file in new[] { "aka.ms", "readme.md", "tool.ms" })
+        Is("(none)", Addr(file), file + ", nothing after it");
 });
 Test("the website guess: the most used site that begins with what was typed, from the second letter; addresses once a / is typed", () =>
 {

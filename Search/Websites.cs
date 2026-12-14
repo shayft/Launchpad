@@ -65,8 +65,9 @@ internal static unsafe class Websites
         "sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tz ua ug uk us uy uz va vc ve vg vi vn " +
         "vu wf ws ye yt za zm zw").Split(' '));
 
-    // Domains that are also kinds of file (readme.md, setup.py, notes.one, a Perl module): an address only when
-    // Chrome's history knows the site, so a file's name typed in the bar stays a search. Since 13 Dec 2026 also e-books
+    // Domains that are also kinds of file (readme.md, setup.py, notes.one, a Perl module): typed alone, an address only
+    // when Chrome's history knows the site, so a file's name typed in the bar stays a search; with a path or a port after
+    // it, always (aka.ms/wsl). Since 13 Dec 2026 also e-books
     // (.mobi), Godot scripts (.gd), Objective-C++ and mind maps (.mm), CUDA (.cu), PyTorch models (.pt), ActionScript (.as),
     // LabVIEW (.vi), Maya (.ma), 3ds Max scripts (.ms) and Reason (.re): book.mobi opened https://book.mobi.
     private static readonly HashSet<string> AlsoFiles = new("md py rs sh pl pm so ps cc mk ml cl am ac ai gs do in nc sv tf mo zip mov one pro mobi gd mm cu pt as vi ma ms re".Split(' '));
@@ -75,7 +76,7 @@ internal static unsafe class Websites
     /// The address to open for what was typed, or null when it isn't one: no spaces, and http:// or https:// with a
     /// host; or localhost or an IP address (opened with http://); or a name whose last part is a known domain (com,
     /// cn, io, 中国…), with a port or a path after it if wanted (opened with https://). A domain that is also a kind
-    /// of file counts only when <paramref name="known"/> has the site.
+    /// of file, typed with nothing after it, counts only when <paramref name="known"/> has the site.
     /// </summary>
     public static string? Address(string text, Known? known = null)
     {
@@ -103,7 +104,9 @@ internal static unsafe class Websites
         // A domain in another script (中国, 公司) is no file's kind.
         bool word = top.All(c => c > 127 && char.IsLetter(c));
         if (!word && !Domains.Contains(top)) return null;
-        if (AlsoFiles.Contains(top) && !(known?.Knows(host) ?? false)) return null;
+        // A path, query or port after it is no file's name (aka.ms/wsl, amazon.in/x): an address, known or not (15 Dec 2026;
+        // they were searched for unless Chrome's history had the site).
+        if (AlsoFiles.Contains(top) && end < 0 && colon < 0 && !(known?.Knows(host) ?? false)) return null;
         return "https://" + t;
     }
 

@@ -402,8 +402,9 @@ internal sealed partial class PadWindow
     private void PcCrumbs()
     {
         if (_pc is not { } pc || _pcPathBox?.Visibility == Visibility.Visible) return;
-        // Made only when the folder or the bar's room changes: every layout of the panel made and measured them anew (1 ms).
-        string made = $"{pc.Path}|{PcCrumbRoom()}|{TextK}";
+        // Made only when the folder, the bar's room or the language changes: every layout of the panel made and measured
+        // them anew (1 ms). The language too, as This PC's word is in it (it stayed in the old one, 15 Dec 2026).
+        string made = $"{pc.Path}|{PcCrumbRoom()}|{TextK}|{Strings.Chinese}";
         if (_pcCrumbsFor == made) return;
         _pcCrumbsFor = made;
         PcClearTargets(_pcCrumbs);
