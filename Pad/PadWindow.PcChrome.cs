@@ -26,14 +26,14 @@ internal sealed partial class PadWindow
     private Grid? _pcShell;
     private readonly StackPanel _pcTabStrip = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     private readonly StackPanel _pcCrumbs = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Grid _pcCrumbHost = new() { Tag = "solid", Background = new SolidColorBrush(Colors.Transparent) };
+    private readonly Grid _pcCrumbHost = new() { Tag = "solid", Background = PadBrushes.Clear };
     private TextBox? _pcPathBox;
     private readonly Grid _pcContent = new();
     private readonly StackPanel _pcNav = new() { Spacing = 1 };
     private readonly ScrollViewer _pcNavScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    private readonly Border _pcPreview = new() { Tag = "solid", Background = new SolidColorBrush(Colors.Transparent) };
+    private readonly Border _pcPreview = new() { Tag = "solid", Background = PadBrushes.Clear };
     private readonly TextBlock _pcStatusBar = new() { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Dictionary<string, (Border Button, Func<bool> Enabled)> _pcButtons = new();
+    private readonly Dictionary<string, (Border Button, Func<List<PcEntry>, bool> Enabled)> _pcButtons = new();
     private readonly List<(Border Item, string Path)> _pcNavItems = new();
     private string? _pcNavFor;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _pcPreviewTimer;
@@ -48,7 +48,7 @@ internal sealed partial class PadWindow
     private Grid PcShell()
     {
         if (_pcShell != null) return _pcShell;
-        Grid shell = new() { Padding = new Thickness(12, 8, 12, 4), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
+        Grid shell = new() { Padding = new Thickness(12, 8, 12, 4), Background = PadBrushes.Clear, Tag = "solid" };
         for (int i = 0; i < 5; i++) shell.RowDefinitions.Add(new RowDefinition { Height = i == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
 
         ScrollViewer tabs = new() { Content = _pcTabStrip, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled };
@@ -81,7 +81,7 @@ internal sealed partial class PadWindow
         Grid.SetRow(_pcContent, 3);
         shell.Children.Add(_pcContent);
 
-        _pcStatusBar.Foreground = new SolidColorBrush(PadColors.Muted);
+        _pcStatusBar.Foreground = PadBrushes.Muted;
         _pcStatusBar.Margin = new Thickness(6, 0, 0, 0);
         Grid.SetRow(_pcStatusBar, 4);
         shell.Children.Add(_pcStatusBar);
@@ -99,9 +99,9 @@ internal sealed partial class PadWindow
         bar.ColumnDefinitions.Add(new ColumnDefinition());
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Add(PcButton("back", Glyphs.Back, "Back", PcBack, () => _pc?.Tab.Back.Count > 0), 0);
-        Add(PcButton("forward", "", "Forward", PcForward, () => _pc?.Tab.Forward.Count > 0), 1);
-        Add(PcButton("up", "", "Up", PcUp, () => _pc?.Path.Length > 0), 2);
+        Add(PcButton("back", Glyphs.Back, "Back", PcBack, _ => _pc?.Tab.Back.Count > 0), 0);
+        Add(PcButton("forward", "", "Forward", PcForward, _ => _pc?.Tab.Forward.Count > 0), 1);
+        Add(PcButton("up", "", "Up", PcUp, _ => _pc?.Path.Length > 0), 2);
         Border path = new()
         {
             Child = _pcCrumbHost,
@@ -121,8 +121,8 @@ internal sealed partial class PadWindow
             PcEditPath();
         };
         Add(path, 3);
-        Add(PcButton("refresh", Glyphs.TryAgain, "Refresh", () => PcRefresh(), () => _pc != null), 4);
-        Add(PcButton("explorer", ExplorerGlyph, "OpenInExplorer", () => PcExplorer(_pc!.Path), () => _pc != null), 5);
+        Add(PcButton("refresh", Glyphs.TryAgain, "Refresh", () => PcRefresh(), _ => _pc != null), 4);
+        Add(PcButton("explorer", ExplorerGlyph, "OpenInExplorer", () => PcExplorer(_pc!.Path), _ => _pc != null), 5);
         return bar;
 
         void Add(FrameworkElement e, int column)
@@ -139,21 +139,21 @@ internal sealed partial class PadWindow
         bar.ColumnDefinitions.Add(new ColumnDefinition());
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         StackPanel left = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
-        left.Children.Add(PcButton("new", Glyphs.Add, "NewMenu", () => PcNewMenu(_pcButtons["new"].Button), () => PcCanMakeHere, text: true, menu: true));
+        left.Children.Add(PcButton("new", Glyphs.Add, "NewMenu", () => PcNewMenu(_pcButtons["new"].Button), _ => PcCanMakeHere, text: true, menu: true));
         left.Children.Add(Divider());
-        left.Children.Add(PcButton("cut", "", "Cut", () => PcCopy(cut: true), () => PcCanChange));
-        left.Children.Add(PcButton("copy", Glyphs.Copy, "Copy", () => PcCopy(cut: false), () => PcPicked().Count > 0));
-        left.Children.Add(PcButton("paste", Glyphs.Paste, "Paste", PcPaste, () => PcCanMakeHere && FileOps.CanPaste));
-        left.Children.Add(PcButton("rename", Glyphs.Rename, "Rename", PcBeginRename, () => PcCanChange));
-        left.Children.Add(PcButton("share", "", "Share", () => PcVerb("Windows.ModernShare", closes: true), () => PcPicked().Count > 0 && PcPicked().All(e => !e.IsFolder)));
-        left.Children.Add(PcButton("delete", Glyphs.Delete, "Delete", () => PcDelete(forGood: ShiftDown()), () => PcCanChange));
+        left.Children.Add(PcButton("cut", "", "Cut", () => PcCopy(cut: true), PcCanChangeIn));
+        left.Children.Add(PcButton("copy", Glyphs.Copy, "Copy", () => PcCopy(cut: false), p => p.Count > 0));
+        left.Children.Add(PcButton("paste", Glyphs.Paste, "Paste", PcPaste, _ => PcCanMakeHere && FileOps.CanPaste));
+        left.Children.Add(PcButton("rename", Glyphs.Rename, "Rename", PcBeginRename, PcCanChangeIn));
+        left.Children.Add(PcButton("share", "", "Share", () => PcVerb("Windows.ModernShare", closes: true), p => p.Count > 0 && p.All(e => !e.IsFolder)));
+        left.Children.Add(PcButton("delete", Glyphs.Delete, "Delete", () => PcDelete(forGood: ShiftDown()), PcCanChangeIn));
         bar.Children.Add(left);
         StackPanel right = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
-        right.Children.Add(PcButton("sort", "", "SortBy", () => PcSortMenu(_pcButtons["sort"].Button), () => _pc != null, text: true, menu: true));
-        right.Children.Add(PcButton("group", "", "GroupBy", () => PcGroupMenu(_pcButtons["group"].Button), () => _pc?.Path.Length > 0, text: true, menu: true));
-        right.Children.Add(PcButton("view", "", "View", () => PcViewMenu(_pcButtons["view"].Button), () => _pc != null, text: true, menu: true));
-        right.Children.Add(PcButton("preview", "", "PreviewPane", PcTogglePreview, () => _pc != null));
-        right.Children.Add(PcButton("more", Glyphs.More, "More", () => PcMoreMenu(_pcButtons["more"].Button), () => _pc != null));
+        right.Children.Add(PcButton("sort", "", "SortBy", () => PcSortMenu(_pcButtons["sort"].Button), _ => _pc != null, text: true, menu: true));
+        right.Children.Add(PcButton("group", "", "GroupBy", () => PcGroupMenu(_pcButtons["group"].Button), _ => _pc?.Path.Length > 0, text: true, menu: true));
+        right.Children.Add(PcButton("view", "", "View", () => PcViewMenu(_pcButtons["view"].Button), _ => _pc != null, text: true, menu: true));
+        right.Children.Add(PcButton("preview", "", "PreviewPane", PcTogglePreview, _ => _pc != null));
+        right.Children.Add(PcButton("more", Glyphs.More, "More", () => PcMoreMenu(_pcButtons["more"].Button), _ => _pc != null));
         Grid.SetColumn(right, 1);
         bar.Children.Add(right);
         return bar;
@@ -165,12 +165,13 @@ internal sealed partial class PadWindow
     /// A command bar button: its icon, its name beside it for the few that open a menu (New, Sort, View), else only
     /// on hovering. Dimmed while it can't be used, as Explorer's are.
     /// </summary>
-    private Border PcButton(string id, string glyph, string word, Action run, Func<bool> enabled, bool text = false, bool menu = false)
+    /// <param name="enabled">Whether it can be used, told what is picked.</param>
+    private Border PcButton(string id, string glyph, string word, Action run, Func<List<PcEntry>, bool> enabled, bool text = false, bool menu = false)
     {
         StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        inside.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Foreground = new SolidColorBrush(PadColors.Text) });
-        if (text) inside.Children.Add(new TextBlock { Text = Strings.Get(word), FontSize = 13.5, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center });
-        if (menu) inside.Children.Add(new FontIcon { Glyph = "", FontSize = 9, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(-2, 2, 0, 0) });
+        inside.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16, Foreground = PadBrushes.Text });
+        if (text) inside.Children.Add(new TextBlock { Text = Strings.Get(word), FontSize = 13.5, Foreground = PadBrushes.Text, VerticalAlignment = VerticalAlignment.Center });
+        if (menu) inside.Children.Add(new FontIcon { Glyph = "", FontSize = 9, Foreground = PadBrushes.Muted, Margin = new Thickness(-2, 2, 0, 0) });
         Border b = new()
         {
             Child = inside,
@@ -178,7 +179,7 @@ internal sealed partial class PadWindow
             MinWidth = Math.Round(36 * TextK),
             Padding = new Thickness(text ? 10 : 0, 0, text ? 10 : 0, 0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(Colors.Transparent),
+            Background = PadBrushes.Clear,
             VerticalAlignment = VerticalAlignment.Center,
             Tag = "solid",
         };
@@ -187,25 +188,32 @@ internal sealed partial class PadWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, Strings.Get(word));
         b.PointerEntered += (_, _) =>
         {
-            if (enabled()) b.Background = new SolidColorBrush(PadColors.Hover);
+            if (enabled(PcPicked())) b.Background = PadBrushes.Hover;
         };
-        b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
+        b.PointerExited += (_, _) => b.Background = PadBrushes.Clear;
         b.PointerPressed += (_, e) =>
         {
             e.Handled = true;
             if (SecondOfDoubleClick(e) && !menu) return;
-            if (enabled()) run();
+            if (enabled(PcPicked())) run();
         };
         _pcButtons[id] = (b, enabled);
         return b;
     }
 
-    /// <summary>Each button as usable or dimmed, now.</summary>
-    private void PcCommandStates()
+    /// <summary>
+    /// Each button as usable or dimmed, now. What is picked is worked out once for them all: each worked it out for itself,
+    /// going through every row (six times for a click, 14 Dec 2026).
+    /// </summary>
+    private void PcCommandStates(List<PcEntry>? picked = null)
     {
-        foreach ((Border b, Func<bool> enabled) in _pcButtons.Values) b.Opacity = enabled() ? 1 : 0.35;
-        if (_pcButtons.TryGetValue("preview", out var p)) p.Button.Background = new SolidColorBrush(_board.Settings.PcPreview ? PadColors.Field(0.12) : Colors.Transparent);
+        picked ??= PcPicked();
+        foreach ((Border b, Func<List<PcEntry>, bool> enabled) in _pcButtons.Values) b.Opacity = enabled(picked) ? 1 : 0.35;
+        if (_pcButtons.TryGetValue("preview", out var p)) p.Button.Background = _board.Settings.PcPreview ? _pcToggled ??= new(PadColors.Field(0.12)) : PadBrushes.Clear;
     }
+
+    /// <summary>A toggle that is on (the preview pane's).</summary>
+    private SolidColorBrush? _pcToggled;
 
     /// <summary>The panel's size and place for a PC folder, and all it holds. Called from LayoutFolder.</summary>
     private void LayoutPc()
@@ -248,7 +256,7 @@ internal sealed partial class PadWindow
         double rowH = PcRowH;
         int count = pc.Rows.Count;
         _pcEmpty.Text = Strings.Get(pc.Filter.Length > 0 ? "NoResults" : "FolderIsEmpty");
-        _pcEmpty.Foreground = new SolidColorBrush(PadColors.Muted);
+        _pcEmpty.Foreground = PadBrushes.Muted;
         _pcEmpty.Margin = new Thickness(0, (rowH - 18 * k) / 2 + 8, 0, 0);
         _pcEmpty.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         // A row's worth of empty space after the last, as Explorer leaves: there a click picks nothing, a box can be
@@ -283,8 +291,9 @@ internal sealed partial class PadWindow
         PcTabs();
         PcCrumbs();
         PcNavigation();
-        PcCommandStates();
-        PcStatusText();
+        List<PcEntry> picked = PcPicked();
+        PcCommandStates(picked);
+        PcStatusText(picked);
         FillPcList();
     }
 
@@ -299,9 +308,15 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>The tabs, each with its folder's icon and name, and a × on the one in front and on hovering; a + for another.</summary>
-    private void PcTabs()
+    /// <param name="again">Made again though they haven't changed: a drag over one left its background changed.</param>
+    private void PcTabs(bool again = false)
     {
         if (_pc is not { } pc) return;
+        // Made only when they change: every layout of the panel made every tab anew (0.5 ms for two, 14 Dec 2026).
+        string tabs = $"{pc.TabIndex}|{TextK}|{string.Join('|', pc.Tabs.Select(t => t.Path))}";
+        if (!again && _pcTabsView == pc && _pcTabsFor == tabs) return;
+        _pcTabsView = pc;
+        _pcTabsFor = tabs;
         _pcTabStrip.Children.Clear();
         if (pc.Tabs.Count < 2) return;
         for (int i = 0; i < pc.Tabs.Count; i++)
@@ -312,8 +327,8 @@ internal sealed partial class PadWindow
             StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             Image icon = PcIcon(tab.Path.Length == 0 ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : tab.Path, 16);
             inside.Children.Add(icon);
-            inside.Children.Add(new TextBlock { Text = PcFolderName(pc, tab.Path), FontSize = 13, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(front ? PadColors.Text : PadColors.Muted), VerticalAlignment = VerticalAlignment.Center });
-            Border close = new() { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", Opacity = front ? 1 : 0, Child = new FontIcon { Glyph = Glyphs.Close, FontSize = 9, Foreground = new SolidColorBrush(PadColors.Muted) } };
+            inside.Children.Add(new TextBlock { Text = PcFolderName(pc, tab.Path), FontSize = 13, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = front ? PadBrushes.Text : PadBrushes.Muted, VerticalAlignment = VerticalAlignment.Center });
+            Border close = new() { Width = 20, Height = 20, CornerRadius = new CornerRadius(4), Background = PadBrushes.Clear, Tag = "solid", Opacity = front ? 1 : 0, Child = new FontIcon { Glyph = Glyphs.Close, FontSize = 9, Foreground = PadBrushes.Muted } };
             ToolTipService.SetToolTip(close, Strings.Get("CloseTab"));
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, Strings.Get("CloseTab"));
             close.PointerPressed += (_, e) =>
@@ -334,12 +349,12 @@ internal sealed partial class PadWindow
             b.PointerEntered += (_, _) =>
             {
                 close.Opacity = 1;
-                if (!front) b.Background = new SolidColorBrush(PadColors.Hover);
+                if (!front) b.Background = PadBrushes.Hover;
             };
             b.PointerExited += (_, _) =>
             {
                 close.Opacity = front ? 1 : 0;
-                if (!front) b.Background = new SolidColorBrush(Colors.Transparent);
+                if (!front) b.Background = PadBrushes.Clear;
             };
             b.PointerPressed += (_, e) =>
             {
@@ -350,11 +365,11 @@ internal sealed partial class PadWindow
             PcDropTarget(b, () => tab.Path);
             _pcTabStrip.Children.Add(b);
         }
-        Border add = new() { Width = 30, Height = PcTabsH - 6, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", Child = new FontIcon { Glyph = Glyphs.Add, FontSize = 12, Foreground = new SolidColorBrush(PadColors.Muted) } };
+        Border add = new() { Width = 30, Height = PcTabsH - 6, CornerRadius = new CornerRadius(8), Background = PadBrushes.Clear, Tag = "solid", Child = new FontIcon { Glyph = Glyphs.Add, FontSize = 12, Foreground = PadBrushes.Muted } };
         ToolTipService.SetToolTip(add, Strings.Get("NewTab"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(add, Strings.Get("NewTab"));
-        add.PointerEntered += (_, _) => add.Background = new SolidColorBrush(PadColors.Hover);
-        add.PointerExited += (_, _) => add.Background = new SolidColorBrush(Colors.Transparent);
+        add.PointerEntered += (_, _) => add.Background = PadBrushes.Hover;
+        add.PointerExited += (_, _) => add.Background = PadBrushes.Clear;
         add.PointerPressed += (_, e) =>
         {
             e.Handled = true;
@@ -363,6 +378,10 @@ internal sealed partial class PadWindow
         };
         _pcTabStrip.Children.Add(add);
     }
+
+    /// <summary>What the tabs and the path were last made for (see PcTabs and PcCrumbs).</summary>
+    private PcView? _pcTabsView;
+    private string? _pcTabsFor, _pcCrumbsFor;
 
     /// <summary>An item's own small icon, for the tabs, the navigation pane and the preview.</summary>
     private Image PcIcon(string path, double size)
@@ -383,6 +402,10 @@ internal sealed partial class PadWindow
     private void PcCrumbs()
     {
         if (_pc is not { } pc || _pcPathBox?.Visibility == Visibility.Visible) return;
+        // Made only when the folder or the bar's room changes: every layout of the panel made and measured them anew (1 ms).
+        string made = $"{pc.Path}|{PcCrumbRoom()}|{TextK}";
+        if (_pcCrumbsFor == made) return;
+        _pcCrumbsFor = made;
         _pcCrumbs.Children.Clear();
         List<string> chain = new() { "" };
         if (pc.Path.Length > 0)
@@ -398,8 +421,8 @@ internal sealed partial class PadWindow
         List<Border> crumbs = chain.Select((path, i) => PcCrumb(path, i == chain.Count - 1)).ToList();
         Size any = new(double.PositiveInfinity, double.PositiveInfinity);
         foreach (Border b in crumbs) b.Measure(any);
-        FontIcon Chevron() => new() { Glyph = "", FontSize = 9, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(4, 1, 4, 0) };
-        TextBlock more = new() { Text = "…", FontSize = 13.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
+        FontIcon Chevron() => new() { Glyph = "", FontSize = 9, Foreground = PadBrushes.Muted, Margin = new Thickness(4, 1, 4, 0) };
+        TextBlock more = new() { Text = "…", FontSize = 13.5, Foreground = PadBrushes.Muted, VerticalAlignment = VerticalAlignment.Center };
         FontIcon probe = Chevron();
         probe.Measure(any);
         more.Measure(any);
@@ -434,10 +457,10 @@ internal sealed partial class PadWindow
     private Border PcCrumb(string path, bool last)
     {
         string name = path.Length == 0 ? Strings.Get("ThisPC") : path.Length <= 3 ? path.TrimEnd('\\') : System.IO.Path.GetFileName(path.TrimEnd('\\'));
-        TextBlock word = new() { Text = name, FontSize = 13.5, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(last ? PadColors.Text : PadColors.Muted), VerticalAlignment = VerticalAlignment.Center };
-        Border b = new() { Child = word, Padding = new Thickness(6, 3, 6, 3), CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", VerticalAlignment = VerticalAlignment.Center };
-        b.PointerEntered += (_, _) => b.Background = new SolidColorBrush(PadColors.Hover);
-        b.PointerExited += (_, _) => b.Background = new SolidColorBrush(Colors.Transparent);
+        TextBlock word = new() { Text = name, FontSize = 13.5, MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = last ? PadBrushes.Text : PadBrushes.Muted, VerticalAlignment = VerticalAlignment.Center };
+        Border b = new() { Child = word, Padding = new Thickness(6, 3, 6, 3), CornerRadius = new CornerRadius(5), Background = PadBrushes.Clear, Tag = "solid", VerticalAlignment = VerticalAlignment.Center };
+        b.PointerEntered += (_, _) => b.Background = PadBrushes.Hover;
+        b.PointerExited += (_, _) => b.Background = PadBrushes.Clear;
         b.PointerPressed += (_, e) =>
         {
             e.Handled = true;
@@ -566,11 +589,11 @@ internal sealed partial class PadWindow
         {
             StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             inside.Children.Add(PcIcon(path.Length == 0 ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : path, 16));
-            inside.Children.Add(new TextBlock { Text = name, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center });
-            Border b = new() { Child = inside, Height = Math.Round(30 * TextK), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
+            inside.Children.Add(new TextBlock { Text = name, FontSize = 13.5, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = PadBrushes.Text, VerticalAlignment = VerticalAlignment.Center });
+            Border b = new() { Child = inside, Height = Math.Round(30 * TextK), Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(6), Background = PadBrushes.Clear, Tag = "solid" };
             b.PointerEntered += (_, _) =>
             {
-                if (_pcNavDrag == null && _pcNavItems.FindIndex(n => n.Item == b) != _pcNavMark) b.Background = new SolidColorBrush(PadColors.Hover);
+                if (_pcNavDrag == null && _pcNavItems.FindIndex(n => n.Item == b) != _pcNavMark) b.Background = PadBrushes.Hover;
             };
             b.PointerExited += (_, _) =>
             {
@@ -677,7 +700,7 @@ internal sealed partial class PadWindow
                 : 0;
             pinned[i].RenderTransform = new TranslateTransform { Y = shift };
         }
-        d.Item.Background = new SolidColorBrush(PadColors.Hover);
+        d.Item.Background = PadBrushes.Hover;
         Canvas.SetZIndex(d.Item, 1);
     }
 
@@ -718,16 +741,16 @@ internal sealed partial class PadWindow
             mark = _pcNavItems.FindIndex(n => n.Path.Length == 0);
         _pcNavMark = mark;
         for (int i = 0; i < _pcNavItems.Count; i++)
-            _pcNavItems[i].Item.Background = new SolidColorBrush(i == mark ? PadColors.Selected : Colors.Transparent);
+            _pcNavItems[i].Item.Background = i == mark ? PadBrushes.Selected : PadBrushes.Clear;
     }
 
     /// <summary>Explorer's status bar: how many items, how many picked, and their size.</summary>
-    private void PcStatusText()
+    private void PcStatusText(List<PcEntry>? picked = null)
     {
         if (_pc is not { } pc) return;
         int items = pc.Rows.Count(r => r.Entry != null);
         string text = items == 1 ? Strings.Get("OneItem") : string.Format(Strings.Get("Items"), items);
-        List<PcEntry> picked = PcPicked();
+        picked ??= PcPicked();
         if (picked.Count > 0)
         {
             text += "      " + string.Format(Strings.Get("Selected"), picked.Count);
@@ -751,8 +774,9 @@ internal sealed partial class PadWindow
     /// <summary>The preview follows what is picked, a moment after it changed (picking with the keys moves fast).</summary>
     private void PcPreviewSoon()
     {
-        PcStatusText();
-        PcCommandStates();
+        List<PcEntry> picked = PcPicked();
+        PcStatusText(picked);
+        PcCommandStates(picked);
         if (!_board.Settings.PcPreview || _pc == null) return;
         if (_pcPreviewTimer == null)
         {
@@ -784,7 +808,7 @@ internal sealed partial class PadWindow
         StackPanel box = new() { Spacing = 6 };
         _pcPreview.Child = new ScrollViewer { Content = box, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         double width = Math.Round(300 * TextK) - 26;
-        TextBlock Line(string text, bool muted = true, double size = 12.5) => new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(muted ? PadColors.Muted : PadColors.Text) };
+        TextBlock Line(string text, bool muted = true, double size = 12.5) => new() { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap, Foreground = muted ? PadBrushes.Muted : PadBrushes.Text };
         if (picked.Count != 1)
         {
             Image icon = PcIcon(pc.Path.Length == 0 ? "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" : pc.Path, 48);
@@ -825,7 +849,7 @@ internal sealed partial class PadWindow
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(10, 8, 10, 8),
                 MaxHeight = 300 * TextK,
-                Child = new TextBlock { Text = text, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(PadColors.Text) },
+                Child = new TextBlock { Text = text, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = PadBrushes.Text },
             });
         }
         else

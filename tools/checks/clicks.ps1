@@ -893,14 +893,21 @@ try {
     } else { Say "  (no scroll bar or sizes found: its room not checked)" }
     Check (@(PcRows) -contains 'many-0999-777') "1,000 files: the first rows in $ms ms (with UI Automation's delay), the last reached with the wheel"
     Key 0x1B; Nap 1500; $mem3 = Mb
-    # The same again: what the first time took (WinUI's drawn text, This PC's first search) is taken once, not each time.
-    Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
-    $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1200
-    MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
-    Nap 900; Key 0x1B; Nap 1500; $mem4 = Mb
-    Say "  memory (private): $mem0 MB before, $mem1 MB after the first folder, $mem2 MB with 1,000 rows, $mem3 MB once closed, $mem4 MB after the same again"
+    # The same twice more: what the first times took (WinUI's drawn text, This PC's first search) is taken once, not each
+    # time. Once, but not always at the first: since a scroll fills only the rows that moved (14 Dec 2026), WinUI takes
+    # its drawn text's memory at the second time through (four browses: 207, 239, 244, 248 MB; before, 253, 258, 260,
+    # 266), so the third is compared with the second.
+    $again = @()
+    for ($round = 2; $round -le 3; $round++) {
+      Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
+      $r = PcRow 'Many-777'; MouseTo $r.X $r.Y; Nap 300; DoubleClick 120; Nap 1200
+      MouseTo ($sw * 0.5) ($sh * 0.5); for ($i = 0; $i -lt 80; $i++) { Wheel -1200; Start-Sleep -Milliseconds 10 }
+      Nap 900; Key 0x1B; Nap 1500; $again += Mb
+    }
+    $mem4, $mem5 = $again
+    Say "  memory (private): $mem0 MB before, $mem1 MB after the first folder, $mem2 MB with 1,000 rows, $mem3 MB once closed, $mem4 MB after the same again, $mem5 MB after a third time"
     Say "  step by step: $steps"
-    Check ($mem4 - $mem3 -le 10) "the 1,000 files browsed again take no more memory ($($mem4 - $mem3) MB more)"
+    Check ($mem5 - $mem4 -le 10) "the 1,000 files browsed a third time take no more memory ($($mem5 - $mem4) MB more)"
     Side; $t = Tile 'pcfold-777'; MouseTo $t.X $t.Y; Nap 450; Click; Nap 1300
     $n = Launches; $r = PcRow 'run-777'; MouseTo $r.X $r.Y; Nap 300; Click; Nap 900
     $one = (Launches) - $n; $stays = Ours

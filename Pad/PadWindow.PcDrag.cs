@@ -189,13 +189,18 @@ internal sealed partial class PadWindow
         if (d.TargetElement is null) return;
         if (_pcPool.FirstOrDefault(s => ReferenceEquals(s.Row, d.TargetElement)) is { } slot)
         {
-            if (on) slot.Highlight.Background = new SolidColorBrush(PadColors.Hover);
+            if (on)
+            {
+                slot.Highlight.Background = PadBrushes.Hover;
+                slot.ShowsHover = true;
+            }
             else PcHighlight(slot);
         }
-        else if (d.TargetElement is Border b) b.Background = new SolidColorBrush(on ? PadColors.Hover : Colors.Transparent);
+        else if (d.TargetElement is Border b) b.Background = on ? PadBrushes.Hover : PadBrushes.Clear;
         if (!on)
         {
-            PcTabs();
+            // The tab under it gets its own background back.
+            PcTabs(again: true);
             PcNavMarks();
         }
     }

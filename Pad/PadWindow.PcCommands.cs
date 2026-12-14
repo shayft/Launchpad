@@ -60,7 +60,9 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>Something picked that can be cut, renamed or deleted: not This PC's drives.</summary>
-    private bool PcCanChange => _pc?.Path.Length > 0 && PcPicked() is { Count: > 0 } p && p.All(e => !e.IsDrive);
+    private bool PcCanChange => PcCanChangeIn(PcPicked());
+
+    private bool PcCanChangeIn(List<PcEntry> picked) => _pc?.Path.Length > 0 && picked.Count > 0 && picked.All(e => !e.IsDrive);
 
     private bool PcCanMakeHere => _pc?.Path.Length > 0;
 

@@ -84,14 +84,16 @@ internal static class PadColors
 }
 
 /// <summary>
-/// The brushes every tile, page and dot shares, one of each rather than one per tile. Made on the window's
-/// thread when a tile first needs them, so touch them nowhere else.
+/// The brushes the Launchpad's tiles, pages, dots and PC folder panel share, one of each rather than one per element or
+/// per hover. Made on the window's thread when first needed, so touch them nowhere else.
 /// </summary>
 internal static class PadBrushes
 {
     /// <summary>See-through, but it takes clicks.</summary>
     public static readonly SolidColorBrush Clear = new(Microsoft.UI.Colors.Transparent);
     public static readonly SolidColorBrush Text = new(PadColors.Text), Muted = new(PadColors.Muted), Selected = new(PadColors.Selected), NewDot = new(PadColors.NewDot);
+    /// <summary>Under the pointer; and the outline of the row the keys are on in a PC folder's list.</summary>
+    public static readonly SolidColorBrush Hover = new(PadColors.Hover), Outline = new(PadColors.Line(0.35));
     /// <summary>A folder's icon, and the plate behind an icon about to become one; an icon not built yet.</summary>
     public static readonly SolidColorBrush Frost = new(Plates.White(0.5)), Empty = new(Plates.White(0.16));
 }

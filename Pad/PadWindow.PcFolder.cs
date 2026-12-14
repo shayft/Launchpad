@@ -80,7 +80,7 @@ internal sealed partial class PadWindow
         VerticalScrollMode = ScrollMode.Enabled,
         HorizontalScrollMode = ScrollMode.Disabled,
     };
-    private readonly Grid _pcRowsHost = new() { VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(Colors.Transparent) };
+    private readonly Grid _pcRowsHost = new() { VerticalAlignment = VerticalAlignment.Top, Background = PadBrushes.Clear };
     private readonly TextBlock _pcEmpty = new() { FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
     private readonly List<PcListRow> _pcPool = new();
     private readonly List<(Border Cell, TextBlock Text, FontIcon Arrow, string Key)> _pcHeads = new();
@@ -101,6 +101,10 @@ internal sealed partial class PadWindow
         public required TextBlock GroupText;
         public int Index = -1;
         public PcEntry? Entry;
+        /// <summary>The group's line it shows, if it is one; and its icon's key (see LoadFileIcon), kept here rather than read back from WinUI.</summary>
+        public string? Group, IconKey;
+        /// <summary>What its highlight shows now: picked, the pointer's, the keys' outline (see PcHighlight).</summary>
+        public bool ShowsPicked, ShowsHover, ShowsOutline;
     }
 
     /// <summary>The columns after Name, in order: Folder (while typing), then those the View menu can show.</summary>
@@ -149,7 +153,7 @@ internal sealed partial class PadWindow
     private Grid PcList()
     {
         if (_pcList != null) return _pcList;
-        Grid list = new() { Background = new SolidColorBrush(Colors.Transparent), Tag = "solid" };
+        Grid list = new() { Background = PadBrushes.Clear, Tag = "solid" };
         // It slides sideways into another folder.
         Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetIsTranslationEnabled(list, true);
         list.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -169,7 +173,7 @@ internal sealed partial class PadWindow
         list.Children.Add(line);
         _pcRowsHost.Children.Add(_pcEmpty);
         _pcScrollList.Content = _pcRowsHost;
-        _pcScrollList.ViewChanged += (_, _) => FillPcList();
+        _pcScrollList.ViewChanged += (_, _) => FillPcList(scrolled: true);
         Grid.SetRow(_pcScrollList, 2);
         list.Children.Add(_pcScrollList);
         // Empty space below the rows: no item is picked (with Ctrl, those picked stay, for a box that adds to them);
@@ -195,21 +199,21 @@ internal sealed partial class PadWindow
         void AddHead(string key, int column)
         {
             bool right = key != "name" && PcColumnLooks[key].Right;
-            TextBlock text = new() { FontSize = 12.5, Foreground = new SolidColorBrush(PadColors.Muted), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-            FontIcon arrow = new() { FontSize = 8, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(6, 2, 0, 0), Visibility = Visibility.Collapsed };
+            TextBlock text = new() { FontSize = 12.5, Foreground = PadBrushes.Muted, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            FontIcon arrow = new() { FontSize = 8, Foreground = PadBrushes.Muted, Margin = new Thickness(6, 2, 0, 0), Visibility = Visibility.Collapsed };
             StackPanel inside = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
             inside.Children.Add(text);
             inside.Children.Add(arrow);
             // The highlight holds the head's name (and its arrow), on the side its values line up on; the whole column
             // still takes the click (Gu, 12 Dec 2026: a highlight as wide as its column, or with room on one side, looked wrong).
-            Border mark = new() { Child = inside, Background = new SolidColorBrush(Colors.Transparent), CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
-            Border cell = new() { Child = mark, Background = new SolidColorBrush(Colors.Transparent), Tag = "solid", Margin = new Thickness(1, 3, 1, 3) };
+            Border mark = new() { Child = inside, Background = PadBrushes.Clear, CornerRadius = new CornerRadius(6), Padding = new Thickness(PcCellPad - 1, 0, right ? 11 : PcCellPad - 1, 0), HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+            Border cell = new() { Child = mark, Background = PadBrushes.Clear, Tag = "solid", Margin = new Thickness(1, 3, 1, 3) };
             Grid.SetColumn(cell, column);
             PcSort? sort = key == "name" ? PcSort.Name : PcColumnLooks[key].Sort;
             if (sort is { } by)
             {
-                cell.PointerEntered += (_, _) => mark.Background = new SolidColorBrush(PadColors.Hover);
-                cell.PointerExited += (_, _) => mark.Background = new SolidColorBrush(Colors.Transparent);
+                cell.PointerEntered += (_, _) => mark.Background = PadBrushes.Hover;
+                cell.PointerExited += (_, _) => mark.Background = PadBrushes.Clear;
                 cell.PointerPressed += (_, e) =>
                 {
                     // Only the left button sorts: a right-click opens the columns menu (it sorted too, 11 Dec 2026).
@@ -241,6 +245,8 @@ internal sealed partial class PadWindow
     /// <summary>Each column's width, from its head and its widest value (see PcFitColumns); a column not in it keeps its fixed width.</summary>
     private readonly Dictionary<string, double> _pcWidths = new();
     private readonly Dictionary<(string, double), double> _pcTextWidths = new();
+    /// <summary>What <see cref="_pcWidths"/> were worked out from (see PcFitColumns).</summary>
+    private (List<PcEntry>, List<PcEntry>, Dictionary<string, string>, string, bool, string, double)? _pcFitFor;
 
     /// <summary>
     /// Each column as wide as its contents need, its head (with room for the sort arrow) or its widest value, so a
@@ -250,6 +256,10 @@ internal sealed partial class PadWindow
     /// </summary>
     private void PcFitColumns(PcView pc)
     {
+        // Worked out again only when what they come from changes: every layout of the panel went through all the items.
+        var from = (pc.Entries, pc.Deep, pc.Types, pc.Path, pc.Filter.Length > 0, string.Join(',', _board.Settings.PcColumns), TextK);
+        if (_pcFitFor == from) return;
+        _pcFitFor = from;
         _pcWidths.Clear();
         double k = TextK;
         List<PcEntry> all = pc.Entries.Concat(pc.Deep).ToList();
@@ -487,7 +497,11 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>Puts the rows in view, and some above and below, into the rows made for them: a folder can list a thousand items.</summary>
-    private void FillPcList()
+    /// <param name="scrolled">
+    /// Only scrolled: a row that still shows its item isn't filled again. Every row was, at each of the many steps of a scroll
+    /// (0.64 ms and 30 KB a step for 66 rows, 14 Dec 2026); whatever else changes the rows fills them all.
+    /// </param>
+    private void FillPcList(bool scrolled = false)
     {
         if (_pc is not { } pc || _pcList == null) return;
         double rowH = PcRowH;
@@ -513,8 +527,11 @@ internal sealed partial class PadWindow
                 continue;
             }
             int index = first + ((i - first) % size + size) % size;
-            FillPcListRow(slot, index, pc.Rows[index]);
-            if (slot.Icon.Tag is string key) wanted.Add(key);
+            PcRowData data = pc.Rows[index];
+            if (!scrolled || slot.Index != index || !ReferenceEquals(slot.Entry, data.Entry) || slot.Group != data.Group) FillPcListRow(slot, index, data);
+            // As when every row was filled: the pointer's highlight goes as the list moves under it.
+            else if (slot.ShowsHover) PcHighlight(slot);
+            if (slot.IconKey is { } key) wanted.Add(key);
             if (slot.Entry is { IsFolder: false } e && (PcShows("dimensions") || PcShows("length")) && !_pcProps.ContainsKey(e.FullPath)) props.Add(e.FullPath);
         }
         lock (_iconsAsked) _listIconsWanted = wanted;
@@ -529,6 +546,7 @@ internal sealed partial class PadWindow
         slot.Row.Margin = new Thickness(0, index * PcRowH, 0, 0);
         slot.Row.Visibility = Visibility.Visible;
         slot.Entry = data.Entry;
+        slot.Group = data.Group;
         bool group = data.Group != null;
         slot.GroupPart.Visibility = group ? Visibility.Visible : Visibility.Collapsed;
         slot.Icon.Visibility = slot.Name.Visibility = group ? Visibility.Collapsed : Visibility.Visible;
@@ -538,7 +556,7 @@ internal sealed partial class PadWindow
         {
             string g = data.Group!;
             slot.GroupText.Text = g.StartsWith('=') ? g[1..] : Strings.Get(g);
-            slot.Icon.Tag = null;
+            slot.Icon.Tag = slot.IconKey = null;
             return;
         }
         PcEntry e = data.Entry!;
@@ -562,17 +580,29 @@ internal sealed partial class PadWindow
             };
         }
         // A drive's or a known folder's own icon (Downloads' arrow), as Explorer shows them; others by kind.
-        LoadFileIcon(e.FullPath, e.Name, e.IsFolder, slot.Icon, own: e.IsDrive || PcOwnIcon(e.FullPath));
+        slot.IconKey = LoadFileIcon(e.FullPath, e.Name, e.IsFolder, slot.Icon, own: e.IsDrive || PcOwnIcon(e.FullPath));
     }
 
-    /// <summary>Picked rows show Windows' selection colour; the others none (the pointer's own highlight comes and goes).</summary>
+    /// <summary>
+    /// Picked rows show Windows' selection colour; the others none (the pointer's own highlight comes and goes). Set only
+    /// where it changes: a click set every row's three parts, with new brushes.
+    /// </summary>
     private void PcHighlight(PcListRow slot)
     {
         bool picked = slot.Entry != null && _pc?.Tab.Picked.Contains(slot.Entry.FullPath) == true;
         bool current = slot.Entry != null && slot.Index == _pc?.Tab.Current && _pc.Tab.Picked.Count == 0;
-        slot.Highlight.Background = picked ? new SolidColorBrush(PadColors.Selected) : null;
-        slot.Highlight.BorderThickness = new Thickness(current ? 1 : 0);
-        slot.Highlight.BorderBrush = current ? new SolidColorBrush(PadColors.Line(0.35)) : null;
+        if (picked != slot.ShowsPicked || slot.ShowsHover)
+        {
+            slot.Highlight.Background = picked ? PadBrushes.Selected : null;
+            slot.ShowsPicked = picked;
+            slot.ShowsHover = false;
+        }
+        if (current != slot.ShowsOutline)
+        {
+            slot.Highlight.BorderThickness = new Thickness(current ? 1 : 0);
+            slot.Highlight.BorderBrush = current ? PadBrushes.Outline : null;
+            slot.ShowsOutline = current;
+        }
     }
 
     private void PcHighlightAll()
@@ -601,7 +631,7 @@ internal sealed partial class PadWindow
 
     private void NewPcListRow()
     {
-        Grid row = new() { Height = PcRowH, VerticalAlignment = VerticalAlignment.Top, Tag = "solid", Background = new SolidColorBrush(Colors.Transparent) };
+        Grid row = new() { Height = PcRowH, VerticalAlignment = VerticalAlignment.Top, Tag = "solid", Background = PadBrushes.Clear };
         PcColumns(row);
         Border highlight = new() { CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 1, 0, 1) };
         Grid.SetColumnSpan(highlight, PcColumnKeys.Length + 1);
@@ -644,7 +674,9 @@ internal sealed partial class PadWindow
         PcListRow slot = new() { Row = row, Highlight = highlight, Icon = image, Name = title, Cells = cells, GroupPart = group, GroupText = groupText };
         row.PointerEntered += (_, _) =>
         {
-            if (slot.Entry != null && !(_pc?.Tab.Picked.Contains(slot.Entry.FullPath) ?? false)) highlight.Background = new SolidColorBrush(PadColors.Hover);
+            if (slot.Entry == null || (_pc?.Tab.Picked.Contains(slot.Entry.FullPath) ?? false)) return;
+            highlight.Background = PadBrushes.Hover;
+            slot.ShowsHover = true;
         };
         row.PointerExited += (_, _) => PcHighlight(slot);
         row.PointerPressed += (_, e) =>
@@ -682,7 +714,7 @@ internal sealed partial class PadWindow
     }
 
     /// <summary>Known folders (Desktop, Downloads…) and drives show their own icons; other folders Windows' folder.</summary>
-    private static bool PcOwnIcon(string path) => PcKnownFolders.Value.Any(k => SamePath(k.Path, path)) || path.Length <= 3;
+    private static bool PcOwnIcon(string path) => path.Length <= 3 || PcKnownPaths.Value.Contains(path.TrimEnd('\\'));
 
     /// <summary>Explorer's own folders, as its navigation pane lists them first.</summary>
     private static readonly Lazy<List<(string Path, string Name)>> PcKnownFolders = new(() =>
@@ -700,6 +732,9 @@ internal sealed partial class PadWindow
         Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
         return list;
     });
+
+    /// <summary>The known folders' paths, for a lookup at each row: each row searched the list, trimming both paths.</summary>
+    private static readonly Lazy<HashSet<string>> PcKnownPaths = new(() => new(PcKnownFolders.Value.Select(k => k.Path.TrimEnd('\\')), StringComparer.OrdinalIgnoreCase));
 
     // Going places: into a folder, back, forward, up, to another tab.
 

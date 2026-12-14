@@ -754,7 +754,8 @@ internal sealed partial class PadWindow
     private void LoadSmallIcon(Hit hit, Image image) => LoadFileIcon(hit.FullPath, hit.Name, hit.IsFolder, image);
 
     /// <param name="own">The item's own icon whatever it is (a drive, Downloads' arrow), not its kind's.</param>
-    private void LoadFileIcon(string path, string name, bool isFolder, Image image, bool own = false)
+    /// <returns>The icon's key: which file or kind of file it is for.</returns>
+    private string LoadFileIcon(string path, string name, bool isFolder, Image image, bool own = false)
     {
         string ext = Path.GetExtension(name).ToLowerInvariant();
         own |= !isFolder && ext is ".exe" or ".lnk" or ".ico" or ".url";
@@ -763,12 +764,12 @@ internal sealed partial class PadWindow
         if (_smallIcons.TryGetValue(key, out ImageSource? known))
         {
             image.Source = known;
-            return;
+            return key;
         }
         image.Source = null;
         lock (_iconsAsked)
         {
-            if (!_iconsAsked.Add(key)) return;
+            if (!_iconsAsked.Add(key)) return key;
             _iconsWanted.Add(key);
         }
         int pixels = (int)Math.Round(20 * _m.Scale);
@@ -793,11 +794,12 @@ internal sealed partial class PadWindow
                 foreach (PcRow slot in _pcRowPool)
                     if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
                 foreach (PcListRow slot in _pcPool)
-                    if (slot.Icon.Tag as string == key) slot.Icon.Source = bitmap;
+                    if (slot.IconKey == key) slot.Icon.Source = bitmap;
                 foreach (Image other in _otherIconImages)
                     if (other.Tag as string == key) other.Source = bitmap;
             });
         });
+        return key;
     }
 
     private void OpenPc(Ranked r, bool location)
