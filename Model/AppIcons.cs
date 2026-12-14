@@ -15,11 +15,8 @@ public static class AppIcons
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcons");
     private static Dictionary<string, (string Light, string Dark)>? _map;
 
-    /// <summary>True while the dark pictures show.</summary>
+    /// <summary>True while the dark pictures show; part of what tells a tile or a row to draw its icon again.</summary>
     public static bool Dark { get; private set; }
-
-    /// <summary>Part of what tells a tile to draw again: changes when the pictures switch theme.</summary>
-    public static string Key => Dark ? "dark" : "light";
 
     /// <summary>The app's finished picture in the current theme, or null when it has none.</summary>
     public static string? File(string id) =>

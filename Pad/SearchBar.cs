@@ -120,23 +120,37 @@ internal sealed partial class SearchBar : Window
     private readonly List<object> _targets = new();
     private nint _previous;
     private long _openedAt;
-    private readonly Dictionary<string, (string Look, FrameworkElement Icon, string[] Keys)> _itemIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (IconFrom From, FrameworkElement Icon, string[] Keys)> _itemIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ImageSource> _fileIcons = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What an icon on a row is drawn from, so it is drawn again only when one of these changes: an item's picture and
+    /// look, the icon style, the theme and the sizes; for a row's stand-in (Chrome's program, a globe, a gear), what
+    /// stands in. Plain values, compared at each keystroke without making text.
+    /// </summary>
+    private readonly record struct IconFrom(string? File, string Look, bool Own, bool Plain, bool Dark, double Scale, double Grid);
+
+    private IconFrom FromOf(Item item) =>
+        new(item.Icon?.File, _board.LookKey(item.Id), _board.HasOwnPicture(item.Id), _board.Settings.Icons == "plain", AppIcons.Dark, Floating.Scale(this), _gridIcon());
+
+    private static IconFrom StandIn(string what) => new(what, "", false, false, false, 0, 0);
 
     private sealed class Row
     {
         public required BarRow Item;
         public required Border Highlight, Chosen, Bar;
         public bool Hovered;
+        /// <summary>What the row shows now, kept here so a change touches only what it changes (see Render and Mark).</summary>
+        public bool Shown, ShowsChosen, ShowsHover;
         public required Grid Icon;
         public required Image FileIcon;
         public required TextBlock Name, Folder, Kind;
         /// <summary>The Settings app's icon for this row, made when first needed: an icon is in one row at a time.</summary>
         public FrameworkElement? SettingsIcon;
-        public string? SettingsLook;
+        public IconFrom? SettingsFrom;
         /// <summary>The same for Chrome's icon, on the row that searches the web.</summary>
         public FrameworkElement? WebIcon;
-        public string? WebLook;
+        public IconFrom? WebFrom;
         /// <summary>The decoded pictures the two icons above show (see Plates.Keep).</summary>
         public string[] SettingsKeys = Array.Empty<string>(), WebKeys = Array.Empty<string>();
         /// <summary>A site's own icon, on the row that opens a typed address.</summary>
@@ -665,10 +679,12 @@ internal sealed partial class SearchBar : Window
             else if (_targets[i] is SettingsPages.Page page) FillSettings(_rows[i], page);
             else FillPc(_rows[i], (Ranked)_targets[i]);
         }
-        for (int i = 0; i < _rows.Count; i++)
+        foreach (Row row in _rows)
         {
-            Visibility shown = i < _targets.Count ? Visibility.Visible : Visibility.Collapsed;
-            if (_rows[i].Item.Visibility != shown) _rows[i].Item.Visibility = shown;
+            bool shown = row.Item.Index < _targets.Count;
+            if (row.Shown == shown) continue;
+            row.Shown = shown;
+            row.Item.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
         }
         bool any = _targets.Count > 0;
         _divider.Visibility = _list.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
@@ -705,14 +721,12 @@ internal sealed partial class SearchBar : Window
             _ => PadWindow.KindOf(path ?? item.Name, false),
         };
         AutomationProperties.SetName(row.Item, item.Name);
-        double scale = Floating.Scale(this);
-        bool plain = _board.Settings.Icons == "plain";
-        string look = $"{item.Icon?.File}|{_board.LookKey(item.Id)}|{_board.HasOwnPicture(item.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}";
-        if (!_itemIcons.TryGetValue(item.Id, out var known) || known.Look != look)
+        IconFrom from = FromOf(item);
+        if (!_itemIcons.TryGetValue(item.Id, out var known) || known.From != from)
         {
             if (_itemIcons.Count >= 300) _itemIcons.Clear();
             // Decoded at the grid's size, so the bar shares the grid's picture instead of keeping one of its own.
-            known = (look, Plates.Make(_board, item, IconSize, plain, scale, Math.Max(IconSize, _gridIcon())), Plates.LastKeys);
+            known = (from, Plates.Make(_board, item, IconSize, from.Plain, from.Scale, Math.Max(IconSize, from.Grid)), Plates.LastKeys);
             _itemIcons[item.Id] = known;
         }
         ShowIcon(row, known.Icon);
@@ -721,10 +735,11 @@ internal sealed partial class SearchBar : Window
     /// <summary>The row that searches the web: what was typed, "Search in Chrome", and Chrome's icon as the Launchpad shows it.</summary>
     private void FillWeb(Row row, WebSearch web)
     {
+        string how = Strings.Get(_chrome != null ? "SearchInChrome" : "SearchTheWeb");
         row.Name.Text = web.Text;
-        row.Folder.Text = Strings.Get(_chrome != null ? "SearchInChrome" : "SearchTheWeb");
+        row.Folder.Text = how;
         row.Kind.Text = Strings.Get("Web");
-        AutomationProperties.SetName(row.Item, $"{row.Folder.Text}: {web.Text}");
+        AutomationProperties.SetName(row.Item, $"{how}: {web.Text}");
         // The program that will search, for UI Automation: a test presses Enter here only on its stand-in.
         AutomationProperties.SetHelpText(row.Item, _chrome ?? "");
         ShowIcon(row, ChromeIcon(row));
@@ -737,10 +752,11 @@ internal sealed partial class SearchBar : Window
     /// </summary>
     private void FillSite(Row row, WebOpen site)
     {
+        string how = Strings.Get(_chrome != null ? "OpenInChrome" : "OpenInBrowser");
         row.Name.Text = site.Text;
-        row.Folder.Text = Strings.Get(_chrome != null ? "OpenInChrome" : "OpenInBrowser");
+        row.Folder.Text = how;
         row.Kind.Text = Strings.Get("Website");
-        AutomationProperties.SetName(row.Item, $"{row.Folder.Text}: {site.Text}");
+        AutomationProperties.SetName(row.Item, $"{how}: {site.Text}");
         AutomationProperties.SetHelpText(row.Item, _chrome ?? "");
         string host = Websites.HostOf(site.Text);
         if (SiteIcon(host) is { } picture)
@@ -795,15 +811,13 @@ internal sealed partial class SearchBar : Window
     private FrameworkElement ChromeIcon(Row row)
     {
         Item? app = _chrome != null ? _board.Get(ChromeApp) : null;
-        double scale = Floating.Scale(this);
-        bool plain = _board.Settings.Icons == "plain";
-        string look = app != null ? $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}" : _chrome ?? "globe";
-        if (row.WebIcon == null || row.WebLook != look)
+        IconFrom from = app != null ? FromOf(app) : StandIn(_chrome ?? "globe");
+        if (row.WebIcon == null || row.WebFrom != from)
         {
             row.WebKeys = Array.Empty<string>();
             if (app != null)
             {
-                row.WebIcon = Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()));
+                row.WebIcon = Plates.Make(_board, app, IconSize, from.Plain, from.Scale, Math.Max(IconSize, from.Grid));
                 row.WebKeys = Plates.LastKeys;
             }
             else if (_chrome != null)
@@ -814,7 +828,7 @@ internal sealed partial class SearchBar : Window
                 row.WebIcon = image;
             }
             else row.WebIcon = new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE774", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            row.WebLook = look;
+            row.WebFrom = from;
         }
         return row.WebIcon!;
     }
@@ -833,17 +847,15 @@ internal sealed partial class SearchBar : Window
         AutomationProperties.SetName(row.Item, page.Name);
         // The Settings app's own icon, as the Launchpad shows it; a gear if it isn't on the Launchpad.
         Item? app = _board.Get(SettingsApp);
-        double scale = Floating.Scale(this);
-        bool plain = _board.Settings.Icons == "plain";
-        string look = app == null ? "gear" : $"{app.Icon?.File}|{_board.LookKey(app.Id)}|{_board.HasOwnPicture(app.Id)}|{plain}|{AppIcons.Key}|{scale}|{_gridIcon()}";
-        if (row.SettingsIcon == null || row.SettingsLook != look)
+        IconFrom from = app != null ? FromOf(app) : StandIn("gear");
+        if (row.SettingsIcon == null || row.SettingsFrom != from)
         {
             row.SettingsKeys = Array.Empty<string>();
             row.SettingsIcon = app != null
-                ? Plates.Make(_board, app, IconSize, plain, scale, Math.Max(IconSize, _gridIcon()))
+                ? Plates.Make(_board, app, IconSize, from.Plain, from.Scale, Math.Max(IconSize, from.Grid))
                 : new TextBlock { Style = Res<Style>("PaCaption"), Text = "\uE713", FontFamily = new FontFamily("Segoe Fluent Icons"), FontSize = 22, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (app != null) row.SettingsKeys = Plates.LastKeys;
-            row.SettingsLook = look;
+            row.SettingsFrom = from;
         }
         ShowIcon(row, row.SettingsIcon);
     }
@@ -907,13 +919,21 @@ internal sealed partial class SearchBar : Window
     /// <summary>The chosen row: its stronger highlight and the accent bar; another row under the pointer: hover's highlight. Instant, no motion.</summary>
     private void Mark()
     {
-        for (int i = 0; i < _rows.Count; i++)
+        foreach (Row r in _rows)
         {
-            Row r = _rows[i];
-            bool chosen = i == _selected && i < _targets.Count;
-            r.Chosen.Opacity = chosen ? 1 : 0;
-            r.Highlight.Opacity = !chosen && r.Hovered && i < _targets.Count ? 1 : 0;
-            r.Bar.Opacity = chosen ? 1 : 0;
+            int i = r.Item.Index;
+            bool chosen = i == _selected && i < _targets.Count, hovered = !chosen && r.Hovered && i < _targets.Count;
+            // Only rows whose state changes are touched: all 31 rows' three layers were set at every move.
+            if (chosen != r.ShowsChosen)
+            {
+                r.ShowsChosen = chosen;
+                r.Chosen.Opacity = r.Bar.Opacity = chosen ? 1 : 0;
+            }
+            if (hovered != r.ShowsHover)
+            {
+                r.ShowsHover = hovered;
+                r.Highlight.Opacity = hovered ? 1 : 0;
+            }
         }
     }
 
