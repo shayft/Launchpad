@@ -566,14 +566,16 @@ public partial class App : Application
     private static void QueueRescan(TimeSpan wait)
     {
         if (Pad == null) return;
-        _rescan ??= Pad.DispatcherQueue.CreateTimer();
+        if (_rescan == null)
+        {
+            _rescan = Pad.DispatcherQueue.CreateTimer();
+            _rescan.IsRepeating = false;
+            _rescan.Tick += Rescan;
+        }
         // A longer wait never puts off a read already due sooner; the usual 2 s one restarts on each change.
         if (_rescan.IsRunning && wait.TotalSeconds > 2 && _rescanDue - Environment.TickCount64 < wait.TotalMilliseconds) return;
         _rescanDue = Environment.TickCount64 + (long)wait.TotalMilliseconds;
         _rescan.Interval = wait;
-        _rescan.IsRepeating = false;
-        _rescan.Tick -= Rescan;
-        _rescan.Tick += Rescan;
         _rescan.Stop();
         _rescan.Start();
     }
@@ -931,7 +933,7 @@ public partial class App : Application
             {
                 Thread.Sleep(3000);
                 ThisApp.Log("quit: still running 3 s after Exit, ended");
-                TerminateProcess(GetCurrentProcess(), 0);
+                Native.TerminateProcess(Native.GetCurrentProcess(), 0);
             }) { IsBackground = true, Name = "quit" }.Start();
             try
             {
@@ -954,10 +956,4 @@ public partial class App : Application
             }
         });
     }
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern nint GetCurrentProcess();
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
-    private static extern bool TerminateProcess(nint process, uint code);
 }
