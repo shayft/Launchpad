@@ -136,7 +136,7 @@ internal sealed partial class PadWindow
             // Several drives by their letters ("C:, D:"); other things several by how many of each.
             string text = !one ? (facts.All(x => x.IsDrive) ? string.Join(", ", facts.Select(x => x.Path.TrimEnd('\\'))) : PropCounts(facts))
                 : f.IsDrive ? (f.Name.Length > 0 ? $"{f.Name} ({f.Path.TrimEnd('\\')})" : f.Path.TrimEnd('\\')) : f.Name;
-            title = new TextBlock { Text = text, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+            title = new TextBlock { Text = text, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = PadBrushes.Text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
         }
         Grid.SetColumn(title, 1);
         head.Children.Add(title);
@@ -352,7 +352,7 @@ internal sealed partial class PadWindow
         {
             page.Children.Add(PropLine());
             StackPanel security = new() { Spacing = 4, Margin = new Thickness(0, 6, 0, 6) };
-            security.Children.Add(new TextBlock { Text = Strings.Get("BlockedNote"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(PadColors.Text) });
+            security.Children.Add(new TextBlock { Text = Strings.Get("BlockedNote"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = PadBrushes.Text });
             props.Unblock = PropCheck("Unblock", new[] { false });
             security.Children.Add(props.Unblock);
             page.Children.Add(PropRow("Security", security, tall: true));
@@ -411,7 +411,7 @@ internal sealed partial class PadWindow
         foreach (ItemProperties.Detail line in lines)
         {
             if (line.Heading)
-                page.Children.Add(new TextBlock { Text = line.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(PadColors.Muted), Margin = new Thickness(0, page.Children.Count == 0 ? 2 : 12, 0, 2) });
+                page.Children.Add(new TextBlock { Text = line.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = PadBrushes.Muted, Margin = new Thickness(0, page.Children.Count == 0 ? 2 : 12, 0, 2) });
             else page.Children.Add(PropRow(line.Name, PropValue(line.Value), raw: true));
         }
     }
@@ -571,7 +571,7 @@ internal sealed partial class PadWindow
         {
             Text = raw ? word : Strings.Get(word),
             FontSize = 13.5,
-            Foreground = new SolidColorBrush(PadColors.Muted),
+            Foreground = PadBrushes.Muted,
             VerticalAlignment = tall ? VerticalAlignment.Top : VerticalAlignment.Center,
             Margin = new Thickness(0, tall ? 8 : 0, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -585,14 +585,14 @@ internal sealed partial class PadWindow
     /// <summary>A value: selectable as in Windows' window, its whole text on hovering when it is cut short.</summary>
     private static TextBlock PropValue(string text)
     {
-        TextBlock value = new() { Text = text, FontSize = 13.5, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true, Padding = new Thickness(0, 5, 0, 5) };
+        TextBlock value = new() { Text = text, FontSize = 13.5, Foreground = PadBrushes.Text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true, Padding = new Thickness(0, 5, 0, 5) };
         if (text.Length > 40) ToolTipService.SetToolTip(value, text);
         return value;
     }
 
-    private FrameworkElement PropLine() => new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8), Background = new SolidColorBrush(PcLineBrushColor) };
+    private FrameworkElement PropLine() => new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8), Background = _propLine ??= new SolidColorBrush(PadColors.High ? PadColors.Text : Plates.White(0.12)) };
 
-    private static Color PcLineBrushColor => PadColors.High ? PadColors.Text : Plates.White(0.12);
+    private SolidColorBrush? _propLine;
 
     /// <summary>A check box; with several items that differ, it starts as both and stays so unless clicked.</summary>
     private static CheckBox PropCheck(string word, IEnumerable<bool> states)

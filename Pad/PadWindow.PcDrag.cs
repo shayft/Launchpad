@@ -1,6 +1,5 @@
 using Launchpad.Model;
 using Launchpad.Search;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -29,20 +28,41 @@ internal sealed partial class PadWindow
         public bool Moving;
         public string? Target;
         public FrameworkElement? TargetElement;
+        /// <summary>What holds the place under the pointer: the tabs, the path, the navigation pane (none for a row).</summary>
+        public Panel? TargetHolder;
+    }
+
+    /// <summary>
+    /// The box being drawn to pick rows: where it started (in the rows' own space), what was picked before it (with
+    /// Ctrl), and the rows it touches, of which list (the folder read again meanwhile makes another).
+    /// </summary>
+    private sealed class PcBandState
+    {
+        public required Point Start;
+        public required Border Box;
+        public required HashSet<string> Before;
+        public int From = -1, To = -1;
+        public List<PcRowData>? Rows;
     }
 
     private PcDragState? _pcDrag;
-    private readonly List<(FrameworkElement Element, Func<string> Path)> _pcDropTargets = new();
-    /// <summary>The box being drawn to pick rows, from where it started (in the rows' own space).</summary>
-    private (Point Start, Border Box, HashSet<string> Before)? _pcBand;
+    private readonly List<(Panel Holder, FrameworkElement Element, Func<string> Path)> _pcDropTargets = new();
+    private PcBandState? _pcBand;
 
     private bool PcDragging => _pcDrag?.Moving == true;
 
-    /// <summary>A place items can be dropped on: a tab, a part of the path, a navigation item.</summary>
-    private void PcDropTarget(FrameworkElement element, Func<string> path)
+    /// <summary>A place items can be dropped on: a tab, a part of the path, a navigation item, in what holds it.</summary>
+    private void PcDropTarget(Panel holder, FrameworkElement element, Func<string> path) => _pcDropTargets.Add((holder, element, path));
+
+    /// <summary>
+    /// The places in the tabs, the path or the navigation pane emptied, made again: those gone with them. Those gone
+    /// were found by WinUI's XamlRoot, which a place taken out keeps: none went (511 after 100 paths, 14 Dec 2026), and
+    /// each place made read every one's.
+    /// </summary>
+    private void PcClearTargets(Panel holder)
     {
-        _pcDropTargets.RemoveAll(t => t.Element.XamlRoot == null && !ReferenceEquals(t.Element, element));
-        _pcDropTargets.Add((element, path));
+        holder.Children.Clear();
+        _pcDropTargets.RemoveAll(t => t.Holder == holder);
     }
 
     /// <summary>A press on a row: it may become a drag once the pointer has moved a little with the button held.</summary>
@@ -60,7 +80,7 @@ internal sealed partial class PadWindow
         {
             if (_pcBand != null)
             {
-                PcBandMove(e);
+                PcBandMove(e.GetCurrentPoint(_pcRowsHost).Position);
                 return;
             }
             if (_pcDrag is not { } d) return;
@@ -115,7 +135,7 @@ internal sealed partial class PadWindow
         PcEntry first = d.Items[0];
         StackPanel inside = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
         inside.Children.Add(PcIcon(first.FullPath, 20));
-        TextBlock label = new() { FontSize = 13, Foreground = new SolidColorBrush(PadColors.Text), VerticalAlignment = VerticalAlignment.Center };
+        TextBlock label = new() { FontSize = 13, Foreground = PadBrushes.Text, VerticalAlignment = VerticalAlignment.Center };
         inside.Children.Add(label);
         d.Label = label;
         d.Ghost = new Border
@@ -159,7 +179,10 @@ internal sealed partial class PadWindow
     {
         string? target = null;
         FrameworkElement? element = null;
-        foreach (UIElement hit in VisualTreeHelper.FindElementsInHostCoordinates(p, _root))
+        Panel? holder = null;
+        // Only the panel, where the rows and the places are (and the pointer, see the caller): the whole window's tree was
+        // looked through at each step, up to twice as long (14 Dec 2026).
+        foreach (UIElement hit in VisualTreeHelper.FindElementsInHostCoordinates(p, _folderPanel))
         {
             if (_pcPool.FirstOrDefault(s => ReferenceEquals(s.Row, hit)) is { Entry: { IsFolder: true } e } slot && !d.Items.Any(i => SamePath(i.FullPath, e.FullPath)))
             {
@@ -171,6 +194,7 @@ internal sealed partial class PadWindow
             {
                 target = path;
                 element = found.Element;
+                holder = found.Holder;
                 break;
             }
         }
@@ -180,6 +204,7 @@ internal sealed partial class PadWindow
         PcDragMark(d, false);
         d.Target = target;
         d.TargetElement = target == null ? null : element;
+        d.TargetHolder = target == null ? null : holder;
         PcDragMark(d, true);
         PcDragLabel(d);
     }
@@ -197,12 +222,11 @@ internal sealed partial class PadWindow
             else PcHighlight(slot);
         }
         else if (d.TargetElement is Border b) b.Background = on ? PadBrushes.Hover : PadBrushes.Clear;
-        if (!on)
-        {
-            // The tab under it gets its own background back.
-            PcTabs(again: true);
-            PcNavMarks();
-        }
+        if (on) return;
+        // A tab gets its own background back: made again, only when it was a tab (every row passed over made the tabs
+        // anew, 0.47 ms with two, 14 Dec 2026). The navigation pane's mark is put back.
+        if (d.TargetHolder == _pcTabStrip) PcTabs(again: true);
+        PcNavMarks();
     }
 
     private async void PcDragEnd(PcDragState d, bool drop)
@@ -262,20 +286,23 @@ internal sealed partial class PadWindow
             Height = 0,
         };
         _pcRowsHost.Children.Add(box);
-        _pcBand = (start, box, CtrlDown() ? new(_pc.Tab.Picked, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase));
+        _pcBand = new PcBandState { Start = start, Box = box, Before = CtrlDown() ? new(_pc.Tab.Picked, StringComparer.OrdinalIgnoreCase) : new(StringComparer.OrdinalIgnoreCase) };
         _pcRowsHost.CapturePointer(e.Pointer);
     }
 
-    private void PcBandMove(PointerRoutedEventArgs e)
+    /// <param name="p">Where the pointer is, in the rows' own space.</param>
+    private void PcBandMove(Point p)
     {
         if (_pcBand is not { } band || _pc is not { } pc) return;
-        Point p = e.GetCurrentPoint(_pcRowsHost).Position;
-        double left = Math.Min(band.Start.X, p.X), top = Math.Min(band.Start.Y, p.Y);
+        double left = Math.Min(band.Start.X, p.X), top = Math.Min(band.Start.Y, p.Y), height = Math.Abs(p.Y - band.Start.Y);
         band.Box.Margin = new Thickness(left, top, 0, 0);
         band.Box.Width = Math.Abs(p.X - band.Start.X);
-        band.Box.Height = Math.Abs(p.Y - band.Start.Y);
+        band.Box.Height = height;
         double rowH = PcRowH;
-        int from = Math.Max(0, (int)(top / rowH)), to = Math.Min(pc.Rows.Count - 1, (int)((top + band.Box.Height) / rowH));
+        int from = Math.Max(0, (int)(top / rowH)), to = Math.Min(pc.Rows.Count - 1, (int)((top + height) / rowH));
+        // Picked again only when it touches other rows: most steps of the pointer don't leave a row.
+        if (from == band.From && to == band.To && band.Rows == pc.Rows) return;
+        (band.From, band.To, band.Rows) = (from, to, pc.Rows);
         pc.Tab.Picked.Clear();
         pc.Tab.Picked.UnionWith(band.Before);
         for (int i = from; i <= to; i++) if (pc.Rows[i].Entry is { } r) pc.Tab.Picked.Add(r.FullPath);

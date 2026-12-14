@@ -317,7 +317,7 @@ internal sealed partial class PadWindow
         if (!again && _pcTabsView == pc && _pcTabsFor == tabs) return;
         _pcTabsView = pc;
         _pcTabsFor = tabs;
-        _pcTabStrip.Children.Clear();
+        PcClearTargets(_pcTabStrip);
         if (pc.Tabs.Count < 2) return;
         for (int i = 0; i < pc.Tabs.Count; i++)
         {
@@ -362,7 +362,7 @@ internal sealed partial class PadWindow
                 if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcCloseTab(index);
                 else if (!front) PcSwitchTab(index);
             };
-            PcDropTarget(b, () => tab.Path);
+            PcDropTarget(_pcTabStrip, b, () => tab.Path);
             _pcTabStrip.Children.Add(b);
         }
         Border add = new() { Width = 30, Height = PcTabsH - 6, CornerRadius = new CornerRadius(8), Background = PadBrushes.Clear, Tag = "solid", Child = new FontIcon { Glyph = Glyphs.Add, FontSize = 12, Foreground = PadBrushes.Muted } };
@@ -406,7 +406,7 @@ internal sealed partial class PadWindow
         string made = $"{pc.Path}|{PcCrumbRoom()}|{TextK}";
         if (_pcCrumbsFor == made) return;
         _pcCrumbsFor = made;
-        _pcCrumbs.Children.Clear();
+        PcClearTargets(_pcCrumbs);
         List<string> chain = new() { "" };
         if (pc.Path.Length > 0)
         {
@@ -467,7 +467,7 @@ internal sealed partial class PadWindow
             if (e.GetCurrentPoint(b).Properties.IsMiddleButtonPressed) PcNewTab(path, show: false);
             else if (!last && !SecondOfDoubleClick(e)) PcGo(path, PcHow.Up);
         };
-        PcDropTarget(b, () => path);
+        PcDropTarget(_pcCrumbs, b, () => path);
         return b;
     }
 
@@ -568,7 +568,7 @@ internal sealed partial class PadWindow
             _pcNavView = pc;
             int made = ++_pcNavMade;
             _pcNavDrag = null;
-            _pcNav.Children.Clear();
+            PcClearTargets(_pcNav);
             _pcNavItems.Clear();
             foreach (string path in pins) Add(path, PcPinName(path), pinned: true);
             _pcNav.Children.Add(new Border { Height = 1, Margin = new Thickness(8, 6, 8, 6), Background = new SolidColorBrush(PadColors.Line(0.12)) });
@@ -635,7 +635,7 @@ internal sealed partial class PadWindow
                 e.Handled = true;
                 if (path.Length > 0) PcNavMenu(path, name, e.GetPosition(_stage));
             };
-            PcDropTarget(b, () => path);
+            PcDropTarget(_pcNav, b, () => path);
             _pcNav.Children.Add(b);
             _pcNavItems.Add((b, path));
         }
