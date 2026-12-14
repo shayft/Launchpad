@@ -268,6 +268,7 @@ internal sealed partial class PadWindow
         };
         _pcStatus.Children.Add(_pcStart);
         foreach (StackPanel row in _localRowPanels) _localRows.Children.Add(row);
+        _localHead.Text = "Launchpad";
         _resultsStack.Children.Add(_localHead);
         _resultsStack.Children.Add(_localRows);
         _resultsStack.Children.Add(_pcHead);
@@ -403,38 +404,53 @@ internal sealed partial class PadWindow
     {
         List<Item> top = LocalSearch.Find(_board, text, _tilesPerRow * 2);
         _localPaths.Clear();
-        _localPaths.AddRange(top.Where(i => i.Path != null).Select(i => i.Path!));
         _tileEntries.Clear();
-        foreach (StackPanel panel in _localRowPanels)
-        {
-            foreach (UIElement old in panel.Children)
-                if (old is Tile shown) shown.Selected = false;
-            panel.Children.Clear();
-        }
         (double cellW, double cellH, double icon) = ResultCell();
-        int index = 0;
         foreach (Item item in top)
         {
+            if (item.Path != null) _localPaths.Add(item.Path);
             string? folderId = _board.FolderOf(item.Id);
             string? folderName = folderId != null ? _board.Folder(folderId)?.Name : null;
             Tile tile = ResultTile(item.Id);
             // Decoded at the grid's size, so the result shares the grid's picture instead of keeping a smaller copy of its own.
             tile.Build(_board, item, cellW, cellH, icon, cellW - 12, Plain, _m.Scale, folderName, decodeAs: _m.Icon, text: ResultText);
-            _localRowPanels[Math.Min(1, index / _tilesPerRow)].Children.Add(tile);
             Item target = item;
             _tileEntries.Add(new TileEntry(tile, ctrl =>
             {
                 if (ctrl) OpenLocation(target);
                 else Launch(target, _search.Text);
             }));
-            index++;
+        }
+        // The tiles go on their two rows again only when they aren't there already, in this order: the next letter often
+        // keeps them, and taking every tile off and back made WinUI lay both rows out again at every keystroke.
+        if (!LocalTilesShown())
+        {
+            foreach (StackPanel panel in _localRowPanels)
+            {
+                foreach (UIElement old in panel.Children)
+                    if (old is Tile gone) gone.Selected = false;
+                panel.Children.Clear();
+            }
+            for (int i = 0; i < _tileEntries.Count; i++) _localRowPanels[Math.Min(1, i / _tilesPerRow)].Children.Add(_tileEntries[i].Tile);
         }
         _localCount = top.Count;
-        _localHead.Text = "Launchpad";
         _localHead.Visibility = _localRows.Visibility = top.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SizePcBox();
         UpdateNoResults();
         Select(EntryCount > 0 ? 0 : -1);
+    }
+
+    /// <summary>The two rows hold the result tiles already, each on its row and in order.</summary>
+    private bool LocalTilesShown()
+    {
+        int at = 0;
+        for (int row = 0; row < _localRowPanels.Length; row++)
+            foreach (UIElement shown in _localRowPanels[row].Children)
+            {
+                if (at >= _tileEntries.Count || shown != _tileEntries[at].Tile || Math.Min(1, at / _tilesPerRow) != row) return false;
+                at++;
+            }
+        return at == _tileEntries.Count;
     }
 
     /// <summary>The result tile for an item, made the first time it is a result.</summary>
@@ -562,7 +578,8 @@ internal sealed partial class PadWindow
         LoadSmallIcon(hit, slot.Icon);
         slot.Name.Text = hit.Name;
         slot.Folder.Text = ShortFolder(hit.Folder);
-        slot.Breakdown.Text = $"{r.Match:0} × {r.Bracket:0.00} (you {r.You:0.0} · new {r.Recent:0.0} · place {r.Place:0.00} · kind {r.Kind:0.0}) = {r.Score:0}";
+        // Written only while Alt shows it (see ShowBreakdown): every row made it for every answer.
+        if (_showScores) slot.Breakdown.Text = Breakdown(r);
         slot.Breakdown.Visibility = _showScores ? Visibility.Visible : Visibility.Collapsed;
         slot.Kind.Text = KindOf(hit);
         slot.Highlight.Background = _tileEntries.Count + index == _entryIndex ? SelectedBrush : null;
@@ -698,11 +715,11 @@ internal sealed partial class PadWindow
         _pcRowPool.Add(slot);
     }
 
-    internal static string ShortFolder(string folder)
-    {
-        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return folder.StartsWith(profile + "\\", StringComparison.OrdinalIgnoreCase) ? folder[(profile.Length + 1)..] : folder;
-    }
+    /// <summary>The user's own folder and a backslash, asked of Windows once (it was asked for every row).</summary>
+    private static readonly string Profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\";
+
+    internal static string ShortFolder(string folder) =>
+        folder.StartsWith(Profile, StringComparison.OrdinalIgnoreCase) ? folder[Profile.Length..] : folder;
 
     private static string KindOf(Hit hit) => KindOf(hit.Name, hit.IsFolder);
 
@@ -898,6 +915,13 @@ internal sealed partial class PadWindow
     private void ShowBreakdown(bool on)
     {
         _showScores = on;
-        foreach (PcRow slot in _pcRowPool) slot.Breakdown.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        foreach (PcRow slot in _pcRowPool)
+        {
+            if (on && slot.Result is { } r) slot.Breakdown.Text = Breakdown(r);
+            slot.Breakdown.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
+
+    private static string Breakdown(Ranked r) =>
+        $"{r.Match:0} × {r.Bracket:0.00} (you {r.You:0.0} · new {r.Recent:0.0} · place {r.Place:0.00} · kind {r.Kind:0.0}) = {r.Score:0}";
 }

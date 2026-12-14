@@ -604,7 +604,14 @@ internal sealed class Board
     }
 
     /// <summary>The folder holding this item, or null when it sits on a page.</summary>
-    public string? FolderOf(string id) => Layout.Folders.FirstOrDefault(f => f.Value.Items.Contains(id, StringComparer.OrdinalIgnoreCase)).Key;
+    public string? FolderOf(string id)
+    {
+        // Asked for each search result at each keystroke: looked through in place, with nothing made.
+        foreach ((string folder, FolderData data) in Layout.Folders)
+            foreach (string item in data.Items)
+                if (string.Equals(item, id, StringComparison.OrdinalIgnoreCase)) return folder;
+        return null;
+    }
 
     public (int Page, int Index) Find(string id)
     {
